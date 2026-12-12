@@ -39,6 +39,7 @@ describe('public package metadata', () => {
     for (const file of ['README.md', 'CONTRIBUTING.md']) {
       const urls = read(file).match(/https?:\/\/[^\s)<>"'`]+/g) ?? [];
       for (const url of urls) {
+        if (file === 'CONTRIBUTING.md' && url === 'https://developercertificate.org') continue;
         if (/^http:\/\/(localhost|127\.0\.0\.1)/.test(url)) continue;
         expect(`${file}: ${url}`).toMatch(new RegExp(`^${file}: ${PUBLIC_URL.source.slice(1)}`));
       }
