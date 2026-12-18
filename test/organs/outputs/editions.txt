@@ -1,0 +1,47 @@
+{
+  "ascii": {
+    "source": "model",
+    "model": "deepseek/deepseek-v4.1-flash-1214",
+    "ballot": "efc4388085ea4cc2485721b1936e79d24925a37bf57c3edca3c977fc394d4bfe",
+    "answers": [],
+    "excluded": [
+      {
+        "id": "5159ea6972b9e0fc1c5bfc23a842a035",
+        "choice": "unstable",
+        "results": [
+          {
+            "normalized": "A",
+            "digest": "33661acc881b8c28e51a9c1d8aa42c01b25087129495c59f416b367242405b43"
+          },
+          {
+            "normalized": "B",
+            "digest": "7b4a8738b249dc27442868074e4f97b81ce9c249ccc3e5ed7c118fe6af034452"
+          }
+        ]
+      }
+    ]
+  },
+  "input": {
+    "ballot": "efc4388085ea4cc2485721b1936e79d24925a37bf57c3edca3c977fc394d4bfe",
+    "submitted": 0,
+    "omitted": 1
+  },
+  "undo": [
+    "ascii-d3 verified",
+    "blender-d3 verified",
+    "custom-d3 verified",
+    "datamosh-d3 verified",
+    "dataviz-d3 verified",
+    "glsl-d3 verified",
+    "html-d3 verified",
+    "hydra-d3 verified",
+    "kinetic-d3 verified",
+    "nbe-d3 verified",
+    "p5-d3 verified",
+    "strudel-d3 verified",
+    "svg-d3 verified",
+    "textgen-d3 verified",
+    "three-d3 verified",
+    "tone-d3 verified"
+  ]
+}
