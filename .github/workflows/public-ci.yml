@@ -95,7 +95,7 @@ jobs:
   fast:
     name: fast tests ${{ matrix.shard }}/4
     if: github.repository == 'KyaniteLabs/s1ntr'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04  # Playwright 1.59 does not publish a browser for Ubuntu 26.04.
     timeout-minutes: 40
     strategy:
       fail-fast: false
@@ -206,7 +206,7 @@ jobs:
   slow:
     name: slow lane ${{ matrix.shard }}/3
     if: github.repository == 'KyaniteLabs/s1ntr'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04  # Match the fast browser jobs.
     timeout-minutes: 45
     strategy:
       fail-fast: false
