@@ -100,10 +100,10 @@ export interface BuildSessionRecordInput {
   createdAt?: Date;
 }
 
-/** `YYYYMMDDTHHMMSSZ-<6 hex>` — UTC second plus a random suffix. */
+/** `YYYYMMDDTHHMMSSZ-<24 hex>` — UTC second plus a random suffix. */
 export function createSessionId(now: Date = new Date()): string {
   const stamp = now.toISOString().replace(/[-:]/g, '').replace(/\.\d{3}Z$/, 'Z');
-  return `${stamp}-${randomBytes(3).toString('hex')}`;
+  return `${stamp}-${randomBytes(12).toString('hex')}`;
 }
 
 /** Domain `CodeValidator` assigns to this output (defaults to p5 for plain JS). */
@@ -251,7 +251,10 @@ export async function writeSwarmSession(
   const record = buildSwarmSessionRecord({ result, prompt, sessionId, sessionDir, createdAt });
   const finalRound = result.rounds[result.rounds.length - 1];
   const candidatesDir = candidateDir(sessionDir, sessionId);
-  await mkdir(candidatesDir, { recursive: true });
+  // Claim the session directory exclusively before writing any candidate.
+  await mkdir(path.resolve(sessionDir), { recursive: true });
+  await mkdir(path.dirname(candidatesDir));
+  await mkdir(candidatesDir);
 
   // Re-walk the final round alongside the candidate list so content and
   // metadata stay in the same display order without duplicating the filter.
@@ -277,7 +280,6 @@ export async function writeSwarmSession(
     }
   }
 
-  await mkdir(path.resolve(sessionDir), { recursive: true });
   const sessionPath = sessionFilePath(sessionDir, sessionId);
   await writeFileAtomic(sessionPath, JSON.stringify(record, null, 2));
   return { record, sessionPath };

@@ -91,15 +91,15 @@ describe('SwarmSession record (#1295)', () => {
   });
 
   describe('session id', () => {
-    it('is a UTC second plus 6 hex characters', () => {
+    it('is a UTC second plus 96 bits of random suffix', () => {
       const id = createSessionId(new Date('2026-11-11T23:59:00.000Z'));
-      expect(id).toMatch(/^20261111T235900Z-[0-9a-f]{6}$/);
+      expect(id).toMatch(/^20261111T235900Z-[0-9a-f]{24}$/);
     });
 
     it('is unique across rapid calls in the same second', () => {
       const now = new Date('2026-11-11T23:59:00.000Z');
-      const ids = new Set(Array.from({ length: 200 }, () => createSessionId(now)));
-      expect(ids.size).toBe(200);
+      const ids = new Set(Array.from({ length: 10000 }, () => createSessionId(now)));
+      expect(ids.size).toBe(10000);
     });
   });
 
