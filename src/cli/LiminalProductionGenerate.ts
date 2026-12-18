@@ -53,6 +53,7 @@ export function assertGovernedCliCompatibility(input: GovernedCliCompatibility):
 
 export interface ProductionCliGenerateInput extends LoopReplayOptions {
   /** Explicit audio duration subject to reverse fit. */
+  readonly preservation?: import('../editions/Preservation.js').Preservation;
   readonly fitDurationSec?: number;
   readonly prompt: string;
   readonly domain: string;
@@ -130,7 +131,7 @@ export function replayNoticeLines(governed: Pick<ProductionCliGenerateResult, 'a
 const locationFile = (stateRoot: string, operationDirectory: string): string =>
   path.join(stateRoot, 'artifact-locations', `${operationDirectory}.txt`);
 
-type RuntimeFactory = (options: { fitDurationSec?: number; root: string; artifactRoot: string; knowledgeRoot?: string }) => Promise<ProductionLiminalRuntime>;
+type RuntimeFactory = (options: { preservation?: ProductionCliGenerateInput['preservation']; fitDurationSec?: number; root: string; artifactRoot: string; knowledgeRoot?: string }) => Promise<ProductionLiminalRuntime>;
 
 async function assertProductionEntrypointAuthority(): Promise<void> {
   const packageRoot = fileURLToPath(new URL('../..', import.meta.url));
@@ -169,6 +170,7 @@ export async function runProductionCliGenerate(input: ProductionCliGenerateInput
   const runtime = await runtimeFactory({
     root: stateRoot,
     artifactRoot: input.outputRoot,
+    ...(input.preservation ? { preservation: input.preservation } : {}),
     ...(input.fitDurationSec !== undefined ? { fitDurationSec: input.fitDurationSec } : {}),
     ...(knowledgeRoot ? { knowledgeRoot } : {}),
   });

@@ -142,6 +142,7 @@ export function resolveProductionDreamKeys(knowledgeSigningKey: string,
 
 export interface ProductionLiminalRuntimeOptions {
   /** Explicit audio duration subject to reverse fit. */
+  readonly preservation?: import('../editions/Preservation.js').Preservation;
   readonly fitDurationSec?: number;
   readonly root?: string;
   /** Artifact custody may be separate from the journal and product-store root. */
@@ -456,6 +457,7 @@ const generator = options.generator ?? spineExplicitClient('generator');
   const createAuthority = new LiminalCommandService({
     effects: createLiminalProductionEffects({ generator, evaluator, renderer,
       fitDurationSec: options.fitDurationSec,
+      preservation: options.preservation,
       stableLibraryPrompt: options.stableLibraryPrompt, twoStageJudge,
       generatorIdentity: identities.generator, evaluatorIdentity: identities.evaluator,
       rendererIdentity: identities.renderer,
