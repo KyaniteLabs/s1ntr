@@ -2,8 +2,8 @@ import type { RenderEvidence } from '../core/types/GenerationEvaluation.js';
 import type { AudioCaptureResult } from './HeadlessRenderer.js';
 import { audioFloorFailure, measureAudio, measureAudioLevels } from './AudioFloor.js';
 
-/** Version 2 records PCM from a single owning context. Older records may have no stamp. */
-export const AUDIO_CAPTURE_VERSION = 2;
+/** Version 3 requires a complete recording from the single owning context introduced in version 2. */
+export const AUDIO_CAPTURE_VERSION = 3;
 
 /** Summarize measured samples without retaining the raw capture in evidence. */
 export function summarizeAudioCapture(audio?: AudioCaptureResult, fitDurationSec?: number): RenderEvidence['audio'] {

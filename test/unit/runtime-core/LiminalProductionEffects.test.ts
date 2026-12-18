@@ -159,7 +159,7 @@ describe('Liminal production effects', () => {
         rendererIdentity: 'fake/renderer',
       });
       const observation = await effects.render({ playable, domain });
-      expect(observation.audio).toMatchObject({ relevant: true, captureVersion: 2,
+      expect(observation.audio).toMatchObject({ relevant: true, captureVersion: 3,
         peakAmplitude: samples.length && samples.some(Boolean) ? 0.5 : 0,
         rmsAmplitude: samples.length && samples.some(Boolean) ? 0.395285 : 0 });
       const result = await effects.evaluate({ identity: 'fake/evaluator', domain,

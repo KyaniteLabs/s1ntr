@@ -202,6 +202,23 @@ describe('audio judging window (#1641)', () => {
     expect(r.samples.every((s) => s === 0.25)).toBe(true);
   });
 
+  it('collects the full default window when sound starts during stabilization', async () => {
+    const page = growingPage(0, 250);
+    const r = await capture(page, { stabilizationTime: 500 });
+    expect(r.samples).toHaveLength(22_050);
+    expect(r.samples.every(sample => sample === 0.25)).toBe(true);
+    expect(page.waits).toEqual([500, 250]);
+  });
+
+  it('reports a stalled recording without inventing a silent tail', async () => {
+    const page = growingPage(100, 0);
+    const r = await capture(page, { stabilizationTime: 500 });
+    expect(r).toMatchObject({ success: false, error: expect.stringContaining('AUDIO_CAPTURE_INCOMPLETE') });
+    expect(r.samples).toHaveLength(4_410);
+    expect(r.duration).toBeCloseTo(0.1);
+    expect(page.waits).toEqual([500, 250, 250]);
+  });
+
   it('stops waiting at the window length when the piece never fills it', async () => {
     const page = growingPage(0, 0);
     const started = Date.now();

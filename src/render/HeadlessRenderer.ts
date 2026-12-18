@@ -1827,7 +1827,7 @@ export class HeadlessRenderer {
 
   private static audioCaptureScript(windowMs: number): string {
     // IIFE of the compiled module-level init (types erased by tsc).
-    const maxSamples = Math.max(1, Math.floor(44_100 * windowMs / 1_000));
+    const maxSamples = Math.max(1, Math.ceil(44_100 * windowMs / 1_000));
     // The shared music runtime first, so a stored playable that predates it
     // plays exactly as a fresh one does (idempotent on fresh pages).
     return musicRuntimeScript() + '<script>(' + audioCapturePageInit.toString() + `)(${maxSamples});</script>`;
@@ -1946,13 +1946,13 @@ export class HeadlessRenderer {
   private async waitForAudioWindow(page: Page, windowMs: number): Promise<void> {
     const deadline = Date.now() + windowMs;
     for (;;) {
-      const capturedMs = await page.evaluate(() => {
+      const filled = await page.evaluate((duration: number) => {
         const w = window as unknown as { __audioCaptureData?: number[]; __audioCaptureRate?: number };
         const rate = w.__audioCaptureRate && w.__audioCaptureRate > 0 ? w.__audioCaptureRate : 44100;
-        return w.__audioCaptureData ? (w.__audioCaptureData.length / rate) * 1000 : 0;
-      });
+        return (w.__audioCaptureData?.length ?? 0) >= Math.floor(rate * duration / 1000);
+      }, windowMs);
       const left = deadline - Date.now();
-      if (capturedMs >= windowMs || left <= 0) return;
+      if (filled || left <= 0) return;
       await page.waitForTimeout(Math.min(250, left));
     }
   }
@@ -1962,7 +1962,7 @@ export class HeadlessRenderer {
   private async waitForFirstSound(page: Page, domain: RenderDomain): Promise<boolean> {
     const hasSound = () => page.evaluate(() =>
       Boolean((window as unknown as { __audioCaptureData?: number[] }).__audioCaptureData?.length));
-    if (await hasSound()) return false;
+    if (await hasSound()) return true;
     const deadline = Date.now() + 6_000;
     while (Date.now() < deadline) {
       const starting = domain === 'strudel'
@@ -1984,8 +1984,9 @@ export class HeadlessRenderer {
       // Wait for audio to be captured during the stabilization period
       await page.waitForTimeout(opts.stabilizationTime);
       const windowMs = HeadlessRenderer.audioWindowMs(opts);
-      const late = await this.waitForFirstSound(page, domain);
-      if (late || windowMs > opts.stabilizationTime) await this.waitForAudioWindow(page, windowMs);
+      // A partially filled buffer can already be audible when stabilization ends.
+      const started = await this.waitForFirstSound(page, domain);
+      if (started || windowMs > opts.stabilizationTime) await this.waitForAudioWindow(page, windowMs);
 
       // Retrieve the captured audio data
       const audioData = await page.evaluate((duration: number) => {
@@ -2012,20 +2013,16 @@ export class HeadlessRenderer {
         const durationSec = duration / 1000;
         const expectedSamples = Math.floor(sampleRate * durationSec);
 
-        // Trim or pad to expected length
-        let samples: number[];
-        if (captureData.length >= expectedSamples) {
-          samples = captureData.slice(0, expectedSamples);
-        } else {
-          // Pad with zeros if we didn't get enough samples
-          samples = [...captureData, ...new Array(expectedSamples - captureData.length).fill(0)];
-        }
-
+        // Missing samples are unknown. Padding here makes a truncated take
+        // indistinguishable from a piece with an intentional silent ending.
+        const samples = captureData.slice(0, expectedSamples);
+        const short = samples.length < expectedSamples;
         return {
           samples,
           sampleRate,
-          duration: durationSec,
-          hasAudio: true,
+          duration: short ? samples.length / sampleRate : durationSec,
+          hasAudio: !short,
+          short,
           warnings: captureWarnings,
         };
       }, windowMs);
@@ -2036,6 +2033,7 @@ export class HeadlessRenderer {
         duration: audioData.duration,
         success: audioData.hasAudio,
         error: audioData.incomplete ? 'AUDIO_CAPTURE_INCOMPLETE: multiple AudioContexts produced sound'
+          : audioData.short ? 'AUDIO_CAPTURE_INCOMPLETE: recording ended before the requested window'
           : audioData.hasAudio ? undefined : HeadlessRenderer.EMPTY_AUDIO_ERROR,
         warnings: audioData.warnings,
       };
