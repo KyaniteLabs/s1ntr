@@ -81,8 +81,7 @@ if (process.env.SINTER_PROOF_ISOLATION === '1') {
 }
 if (args[0] === 'editions') {
   const { runEditions } = await import('../dist/cli/EditionCli.js');
-  await runEditions(args.slice(1));
-  process.exit(0);
+  process.exit((await runEditions(args.slice(1))) ?? 0);
 }
 // Historical inventory has a read-only path and needs no CLI provider bootstrap.
 if (args[0] === 'learn-from-existing-art') {

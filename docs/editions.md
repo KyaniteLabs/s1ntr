@@ -27,6 +27,8 @@ sinter editions edit "$parent" plan.json new-run
 sinter editions undo "$parent" "$revision" recovered-source.txt
 ```
 
+Edit and compose report the artifact path, admission decision, score and rejection reasons in JSON. Exit 0 indicates admission. Exit 3 indicates a saved render that failed admission. Unscored results have a null score. A failed edit, missing artifact or failed render exits with an error.
+
 Set `revision` to the artifact directory printed by edit. Each edit creates a new run. Undo checks the pair and writes the original source to a new file. Both artifact directories must be available. No original is overwritten.
 
 - The generator receives a bounded excerpt and returns one replacement string. The editor applies it literally. A digest mismatch, ambiguity, no-op, out-of-bounds value, invalid output or validation rewrite fails the command. A failed render can leave diagnostic files. Use a fresh destination after correcting the issue.

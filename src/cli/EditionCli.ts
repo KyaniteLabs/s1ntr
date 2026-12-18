@@ -2,7 +2,7 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { artifact, verifyPair } from '../editions/Artifact.js';
 import { checkPlan, editable, sha, type Plan } from '../editions/Preservation.js';
-import { runProductionCliGenerate } from './LiminalProductionGenerate.js';
+import { runProductionCliGenerate, type ProductionCliGenerateResult } from './LiminalProductionGenerate.js';
 
 import { compare } from '../editions/Compare.js';
 import { profile, decode, advisedBrief } from '../editions/Profile.js';
@@ -16,7 +16,25 @@ sinter editions compare <new-directory> <parent-artifact> <revision-artifact> [.
 sinter editions judge <comparison-directory> <new-model-answers.json>
 sinter editions profile <human|model> <reviewer> <new-profile.json> <key.json> <answers.json> [...]
 sinter editions compose <domain> <profile.json> <new-run> "<brief>"`;
-export async function runEditions(args: string[]): Promise<void> {
+type Evaluation = ProductionCliGenerateResult['result']['evaluation'];
+
+/** A render is evidence even when the evaluator rejects the result. Preserve both. */
+export function reportAdmission(
+  evaluation: Pick<Evaluation, 'admissionEligible' | 'rejectionReasons' | 'score' | 'scoreState'>,
+  artifactDetails: Record<string, unknown>,
+  emit: (text: string) => void = printLine,
+): 0 | 3 {
+  const accepted = evaluation.admissionEligible === true && evaluation.scoreState !== 'unscored';
+  emit(JSON.stringify({
+    ...artifactDetails,
+    score: evaluation.scoreState === 'unscored' ? null : evaluation.score,
+    admissionEligible: accepted,
+    rejectionReasons: evaluation.rejectionReasons,
+  }));
+  return accepted ? 0 : 3;
+}
+
+export async function runEditions(args: string[]): Promise<void | 0 | 3> {
   const [command, path, file, dest] = args;
   if (!command || ['help', '--help'].includes(command)) return printLine(usage);
   if (command === 'compare' && args.length >= 4) return compare(path, args.slice(2));
@@ -54,7 +72,7 @@ export async function runEditions(args: string[]): Promise<void> {
     if (!run.artifactsPresent || run.result.evidence.status !== 'rendered' || run.result.evidence.runtimeErrors.length) {
       throw new Error('Composition did not render cleanly');
     }
-    return printLine(run.sourcePath);
+    return reportAdmission(run.result.evaluation, { artifact: dirname(run.sourcePath), source: run.sourcePath });
   }
   if (command === 'inspect' && args.length === 2) {
     const { source, domain, digest, family } = artifact(path);
@@ -83,8 +101,7 @@ export async function runEditions(args: string[]): Promise<void> {
     }
     const child = artifact(dirname(run.sourcePath));
     verifyPair(parent, child);
-    printLine(JSON.stringify({ artifact: child.dir, digest: child.digest, edition: child.edition, score: run.result.evaluation.score }));
-    return;
+    return reportAdmission(run.result.evaluation, { artifact: child.dir, digest: child.digest, edition: child.edition });
   }
   throw new Error(usage);
 }
