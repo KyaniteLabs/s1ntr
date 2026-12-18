@@ -2441,8 +2441,11 @@ describe('W8C-06 shared Studio/CLI owner-review lifecycle parity', { timeout: 90
       const sandboxDiagnostic = process.env.LIMINAL_DISABLE_SANDBOX === 'true'
         ? /^\[SandboxConfig\] Chrome sandbox is disabled\./
         : /^\[SandboxConfig\] Chromium has no usable OS sandbox on this host, so it runs unsandboxed\./;
-      expect(run.stderr.split('\n')
-        .filter((line) => line.trim() && !browserDiagnostic.test(line) && !sandboxDiagnostic.test(line))).toEqual([]);
+      const diagnostics = run.stderr.split('\n');
+      // Keep the originating browser error with any unexpected continuation lines.
+      const renderErrors = [...new Set(diagnostics.filter(line => line.startsWith('[HeadlessRenderer] Render failed:')))];
+      expect(diagnostics.filter(line => line.trim() && !browserDiagnostic.test(line) && !sandboxDiagnostic.test(line)),
+        renderErrors.join('\n')).toEqual([]);
       expect(run.stderr.match(/\[HeadlessRenderer\] Failed to initialize browser/g)?.length ?? 0).toBe(browser ? 0 : 1);
       expect(run.stdout).toContain('Owner review: file:');
       const candidates = path.join(output, 'campaign-candidates');
