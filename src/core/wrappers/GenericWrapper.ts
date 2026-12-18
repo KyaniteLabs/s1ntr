@@ -12,6 +12,36 @@ import { answerCode } from '../../llm/ModelOutput.js';
 import { scriptSafe, scriptString } from '../../utils/scriptEmbed.js';
 import { musicRuntimeScript } from './musicRuntime.js';
 import { parse } from '@babel/parser';
+import type { Node } from '@babel/types';
+
+// Only omit downloads for a provable subset. Any unknown method, dynamic
+// sound, other statement or mixed pattern retains the full sample library.
+function synthOnlyStrudel(code: string): boolean {
+  function synth(node: Node): boolean {
+    if (node.type !== 'CallExpression') return false;
+    const { callee, arguments: args } = node;
+    if (callee.type === 'Identifier') {
+      return callee.name === 'stack' && args.length > 0 && args.every(synth);
+    }
+    if (callee.type !== 'MemberExpression' || callee.computed || callee.property.type !== 'Identifier') return false;
+    const method = callee.property.name;
+    if (['slow', 'fast', 'gain', 'attack', 'decay', 'sustain', 'release', 'lpf', 'pan'].includes(method)) {
+      return args.length === 1 && args[0].type === 'NumericLiteral' && synth(callee.object);
+    }
+    const voice = callee.object;
+    return (method === 's' || method === 'sound') && args.length === 1
+      && args[0].type === 'StringLiteral' && ['sine', 'triangle', 'square', 'sawtooth'].includes(args[0].value)
+      && voice.type === 'CallExpression' && voice.callee.type === 'Identifier' && voice.callee.name === 'note'
+      && voice.arguments.length === 1 && voice.arguments[0].type === 'StringLiteral';
+  }
+  try {
+    const { body } = parse(code).program;
+    return body.length === 1 && body[0].type === 'ExpressionStatement' && synth(body[0].expression);
+  } catch {
+    // Strudel also accepts syntax outside the JavaScript grammar.
+    return false;
+  }
+}
 
 const STRUDEL_CDN = VENDOR_ASSETS.strudel;
 const HYDRA_CDN = VENDOR_ASSETS.hydra;
@@ -97,6 +127,68 @@ const AUDIO_SCOPE_SCRIPT = `<script>
   };
 })();
 </script>`;
+
+// Both the raw sketch and HTML shell need identical gesture, failure,
+// and cancellation handling. Keep user callbacks in their authored scope.
+const TONE_PREVIEW_CONTROLS = String.raw`
+  function wireTonePreview(playBtn, stopBtn, status, surface) {
+    let request = 0;
+    const message = err => err && err.message ? err.message : String(err);
+    function artworkControl() {
+      const buttons = [...surface.querySelectorAll('button, [role="button"]')].filter(el =>
+        !el.closest('[data-sinter-controls], [hidden], [aria-disabled="true"]') && !el.disabled &&
+        !/\b(stop|pause|mute)\b/i.test([el.textContent, el.getAttribute('aria-label'), el.title, el.id].join(' ')));
+      return buttons.find(el => /\b(play|start|begin|listen|go)\b|▶/i.test(
+        [el.textContent, el.getAttribute('aria-label'), el.title, el.id, el.className].join(' ')))
+        || (surface !== document && buttons.length === 1 && !sinterPlay ? buttons[0] : null);
+    }
+    playBtn.addEventListener('click', async () => {
+      if (toneArtifactError) return;
+      const current = ++request;
+      playBtn.disabled = true;
+      try {
+        try { await Tone.start(); }
+        catch (err) {
+          console.warn('Tone audio context did not start:', err);
+          if (current === request) status.textContent = 'Audio context error: ' + message(err);
+          return;
+        }
+        if (current !== request) return;
+        syncSinterToneTempo();
+        const own = surface === document && sinterPlay ? null : artworkControl();
+        if (own) own.click();
+        else if (sinterPlay) await sinterPlay();
+        if (current !== request) return;
+        syncSinterToneTempo();
+        setTimeout(syncSinterToneTempo, 120);
+        if (window.Tone?.Transport?.start && Tone.Transport.state !== 'started') Tone.Transport.start();
+        status.className = 'playing';
+        status.textContent = '🔊 Playing';
+      } catch (err) {
+        console.error('Tone artifact play error:', err);
+        if (current === request) status.textContent = 'Start error: ' + message(err);
+      } finally {
+        if (current === request) playBtn.disabled = false;
+      }
+    });
+    stopBtn.addEventListener('click', async () => {
+      ++request;
+      playBtn.disabled = stopBtn.disabled = true;
+      // Stop rewinds. Cancel would permanently erase score events scheduled
+      // at load, making a second Play silent. Always try suspension as well.
+      const results = await Promise.allSettled([
+        (async () => window.Tone?.Transport?.stop?.())(),
+        (async () => sinterStop?.())(),
+        (async () => window.Tone?.getContext?.().rawContext?.suspend?.())(),
+      ]);
+      const errors = results.filter(result => result.status === 'rejected').map(result => message(result.reason));
+      if (errors.length) console.warn('Tone stop error:', ...errors);
+      status.className = 'ready';
+      status.textContent = errors.length ? 'Stop error: ' + errors.join('; ') : 'Stopped.';
+      playBtn.disabled = stopBtn.disabled = false;
+    });
+  }
+`;
 
 export type GenericDomain = Extract<EngineDomainString, 'strudel' | 'hydra' | 'tone' | 'shader' | 'revideo' | 'ascii' | 'hyperframes'>;
 
@@ -351,6 +443,7 @@ export class GenericWrapper {
     ${STRUDEL_SECURITY_HEADERS.trim()}
     <title>Strudel Pattern</title>
     ${AUDIO_SCOPE_SCRIPT}
+    ${synthOnlyStrudel(code) ? '<meta name="sinter-audio" content="synth" data-sinter-synth-only>' : ''}
     <script src="${STRUDEL_CDN}"></script>
     ${musicRuntimeScript()}
     <style>
@@ -402,30 +495,58 @@ export class GenericWrapper {
           // A trailing .out() is Kabelsalat's signal-output method; on a Strudel
           // pattern it routes away from superdough and the piece is silent.
           .replace(/\\s*\\.\\s*out\\s*\\(\\s*\\)\\s*;?\\s*$/, '');
-        booted.then(function () { ready = true; status.textContent = 'Ready.'; })
+        var bankWarning = '';
+        booted.then(function () {
+          ready = true;
+          var missing = window.__sinterFailedSampleBanks || [];
+          if (missing.length) bankWarning = ' Unavailable samples: ' + missing.map(function (url) { return url.split('/').pop(); }).join(', ');
+          status.textContent = 'Ready.' + bankWarning;
+        })
           .catch(function (err) { bootFailed = true; console.warn('Strudel boot error:', err); status.textContent = 'Boot error: ' + (err && err.message ? err.message : err); });
-        btn.addEventListener('click', function () {
-          // A failed boot stays failed; only a boot still running asks for patience.
+        var playing = false;
+        var busy = false;
+        btn.addEventListener('click', async function () {
           if (!ready) { if (!bootFailed) status.textContent = 'Still booting — try again in a second.'; return; }
+          // A single handler owns both transitions. Installing a second Stop
+          // listener would also replay the pattern on the very same gesture.
+          if (busy) return;
+          busy = true;
+          btn.setAttribute('aria-busy', 'true');
+          var phase = playing ? 'Stop' : 'Audio context';
           try {
-            // Chrome autoplay policy: the context must resume inside the
-            // gesture handler, before any async work.
+            if (playing) {
+              await strudel.hush();
+              // Hush stops scheduling. Already scheduled notes and effect
+              // tails can still sound until this page's audio clock stops.
+              var activeContext = strudel.getAudioContext();
+              if (activeContext && activeContext.state === 'running' && typeof activeContext.suspend === 'function') {
+                await activeContext.suspend();
+              }
+              playing = false;
+              btn.innerHTML = '&#9654; Play';
+              btn.setAttribute('aria-label', 'Play pattern');
+              status.textContent = 'Stopped.' + bankWarning;
+              return;
+            }
+            // Resume inside the gesture and wait for permission before evaluating.
             var ctx = strudel.getAudioContext();
-            if (ctx && ctx.state === 'suspended') { ctx.resume(); }
-            strudel.evaluate(artwork).then(function (pattern) {
-              // Strudel's REPL catches a pattern error itself, logs it, and
-              // resolves with no pattern: that is not playing.
-              if (!pattern) throw new Error('the pattern did not evaluate');
-              btn.innerHTML = '&#9632; Stop';
-              status.textContent = 'Playing.';
-              btn.onclick = function () { try { strudel.hush(); } catch (e) {} btn.innerHTML = '&#9654; Play'; status.textContent = 'Stopped.'; btn.onclick = null; };
-            }).catch(function (err) {
-              console.error('Strudel playback error:', err);
-              status.textContent = 'Playback error: ' + (err && err.message ? err.message : err);
-            });
+            if (ctx && ctx.state === 'suspended') await ctx.resume();
+            phase = 'Playback';
+            var pattern = await strudel.evaluate(artwork);
+            // The REPL may log an error and resolve without a pattern.
+            if (!pattern) throw new Error('the pattern did not evaluate');
+            playing = true;
+            btn.innerHTML = '&#9632; Stop';
+            btn.setAttribute('aria-label', 'Stop pattern');
+            status.textContent = 'Playing.' + bankWarning;
           } catch (err) {
-            console.error('Strudel playback error:', err);
-            status.textContent = 'Playback error: ' + (err && err.message ? err.message : err);
+            // Only pattern failures count as artwork defects for the judge.
+            if (phase === 'Playback') console.error('Strudel playback error:', err);
+            else console.warn('Strudel ' + phase + ' error:', err);
+            status.textContent = phase + ' error: ' + (err && err.message ? err.message : err);
+          } finally {
+            busy = false;
+            btn.removeAttribute('aria-busy');
           }
         });
       })();
@@ -626,6 +747,9 @@ export class GenericWrapper {
 
                 let startTime = Date.now();
                 function render() {
+                    // A newly attached iframe can initialize at 0 x 0 without
+                    // receiving a resize event when the stage becomes visible.
+                    if (canvas.width !== window.innerWidth || canvas.height !== window.innerHeight) resize();
                     const time = (Date.now() - startTime) / 1000;
                     gl.useProgram(shaderProgram);
                     gl.uniform2f(uResolution, canvas.width, canvas.height);
@@ -1150,7 +1274,8 @@ export class GenericWrapper {
     <div id="status" class="ready" role="status">Ready to play (click Start Audio)</div>
     <canvas id="paper" width="1280" height="320"></canvas>
     <script>
-        let isPlaying = false;
+        let sinterPlay, sinterStop;
+        const nativeStop = window.stop;
         const playBtn = document.getElementById('start');
         const stopBtn = document.getElementById('stop');
         const statusEl = document.getElementById('status');
@@ -1171,6 +1296,8 @@ export class GenericWrapper {
 
         try {
             ${safeCode}
+            if (typeof play === 'function') sinterPlay = play;
+            if (typeof stop === 'function' && stop !== nativeStop) sinterStop = stop;
         } catch (err) {
             toneArtifactError = err;
             console.error('Tone artifact runtime issue:', err);
@@ -1180,42 +1307,8 @@ export class GenericWrapper {
             syncSinterToneTempo();
         }
 
-        playBtn.addEventListener('click', async () => {
-            // Autoplay policy can refuse the context; that is the page, not the artwork.
-            try { await Tone.start(); } catch (err) { console.warn('Tone audio context did not start:', err); }
-            syncSinterToneTempo();
-            if (window.Tone?.Transport?.start) Tone.Transport.start();
-            isPlaying = true;
-            statusEl.className = 'playing';
-            statusEl.textContent = toneArtifactError
-                ? 'Preview shell running; generated Tone code has issue: ' + toneArtifactError.message
-                : '🔊 Playing';
-            try {
-                if (typeof play === 'function') await play();
-                else {
-                    // Many pieces build their engine inside their own Play
-                    // button; press it, never a Stop (#1757).
-                    const own = [...document.querySelectorAll('button, [role="button"]')].find((el) =>
-                        !el.closest('[data-sinter-controls]') && !el.disabled &&
-                        /\\b(play|start|begin|listen)\\b|\u25B6/i.test([el.textContent, el.getAttribute('aria-label'), el.title, el.id, el.className].join(' ')) &&
-                        !/\\b(stop|pause|mute)\\b/i.test([el.textContent, el.getAttribute('aria-label'), el.title].join(' ')));
-                    if (own) own.click();
-                }
-            } catch (err) {
-                console.error('Tone artifact play error:', err);
-                statusEl.textContent = 'Generated Tone code has issue: ' + (err && err.message ? err.message : err);
-            }
-        });
-
-        stopBtn.addEventListener('click', () => {
-            isPlaying = false;
-            statusEl.className = 'ready';
-            statusEl.textContent = 'Stopped';
-            if (window.Tone?.Transport) Tone.Transport.stop();
-            if (typeof stop === 'function') stop();
-            // A piece can start sound outside the transport; Stop silences that too.
-            window.Tone?.getContext?.().rawContext?.suspend?.();
-        });
+        ${TONE_PREVIEW_CONTROLS}
+        wireTonePreview(playBtn, stopBtn, statusEl, document);
     </script>
 </body>
 </html>`;
@@ -1292,7 +1385,9 @@ export class GenericWrapper {
         const liminalToneFallbackBpm = ${bpm};
         let liminalToneBpm = ${bpm};
         let liminalToneBeatSeconds = 60 / liminalToneBpm;
-        let liminalTonePlaying = false;
+        let sinterPlay, sinterStop;
+        const nativeStop = window.stop;
+        let toneArtifactError = null;
         function syncSinterToneTempo() {
             const authoredBpm = Number(window.Tone?.Transport?.bpm?.value);
             liminalToneBpm = Number.isFinite(authoredBpm) && authoredBpm >= 30 && authoredBpm <= 300
@@ -1304,44 +1399,18 @@ export class GenericWrapper {
         window.__sinterDrawScope(liminalToneCanvas);
         try {
             ${inlineScripts}
+            if (typeof play === 'function') sinterPlay = play;
+            if (typeof stop === 'function' && stop !== nativeStop) sinterStop = stop;
         } catch (error) {
+            toneArtifactError = error;
             console.error('Tone artifact script error:', error);
             liminalToneStatus.textContent = 'Tone artifact script error: ' + error.message;
         } finally {
             syncSinterToneTempo();
         }
-        document.getElementById('sinter-tone-start').addEventListener('click', async () => {
-            try {
-                if (window.Tone?.start) await Tone.start();
-            } catch (error) {
-                console.warn('Tone audio context did not start:', error);
-            }
-            try {
-                syncSinterToneTempo();
-                liminalTonePlaying = true;
-                liminalToneStatus.textContent = 'Playing — embedded artifact controls are preserved.';
-                const artifactButton = document.querySelector('#tone-artifact-surface button:not([disabled]), #tone-artifact-surface [role="button"]:not([aria-disabled="true"])');
-                if (artifactButton) artifactButton.click();
-                else if (typeof play === 'function') play();
-                syncSinterToneTempo();
-                setTimeout(syncSinterToneTempo, 120);
-                if (window.Tone?.Transport?.start && Tone.Transport.state !== 'started') Tone.Transport.start();
-            } catch (error) {
-                console.error('Tone preview start error:', error);
-                liminalToneStatus.textContent = 'Start error: ' + error.message;
-            }
-        });
-        document.getElementById('sinter-tone-stop').addEventListener('click', () => {
-            liminalTonePlaying = false;
-            if (window.Tone?.Transport) {
-                Tone.Transport.stop();
-                Tone.Transport.cancel();
-            }
-            if (typeof stop === 'function') stop();
-            // A piece can start sound outside the transport; Stop silences that too.
-            window.Tone?.getContext?.().rawContext?.suspend?.();
-            liminalToneStatus.textContent = 'Stopped.';
-        });
+        ${TONE_PREVIEW_CONTROLS}
+        wireTonePreview(document.getElementById('sinter-tone-start'), document.getElementById('sinter-tone-stop'),
+          liminalToneStatus, document.getElementById('tone-artifact-surface'));
     </script>
 </body>
 </html>`;

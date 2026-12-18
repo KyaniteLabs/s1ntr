@@ -258,6 +258,13 @@ describe('CapabilityRegistry', () => {
   });
 
   describe('supportsVision', () => {
+    it('allows the image-tested Kilo Flash 1214 route without inferring capability for other variants', () => {
+      expect(CapabilityRegistry.supportsVision('deepseek/deepseek-v4.1-flash-1214')).toBe(true);
+      expect(CapabilityRegistry.supportsVision('deepseek/deepseek-v4.1-flash-1214-fast')).toBe(false);
+      expect(CapabilityRegistry.supportsVision('deepseek/deepseek-v4.1-flash-1214:tee')).toBe(false);
+      expect(CapabilityRegistry.supportsVision('deepseek/deepseek-chat')).toBe(false);
+    });
+
     it('returns true for known multimodal families', () => {
       for (const m of [
         'glm-5v-turbo',

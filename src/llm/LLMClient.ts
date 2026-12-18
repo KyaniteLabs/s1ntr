@@ -540,7 +540,10 @@ export class LLMClient {
     // over an explicit baseUrl, because real generators build their client with an
     // explicit endpoint from getEffectiveConfig — gating on `!baseUrl` would let
     // them bypass routing entirely. No active override → behavior unchanged.
-    const override = rawConfig?.role === 'generator' && !rawConfig.explicitTransportOnly
+    // Exact-model runs must keep the selected route through retries and repairs.
+    const explicitTransportOnly = process.env.SINTER_EXPLICIT_TRANSPORT_ONLY === 'true'
+      || rawConfig?.explicitTransportOnly;
+    const override = rawConfig?.role === 'generator' && !explicitTransportOnly
       ? getActiveGeneratorOverride()
       : undefined;
     const config: Partial<LLMConfig> | undefined = override
@@ -648,7 +651,7 @@ export class LLMClient {
           return Number.isFinite(n) && n > 0 ? n : undefined;
         })(),
       role: this.role,
-      explicitTransportOnly: config?.explicitTransportOnly,
+      explicitTransportOnly,
       thinking: config?.thinking ?? resolveThinkingConfig(roleThinking),
       glmCodingPlanSeat: (config?.glmCodingPlanSeat ?? roleSeatFlag) === true
         ? LLMClient.codingPlanDeclarationVerified(model) : false,

@@ -6,7 +6,7 @@
  */
 
 import type { ArchiveEntry } from '../emergence/types.js';
-import type { TasteModelWeights } from './TasteModelTrainer.js';
+import { isTasteModelWeights, scoreTaste, type TasteModelWeights } from './TasteModelTrainer.js';
 
 export interface RankedCandidate {
   entry: ArchiveEntry;
@@ -17,12 +17,15 @@ export interface RankedCandidate {
 export class TasteModelRuntime {
   private weights: TasteModelWeights | null = null;
 
-  load(weights: TasteModelWeights): void {
-    this.weights = weights;
+  /** Reject invalid replacements without disturbing the active model. */
+  load(weights: TasteModelWeights): boolean {
+    if (!isTasteModelWeights(weights, this.weights?.axisWeights.length)) return false;
+    this.weights = structuredClone(weights);
+    return true;
   }
 
   isLoaded(): boolean {
-    return this.weights !== null && this.weights.axisWeights.length > 0;
+    return this.weights !== null;
   }
 
   /**
@@ -32,11 +35,7 @@ export class TasteModelRuntime {
     if (!this.weights) return entry.qualityScore;
 
     const descValues = entry.descriptor.values.map(v => v.value);
-    const descScore = this.weights.axisWeights.reduce(
-      (sum, w, i) => sum + w * (descValues[i] ?? 0), 0,
-    );
-    const qw = this.weights.qualityWeight;
-    return (descScore * (1 - qw)) + (entry.qualityScore * qw);
+    return scoreTaste(this.weights.axisWeights, this.weights.qualityWeight, descValues, entry.qualityScore);
   }
 
   /**
@@ -72,6 +71,6 @@ export class TasteModelRuntime {
   }
 
   getWeights(): TasteModelWeights | null {
-    return this.weights;
+    return structuredClone(this.weights);
   }
 }

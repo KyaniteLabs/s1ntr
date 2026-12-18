@@ -65,7 +65,7 @@ export async function streamDraftGeneration(host: TuiBridgeService, sessionId: s
     // to bound parallel provider load on the fast-preview path.
     const candidateCount = Math.min(3, Math.max(1, Math.floor(Number(options.candidateCount)) || 1));
     const generationStartedAt = Date.now();
-    const intentBrief = buildCreativeIntentBrief(userText);
+    const intentBrief = buildCreativeIntentBrief(userText, options);
     const run = host.beginRun(sessionId, {
       kind: 'creative',
       label: 'Creative draft queued',

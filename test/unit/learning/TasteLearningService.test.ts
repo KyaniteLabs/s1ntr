@@ -2,11 +2,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { existsSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { Logger } from '../../../src/utils/Logger.js';
 import { SinterFS } from '../../../src/fs/SinterFS.js';
 import { resolveSinterProjectRoot } from '../../../src/fs/projectRoot.js';
 import { ArchiveEntriesFSAdapter } from '../../../src/fs/adapters/ArchiveEntries.js';
 import { TasteLearningService, type NimaScorer } from '../../../src/learning/TasteLearningService.js';
 import type { ArchiveEntry } from '../../../src/emergence/types.js';
+import { tasteAlignedIdsFromModel } from '../../../src/reporting/TasteEvidence.js';
 import { createHash } from 'node:crypto';
 import { createCreativeLabelAdmission } from
   '../../../src/learning/CreativeLabelAdmission.js';
@@ -66,6 +68,31 @@ describe('TasteLearningService', () => {
     rmSync(tmpRoot, { recursive: true, force: true });
   });
 
+  it('sees preferences from a second writer when the same service retrains', async () => {
+    const service = new TasteLearningService(sinterFs);
+    expect((await service.trainFromProject()).preferenceEventCount).toBe(0);
+    const other = new TasteLearningService(sinterFs);
+    await other.recordPreference({ action: 'pin', artifactId: 'a' });
+    expect((await service.trainFromProject()).preferenceEventCount).toBe(1);
+  });
+
+  it('distinguishes absent models from damaged model contents in diagnostics', () => {
+    const service = new TasteLearningService(sinterFs);
+    const warn = vi.spyOn(Logger, 'warn').mockImplementation(() => {});
+    try {
+      expect(service.loadLatestModel()).toBeNull();
+      expect(warn).not.toHaveBeenCalled();
+      for (const content of ['{}', '{']) {
+        const ref = sinterFs.writeArtifact({ kind: 'taste-model', filename: 'model.json', content });
+        sinterFs.writeRef('taste/model/latest', ref);
+        expect(service.loadLatestModel()).toBeNull();
+      }
+      expect(warn).toHaveBeenCalledTimes(2);
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
   it('records a preference event in project-local preferences and SinterFS refs', async () => {
     const service = new TasteLearningService(sinterFs);
 
@@ -110,9 +137,59 @@ describe('TasteLearningService', () => {
 
     const loaded = service.loadLatestModel();
     expect(loaded).toMatchObject({
+      axisCount: 2,
       pairCount: summary.pairCount,
       trainingAgreement: summary.weights?.trainingAgreement,
     });
+  });
+
+  it.each([
+    { axisWeights: [1] }, { axisWeights: [1, NaN] }, { axisWeights: [1, 0, 0] },
+  ])('rejects malformed persisted vectors %#', ({ axisWeights }) => {
+    const ref = sinterFs.writeArtifact({
+      kind: 'taste-model', filename: 'taste-model-latest.json',
+      content: JSON.stringify({
+        axisWeights, axisCount: 2, qualityWeight: 0.5, trainedAt: '2026-01-01T00:00:00Z',
+        pairCount: 1, trainingAgreement: 1,
+      }),
+    });
+    sinterFs.writeRef('taste/model/latest', ref);
+    expect(new TasteLearningService(sinterFs).loadLatestModel()).toBeNull();
+  });
+
+  it('retains distinct comparisons by the same voter artifact across reloads (#12)', async () => {
+    const archive = new ArchiveEntriesFSAdapter(sinterFs);
+    for (const id of ['a', 'b', 'c']) archive.writeArchiveEntry(makeEntry(id, 0.5, 0.5));
+    const service = new TasteLearningService(sinterFs);
+    for (const comparedTo of ['b', 'c', 'b']) {
+      await service.recordPreference({ action: 'pairwise-a', artifactId: 'a', comparedTo });
+    }
+    const summary = await new TasteLearningService(sinterFs).trainFromProject();
+    expect(summary.pairCount).toBe(2);
+  });
+
+  it('keeps score-based wins separate from human evidence in readiness (#6)', async () => {
+    const archive = new ArchiveEntriesFSAdapter(sinterFs);
+    const service = new TasteLearningService(sinterFs, { nima: makeNimaStub() });
+    const entries = [];
+    for (let i = 0; i < 5; i++) {
+      const root = makeEntry('parent-' + i, 0.95, 0.95);
+      const child = makeEntry('child-' + i, 0.05, 0.05);
+      child.lineage.parentIds = [root.id];
+      entries.push(root, child);
+      archive.writeArchiveEntry(root);
+      archive.writeArchiveEntry(child);
+    }
+    const scores = await service.trainFromProject();
+    expect(scores.weights?.heldOutAgreement).toBe(1);
+    expect(await tasteAlignedIdsFromModel(sinterFs, entries)).toBeUndefined();
+    expect(scores.weights?.heldOutPseudo?.pairCount).toBe(1);
+    for (let i = 0; i < 5; i++) {
+      await service.recordPreference({ action: 'pairwise-a', artifactId: 'parent-' + i, comparedTo: 'child-' + i });
+    }
+    const voted = await service.trainFromProject();
+    expect(voted.weights?.heldOutHuman).toMatchObject({ pairCount: 1, agreement: 1 });
+    expect((await tasteAlignedIdsFromModel(sinterFs, entries))?.size).toBe(5);
   });
 
   it('scores the persisted model on root-held-out pairs, never only in-sample', async () => {

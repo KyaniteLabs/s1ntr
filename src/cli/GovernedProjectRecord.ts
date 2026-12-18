@@ -177,21 +177,33 @@ async function recordProjectStores(
     await step('trend', () => {
       const trend = path.join(atelier, 'lessons', 'trend.jsonl');
       mkdirSync(path.dirname(trend), { recursive: true });
-      const previous = readFileSyncIfPresent(trend);
-      if (previous.split('\n').some(line => {
+      const previous = readFileSyncIfPresent(trend) ?? '';
+      if (previous.split('\n').some((line, index) => {
+        if (!line.trim()) return false;
         try {
           const row = JSON.parse(line) as { operation_id?: string; artifact?: string };
           return row.operation_id === id || row.artifact === artifactDirectory;
-        } catch { return false; }
+        } catch (cause) {
+          throw new Error(`invalid trend record at line ${index + 1} in ${trend}`, { cause });
+        }
       })) return;
-      appendFileSync(trend, JSON.stringify({ operation_id: id, event_type: 'governed_scored', schema_version: 'sinter.trend/1.2', ts,
+      const separator = previous && !previous.endsWith('\n') ? '\n' : '';
+      appendFileSync(trend, separator + JSON.stringify({ operation_id: id, event_type: 'governed_scored', schema_version: 'sinter.trend/1.2', ts,
         domain: input.domain, score: e.score, level: 'governed', artifact: artifactDirectory,
         model: result.roles.generator }) + '\n');
     });
     await step('champion', () => {
       const file = path.join(atelier, 'governed-best.json');
-      let best: Record<string, { id: string; dir: string; mean: number }> = {};
-      try { best = JSON.parse(readFileSync(file, 'utf8')); } catch { /* first champion */ }
+      // Only ENOENT means first champion. Preserve corrupt state so this step
+      // remains retryable after recovery rather than losing every other domain.
+      const previous = readFileSyncIfPresent(file);
+      const best: Record<string, { id: string; dir: string; mean: number }> =
+        previous === undefined ? {} : JSON.parse(previous);
+      if (!best || typeof best !== 'object' || Array.isArray(best)
+        || Object.values(best).some(entry => typeof entry?.id !== 'string'
+          || typeof entry.dir !== 'string' || !Number.isFinite(entry.mean))) {
+        throw new Error(`invalid champion map in ${file}`);
+      }
       if (best[input.domain] && best[input.domain].mean >= e.score * 5) return;
       best[input.domain] = { id, dir: artifactDirectory, mean: e.score * 5 };
       mkdirSync(path.dirname(file), { recursive: true });
@@ -213,11 +225,11 @@ async function recordProjectStores(
   return { accepted, recorded, alreadyRecorded, failed };
 }
 
-function readFileSyncIfPresent(file: string): string {
+function readFileSyncIfPresent(file: string): string | undefined {
   try {
     return readFileSync(file, 'utf8');
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
-    return '';
+    return undefined;
   }
 }

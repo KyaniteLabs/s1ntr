@@ -375,10 +375,9 @@ export async function resumeWave6Lineage(input: {
     throw new Error(`Wave 6 lineage ${input.lineageId} has no resumable artifact`);
   }
   const artifactCode = await fs.readFile(path.resolve(artifactPath), 'utf8')
-    .catch(() => null);
-  if (artifactCode === null) {
-    throw new Error(`Wave 6 lineage ${input.lineageId} artifact digest mismatch`);
-  }
+    .catch((cause: unknown) => {
+      throw new Error(`Wave 6 lineage ${input.lineageId} cannot read artifact`, { cause });
+    });
   const observedDigest = createHash('sha256').update(artifactCode).digest('hex');
   if (observedDigest !== artifactCodeDigest) {
     throw new Error(`Wave 6 lineage ${input.lineageId} artifact digest mismatch`);

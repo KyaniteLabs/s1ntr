@@ -48,3 +48,14 @@ it('requires an isolated spawn home and permits an explicit opt-out', async () =
     expect((await runSinterAsync(['--version'], { ...env, SINTER_CONFIG_PATH: forbidden, SINTER_PROOF_REAL_STATE: '1' }, dir)).status).toBe(0);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
+
+it('isolates default proof project state while preserving an explicit project', () => {
+  const dir = home();
+  try {
+    const opts = { home: dir, stateRoot: path.join(dir, 'runtime') };
+    const server = { baseUrl: 'about:blank' };
+    expect(fakeProviderEnv(server, opts).SINTER_PROJECT_ROOT).toBe(path.join(dir, 'proof-project'));
+    const projectRoot = path.join(dir, 'chosen-project');
+    expect(fakeProviderEnv(server, { ...opts, projectRoot }).SINTER_PROJECT_ROOT).toBe(projectRoot);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});

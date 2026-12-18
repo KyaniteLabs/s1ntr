@@ -9,6 +9,7 @@
  *
  * Requests that carry images are the vision judge; everything else is the generator.
  */
+import { ciBrowserEnv } from './isolatedCli.js';
 import { assertProofCannotTouchRealState } from '../../src/config/ProofIsolationGuard.js';
 import http from 'node:http';
 import { spawn } from 'node:child_process';
@@ -89,11 +90,11 @@ export async function startFakeProvider(options: FakeProviderOptions = {}): Prom
     close: () => new Promise<void>((resolve) => { server.close(() => resolve()); server.closeAllConnections?.(); }) };
 }
 
-/** Env that points the real binary at the fake provider with an isolated HOME and state root; pass projectRoot to isolate `.sinter` and the gallery too. */
+/** Env that points the real binary at the fake provider with an isolated HOME and state root; projectRoot overrides the isolated project. */
 export function fakeProviderEnv(fake: Pick<FakeProvider, 'baseUrl'>, opts: { home: string; stateRoot: string; projectRoot?: string }): NodeJS.ProcessEnv {
   // Test runners set VITEST/NODE_ENV=test/SINTER_* which switch the binary into harness-executor mode; the fake
   // provider run must look like a plain user shell.
-  const base: NodeJS.ProcessEnv = {};
+  const base: NodeJS.ProcessEnv = ciBrowserEnv();
   for (const [k, v] of Object.entries(process.env)) {
     if (/^(VITEST|NODE_ENV|SINTER_|LIMINAL_|CI$|TEST)/.test(k)) continue;
     base[k] = v;
@@ -105,11 +106,8 @@ export function fakeProviderEnv(fake: Pick<FakeProvider, 'baseUrl'>, opts: { hom
     LIMINAL_ALLOW_LOCALHOST: 'true', LIMINAL_ALLOW_LOCALHOST_LLM: 'true',
     LIMINAL_LLM_BASE_URL: fake.baseUrl, LIMINAL_LLM_MODEL: 'gpt-5.4', LIMINAL_LLM_API_KEY: 'fake-key',
     SINTER_LIMINAL_RUNTIME_ROOT: opts.stateRoot,
-    // The strip above removes the SINTER_PROJECT_ROOT that test/setup.ts sets, so the binary falls back to cwd. Several
-    // tests rely on that (they pass their own cwd). A test that spawns from the repo root must pass projectRoot, or
-    // accepted pieces and the judge's praise land in <repo>/.sinter/seed-archive and later runs read them back as
-    // exemplars (spawned-wiring CI flake, run 3895).
-    ...(opts.projectRoot ? { SINTER_PROJECT_ROOT: opts.projectRoot } : {}),
+    // Keep accepted test pieces, judge feedback and gallery writes inside temporary state.
+    SINTER_PROJECT_ROOT: opts.projectRoot ?? path.join(opts.home, 'proof-project'),
   };
 }
 

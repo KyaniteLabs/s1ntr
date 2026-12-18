@@ -7,7 +7,7 @@
 
 import type { ArchiveEntry } from '../emergence/types.js';
 import type { PreferencePair } from './PreferenceDatasetBuilder.js';
-import type { TasteModelWeights } from './TasteModelTrainer.js';
+import { isUsablePair, type TasteModelWeights } from './TasteModelTrainer.js';
 import { TasteModelRuntime } from './TasteModelRuntime.js';
 
 export interface TasteEvaluationResult {
@@ -61,18 +61,44 @@ function fnv1a(text: string): number {
 }
 
 /**
- * Split archive entries by lineage root BEFORE pair construction, so no root's
- * descendants appear on both sides. Roots are ordered by a stable hash and the
- * first `holdoutFraction` of them are held out. Fewer than `minRoots` → no
- * held-out set (an honest "cannot evaluate", never an in-sample stand-in).
+ * Group connected components before pair construction. A remix links all its
+ * parents, including missing ancestors. A URI, lineage ID or digest can also
+ * identify the same work under a different archive ID.
  */
+function relatedRoots(entries: ArchiveEntry[]): Map<string, string> {
+  const parent = new Map<string, string>();
+  function find(key: string): string {
+    let root = key;
+    while (parent.has(root)) root = parent.get(root)!;
+    while (key !== root) {
+      const next = parent.get(key)!;
+      parent.set(key, root);
+      key = next;
+    }
+    return root;
+  }
+
+  const identity = (id: string) => 'id:' + id.replace(/^sinter:\/\/artifact\//, '');
+  for (const entry of entries) {
+    const keys = [entry.id, entry.lineage?.artifactId, entry.artifactRef?.uri,
+      ...(entry.lineage?.parentIds ?? [])].filter(Boolean).map(identity);
+    for (const hash of [entry.artifactRef?.hash, entry.creativeLabel?.artifactDigest]) {
+      if (hash) keys.push('digest:' + hash.toLowerCase());
+    }
+    // A stable representative makes holdout membership independent of input order.
+    const roots = keys.map(find).sort();
+    for (const root of roots) if (root !== roots[0]) parent.set(root, roots[0]);
+  }
+  return new Map(entries.map(e => [e.id, find(identity(e.id))]));
+}
+
+/** Hold out complete families, or none when there are too few independent groups. */
 export function splitEntriesByRoot(
   entries: ArchiveEntry[],
   holdoutFraction: number = DEFAULT_HOLDOUT,
   minRoots = 2,
 ): { train: ArchiveEntry[]; test: ArchiveEntry[]; rootCount: number } {
-  const byId = new Map(entries.map(e => [e.id, e]));
-  const rootOf = new Map(entries.map(e => [e.id, lineageRootOf(e, byId)]));
+  const rootOf = relatedRoots(entries);
   const roots = [...new Set(rootOf.values())].sort((a, b) => fnv1a(a) - fnv1a(b) || a.localeCompare(b));
   if (roots.length < Math.max(2, minRoots)) return { train: entries, test: [], rootCount: roots.length };
   const testCount = Math.min(roots.length - 1, Math.max(1, Math.round(roots.length * holdoutFraction)));
@@ -107,13 +133,13 @@ export class TasteModelEvaluator {
    * pairs being genuinely unseen (see {@link splitEntriesByRoot}).
    */
   evaluatePairs(
-    testPairs: PreferencePair[],
+    inputPairs: PreferencePair[],
     weights: TasteModelWeights,
   ): TasteEvaluationResult {
-    if (testPairs.length === 0) return { ...EMPTY_RESULT };
-
     const runtime = new TasteModelRuntime();
-    runtime.load(weights);
+    if (!runtime.load(weights)) return { ...EMPTY_RESULT };
+    const testPairs = inputPairs.filter(pair => isUsablePair(pair, weights.axisWeights.length));
+    if (testPairs.length === 0) return { ...EMPTY_RESULT };
 
     let modelCorrect = 0;
     let ties = 0;

@@ -12,13 +12,13 @@
  */
 
 import { harnessMemory } from '../harness/HarnessMemory.js';
-import { getLearnedTasteLikes } from '../harness/learnedTaste.js';
+import { buildLearnedTasteLine } from '../harness/learnedTaste.js';
 // Note: CompostMill integration removed as part of consolidation
 // Note: SwarmOrchestrator type import removed - not used in consolidated version
 import type { GenerationContext, Suggestion } from './types.js';
 import type { SemanticArtMemory } from '../brain/archive/SemanticArtMemory.js';
 import type { CompostMill } from '../compost/CompostMill.js';
-import { createCreativePreferenceSuggestion } from './CreativePreferenceGuide.js';
+import { createCreativePreferenceSuggestion, relevantTaste } from './CreativePreferenceGuide.js';
 
 /** Max knowledge-graph techniques to surface in a single suggestion. */
 const MAX_ART_BRAIN_TECHNIQUES = 3;
@@ -121,7 +121,7 @@ export class GuidanceEngine {
     const archiveSuggestion = this.createArchiveSuggestion();
     if (archiveSuggestion) suggestions.push(archiveSuggestion);
 
-    const sessionTasteSuggestion = this.createSessionTasteSuggestion();
+    const sessionTasteSuggestion = this.createSessionTasteSuggestion(ctx.prompt);
     if (sessionTasteSuggestion) suggestions.push(sessionTasteSuggestion);
 
     const creativePreferenceSuggestion = createCreativePreferenceSuggestion(ctx);
@@ -287,34 +287,23 @@ export class GuidanceEngine {
     };
   }
 
-  /**
-   * Create a learned-taste suggestion from StudioReflection signals. The studio
-   * model distilled past sessions into `session-taste` feedback episodes; surfacing
-   * the aggregated likes here is how the chat's human-preference signal feeds
-   * forward into the next generation — closing the reflection loop.
-   */
-  private createSessionTasteSuggestion(): Suggestion | null {
-    const likes = getLearnedTasteLikes(5);
-    if (likes.length === 0) {
-      return null;
-    }
+  /** Show and apply exactly the same preference guidance as Studio generation. */
+  private createSessionTasteSuggestion(request: string): Suggestion | null {
+    const taste = buildLearnedTasteLine(5, relevantTaste(request));
+    if (!taste) return null;
 
     return {
       type: 'archive',
       title: 'Apply learned taste',
-      description: `From past sessions you've favored: ${likes.join(', ')}. I'll lean toward these.`,
+      description: taste,
       priority: 'medium',
-      // Wiring the action: feed the learned likes FORWARD as a 'prompt' adaptation
-      // so the next generation's prompt biases toward them (same proven channel as
-      // the archive suggestion — reaches PromptBuilder <learned_guidance>). Closes
-      // the StudioReflection loop at the point of generation, not just at display.
       // eslint-disable-next-line @typescript-eslint/require-await
       action: async () => {
         harnessMemory.recordAdaptation({
           patternName: 'guidance:session-taste',
           patternSeverity: 'low',
           fixType: 'prompt',
-          description: `Bias toward the user's learned preferences from past sessions: ${likes.join(', ')}.`,
+          description: taste,
           success: true,
         });
       },

@@ -19,7 +19,7 @@
 
 import { STRUDEL_TEMPO_SCRIPT } from '../../render/strudelTempo.js';
 
-/** Sample banks every Strudel piece gets: the REPL's defaults plus the
+/** Default Strudel sample banks: the REPL's defaults plus the
  * classic Dirt short names (bd, hh, cp...) that corpus pieces use. */
 export const STRUDEL_SAMPLE_BANKS: readonly string[] = [
   'https://strudel.b-cdn.net/piano.json',
@@ -53,7 +53,9 @@ export function installMusicRuntime(banks: string[], patternNoops: string[]): vo
   };
   let patched = false;
   let booting = false;
-  const step = (): boolean => {
+  // Assign straight to the window. An inferred function name makes tsx
+  // emit a module-local helper that the serialized page cannot call.
+  w.__sinterMusicRuntime = (): boolean => {
     const sd = w.strudel as StrudelGlobal | undefined;
     if (!sd) return false;
     if (!patched && sd.Pattern?.prototype) {
@@ -65,16 +67,28 @@ export function installMusicRuntime(banks: string[], patternNoops: string[]): vo
     }
     if (!booting && typeof sd.initStrudel === 'function' && typeof sd.samples === 'function') {
       booting = true;
-      const sdRef = sd;
-      // The page's Play button waits on this one boot, so the judge and the
-      // viewer start from the same loaded banks.
-      w.__sinterStrudelBoot = sd.initStrudel().then(() => Promise.all(
-        banks.map((u) => (sdRef.samples as (x: string) => Promise<unknown>)(u).catch(() => undefined)),
+      const failedBanks: string[] = [];
+      w.__sinterFailedSampleBanks = failedBanks;
+      // A missing bank degrades sample playback. Keep synthesis usable and
+      // make the exact bank visible to both the playable and the judge.
+      // The renderer may have injected this runtime before parsing the page.
+      // Keep the declaration separate from the vendor tag, which gets inlined.
+      const requiredBanks = window.document?.querySelector('meta[data-sinter-synth-only]') ? [] : banks;
+      const samples = sd.samples;
+      w.__sinterStrudelBoot = Promise.resolve().then(() => sd.initStrudel!()).then(() => Promise.all(
+        requiredBanks.map(async (url) => {
+          try { return await samples.call(sd, url); }
+          catch (error) {
+            failedBanks.push(url);
+            window.console.warn('Strudel sample bank unavailable:', url, error);
+            return undefined;
+          }
+        }),
       ));
     }
     return patched && booting;
   };
-  w.__sinterMusicRuntime = step;
+  const step = w.__sinterMusicRuntime as () => boolean;
   if (step()) return;
   const timer = setInterval(() => { if (step()) clearInterval(timer); }, 50);
   setTimeout(() => clearInterval(timer), 30_000);

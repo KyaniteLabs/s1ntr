@@ -42,6 +42,7 @@ import { SVG_MODE_PROFILES, inferSVGMode, type SVGMode } from '../generators/svg
 import { validateSVG } from '../generators/svg/SVGValidator.js';
 import { parseRevisionPrompt, DEMANDING_CRITIQUE } from '../generators/revision/RevisionBrief.js';
 import { extractFragmentSpec, validateSVGFragment, type SVGFragmentSpec } from '../generators/svg/SVGFragment.js';
+import { excessiveSilence } from '../render/AudioFloor.js';
 import { summarizeAudioCapture } from '../render/AudioEvidence.js';
 import { describeSettingsSpec, EngineSettingsError, parseEngineReply } from '../generators/engine/EngineSettings.js';
 import { NBE_SETTINGS_SPEC, readEngineChoice, renderNbeFromChoice, validateNbeSettings } from '../generators/nbe/NbeSettings.js';
@@ -58,6 +59,8 @@ export interface LiminalRendererPort {
 }
 
 export interface LiminalProductionEffectsOptions {
+  /** Explicit audio duration subject to reverse fit. */
+  readonly fitDurationSec?: number;
   readonly generator: LLMClient;
   readonly stableLibraryPrompt?: boolean;
   /** Seat-routing escalation (FrugalGPT pattern): strong long-code seat for
@@ -112,16 +115,16 @@ const DOMAIN_OUTPUT_CONTRACT: Readonly<Record<LiminalProductionDomain, string>> 
   three: 'Return complete Three.js JavaScript for one runnable scene with scene, camera, renderer, an animation loop and resize handling.',
   shader: 'Return one complete GLSL fragment shader with main(), a precision statement, and the u_time and u_resolution uniforms. GLSL ES 1.0 (WebGL1): for-loop bounds must be constants (for (int i = 0; i < 16; i++), never a uniform or variable bound; use break to stop early), and index arrays only with constants or loop indices.',
   glsl: 'Return one complete GLSL fragment shader with main(), a precision statement, and the u_time and u_resolution uniforms. GLSL ES 1.0 (WebGL1): for-loop bounds must be constants (for (int i = 0; i < 16; i++), never a uniform or variable bound; use break to stop early), and index arrays only with constants or loop indices.',
-  hydra: 'Return raw executable Hydra synth code. HARD RULES: build ONLY from sources osc(), noise(), shape(), gradient(), voronoi(), solid(), src(); chain with .rotate() .scale() .modulate() .kaleid() .repeat() .color() .mult() .add() .diff() .blend(); there are NO .sin/.cos/.sqrt/.pow/.feedback methods — never call JS math on sources; the chain MUST end with .out(). Example shape: osc(8,0.2,0.4).rotate(0.7).scale(1.4).color(2,0.5,0.3).out(). THE WORK MUST ANIMATE: use the GLOBAL `time` variable (NOT a.time — that is audio-scoped and stays undefined/frozen without audio). Drive parameters via arrow functions: .rotate(()=>time*0.1).scale(()=>1.2+Math.sin(time/4)*0.3); a static single frame is a FAILED piece. Use at least three independently-timed parameters at different tempos. NEVER invent helper functions or custom names (driftNoise, makeFlow, etc. are NOT hydra) — every function call must be a built-in hydra source or method; hallucinated helpers crash the whole piece with ReferenceError.',
+  hydra: 'Return raw executable Hydra synth code. Hydra noise() is a texture source, as in .modulate(noise(3), 0.1). Use Math.sin(time) for numeric animation. HARD RULES: build ONLY from sources osc(), noise(), shape(), gradient(), voronoi(), solid(), src(); chain with .rotate() .scale() .modulate() .kaleid() .repeat() .color() .mult() .add() .diff() .blend(); there are NO .sin/.cos/.sqrt/.pow/.feedback methods — never call JS math on sources; the chain MUST end with .out(). Example shape: osc(8,0.2,0.4).rotate(0.7).scale(1.4).color(2,0.5,0.3).out(). THE WORK MUST ANIMATE: use the GLOBAL `time` variable (NOT a.time — that is audio-scoped and stays undefined/frozen without audio). Drive parameters via arrow functions: .rotate(()=>time*0.1).scale(()=>1.2+Math.sin(time/4)*0.3); a static single frame is a FAILED piece. Use at least three independently-timed parameters at different tempos. NEVER invent helper functions or custom names (driftNoise, makeFlow, etc. are NOT hydra) — every function call must be a built-in hydra source or method; hallucinated helpers crash the whole piece with ReferenceError.',
   strudel: 'Return one runnable Strudel pattern with accessible playback, using Strudel-native patterns and no generic Web Audio code. Strudel is a pattern language, not p5 or plain JavaScript: no setup(), draw(), loops, createCanvas or drawing calls. Chain pattern methods on mini-notation strings and end with ONE expression, for example stack(note("c3 e3 g3").s("sawtooth").slow(2), s("bd*4")).',
-  tone: 'Return complete runnable Tone.js code with accessible playback controls. Tone.Transport is a ready-made singleton, never a class: write Tone.Transport.bpm.value = 90, Tone.Transport.scheduleRepeat(fn, "8n") and Tone.Transport.start(), and never new Tone.Transport().',
+  tone: 'Return complete runnable Tone.js code with accessible playback controls. Set explicit synth volumes in dB, leave headroom for layered voices and delay tails, and schedule each note only once. Tone.Transport is a ready-made singleton, never a class: write Tone.Transport.bpm.value = 90, Tone.Transport.scheduleRepeat(fn, "8n") and Tone.Transport.start(), and never new Tone.Transport().',
   svg: 'Return one complete SVG document.',
   html: 'Return one complete self-contained HTML document: semantic HTML, CSS, and accessible interaction states.',
   dataviz: 'Return one complete D3.js HTML visualization with an SVG or canvas mount. d3 has no d3.random() or d3.seedrandom: use Math.random(), or call the generator a factory returns, such as d3.randomUniform(0, 1)(), d3.randomNormal(0, 1)(), d3.randomInt(0, 10)() or d3.randomLcg(42)().',
   custom: `Return one complete custom-medium HTML document with a visible render mount. ${META_DESCRIPTOR_CONTRACT}`,
   ascii: 'Return only the final ASCII artwork: a multi-line composition with a strong silhouette and careful spacing.',
   kinetic: 'Return one complete self-contained kinetic HTML document.',
-  textgen: 'Return only raw text artwork with varied line lengths forming a deliberate typographic composition. No HTML, JavaScript, or markdown fences.',
+  textgen: 'Return only raw text artwork with varied line lengths forming a deliberate typographic composition. Keep the requested line count, line breaks and leading spaces. Count indentation toward each line width limit. Follow the requested shape exactly. No HTML, JavaScript, or markdown fences.',
   blender: 'Return only a raw Blender Python (bpy) script that starts with `import bpy` and builds objects, materials, a light and a camera. Do not call bpy.ops.render.',
   datamosh: DATAMOSH_CONTRACT,
   nbe: 'Return ONE JSON object of nbe engine settings (palette, layout, emitters, fieldScale, fieldLayers, flow, swirl, speed, persistence, glow, seed, reason) and nothing else. Do not write HTML or code: the deterministic engine renders your settings.',
@@ -240,6 +243,7 @@ function observationFromRender(
   identity: string,
   timingMs: number,
   domain: LiminalProductionDomain,
+  fitDurationSec?: number,
 ): RenderedObservation {
   const earlyFrame = result.screenshot?.success ? result.screenshot.buffer : undefined;
   const lateFrame = result.lateScreenshot?.success ? result.lateScreenshot.buffer : undefined;
@@ -255,7 +259,7 @@ function observationFromRender(
   const contained = Boolean(containment?.networkIsolated
     && containment.permissionsDenied && containment.cleanupSucceeded);
   const audioRelevant = domain === 'tone' || domain === 'strudel';
-  const audioEvidence = audioRelevant ? summarizeAudioCapture(result.audio) : undefined;
+  const audioEvidence = audioRelevant ? summarizeAudioCapture(result.audio, fitDurationSec) : undefined;
   return Object.freeze({
     status: !result.success ? 'failed' : complete && contained ? 'rendered' : 'degraded',
     rendererIdentity: identity,
@@ -494,6 +498,22 @@ function validateWithRecovery(
   return { source, validation };
 }
 
+async function smokeContentProblem(domain: LiminalProductionDomain, result: RenderResult, fitDurationSec?: number, requireAudio = false): Promise<string | null> {
+  if (domain !== 'tone' && domain !== 'strudel') return smokeFrameProblem(domain, result);
+  // Missing capture is not a reason to ask the author to rewrite music.
+  // It also cannot certify that a previously measured fault was repaired.
+  const measured = summarizeAudioCapture(result.audio, fitDurationSec);
+  // Reverse fit owns the one timing revision. Do not spend a second call
+  // correcting the same short take here. The final floor still runs.
+  if (!requireAudio && fitDurationSec && fitDurationSec > 0 && measured?.success
+    && (measured.peakAmplitude ?? 0) <= 1 && excessiveSilence(measured.silentShare)) return null;
+  if (measured?.floorFailure) {
+    return `Measured audio: ${measured.floorFailure}. Check the mix and scheduling. Preserve the intended melody, timbre and timing.`;
+  }
+  if (requireAudio && (!measured?.success || measured.silentShare === undefined)) return 'Audio repair could not be verified';
+  return null;
+}
+
 function productionRenderOptions(domain: LiminalProductionDomain): RenderOptions {
   return {
     domain: renderDomain(domain), networkPolicy: 'isolated',
@@ -559,6 +579,15 @@ export function createLiminalProductionEffects(
       setSinterMemoryStage('create:prepare-generation');
       if (input.identity !== options.generatorIdentity) throw new UnsentTransportError('GENERATOR_IDENTITY_MISMATCH');
       const domain = requireDomain(input.domain);
+      if (domain === 'datamosh') {
+        const library = new FootageLibrary();
+        if (library.list().length === 0) {
+          const problem = library.problems()[0];
+          const detail = problem ? problem.file + ' — ' + problem.error : 'no clips registered';
+          throw new UnsentTransportError(
+            `DATAMOSH_FOOTAGE_UNAVAILABLE: ${detail}. Add licensed clips to ${library.root} or set SINTER_FOOTAGE_ROOT.`);
+        }
+      }
       const generationStartedAt = performance.now();
       // Fragment briefs (--output-mode fragment) carry a spec marker; they force embed mode (#1162).
       // Revision loops (--revise-from) carry the previous piece after the request: domain hints read the request only.
@@ -581,6 +610,7 @@ export function createLiminalProductionEffects(
         const saved = await store?.load(key);
         if (saved && saved.identity === identity && saved.kind === kind && saved.settings === settings) {
           return { success: true, code: saved.code,
+            ...(saved.explanation ? { explanation: saved.explanation } : {}),
             ...(saved.reasoning ? { reasoning: saved.reasoning } : {}),
             ...(saved.provenance !== undefined ? { provenance: saved.provenance } : {}),
             ...(saved.usage !== undefined ? { usage: saved.usage } : {}) } as LLMResponse;
@@ -599,15 +629,19 @@ export function createLiminalProductionEffects(
             payload: { phase: kind },
           }).catch(() => Logger.warn('LiminalProductionEffects', 'Could not record generation model response'));
         }
-        if (store && response.success && (response.code ?? '').trim().length > 0) {
+        if (store && response.success && response.finishReason !== 'length' && (response.code ?? '').trim().length > 0) {
           const extra = response as { reasoning?: string; provenance?: unknown; usage?: unknown };
           try {
             await store.save(key, { kind, identity, settings, code: response.code,
+              ...(response.explanation ? { explanation: response.explanation } : {}),
               ...(extra.reasoning ? { reasoning: extra.reasoning } : {}),
               ...(extra.provenance !== undefined ? { provenance: extra.provenance } : {}),
               ...(extra.usage !== undefined ? { usage: extra.usage } : {}),
               savedAt: new Date().toISOString() });
-          } catch { /* a checkpoint write must never break generation */ }
+          } catch (error) {
+            Logger.warn('LiminalProductionEffects', 'Could not save generation checkpoint', kind,
+              (error as NodeJS.ErrnoException | null)?.code ?? 'unknown error');
+          }
         }
         return response;
       };
@@ -629,7 +663,10 @@ export function createLiminalProductionEffects(
       // reproduce identical prompts even after earlier pieces in the same wave are archived.
       const earlierPieces = (revision || options.stableLibraryPrompt)
         ? []
-        : await loadPieceExemplars(domain, resolveSinterProjectRoot()).catch(() => []);
+        : await loadPieceExemplars(domain, resolveSinterProjectRoot()).catch(() => {
+          Logger.warn('LiminalProductionEffects', 'Could not load archived examples for generation', domain);
+          return [];
+        });
       const judgeComments = earlierPieces.map(piece => piece.praise ?? null);
       const hasJudgeComments = judgeComments.some(Boolean);
       const libraryRandom = options.stableLibraryPrompt
@@ -668,7 +705,7 @@ export function createLiminalProductionEffects(
             outcome: response.success ? 'success' : 'failure',
             duration: 0, iteration: 0,
           });
-        } catch { /* telemetry must never break generation */ }
+        } catch { Logger.warn('LiminalProductionEffects', 'Could not capture generation telemetry'); }
         setSinterMemoryStage('create:primary-validation');
         let { source, validation } = validateWithRecovery(response.code ?? '', domain, svgMode, fragmentSpec, input.prompt);
         // #1643: a reply cut off at the output cap fails validation as a syntax
@@ -726,13 +763,13 @@ export function createLiminalProductionEffects(
               outcome: strictRetry.success ? 'success' : 'failure',
               duration: 0, iteration: 1,
             });
-          } catch { /* telemetry must never break generation */ }
+          } catch { Logger.warn('LiminalProductionEffects', 'Could not capture generation telemetry'); }
           const retried = validateWithRecovery(strictRetry.code ?? '', domain, svgMode, fragmentSpec, input.prompt);
-          if (!retried.validation.valid && strictRetry.finishReason === 'length') {
+          if (strictRetry.finishReason === 'length') {
             // eslint-disable-next-line require-atomic-updates -- truncatedCap is a let-local of this generate() invocation; no other task can read or write it across the await
             truncatedCap = retryOpts()?.maxTokens ?? outputCap;
           }
-          if (strictRetry.success && retried.validation.valid) {
+          if (strictRetry.success && strictRetry.finishReason !== 'length' && retried.validation.valid) {
             // eslint-disable-next-line require-atomic-updates -- source/validation are let-locals of this generate() invocation; no other task can read or write them across the await
             source = retried.source;
             // eslint-disable-next-line require-atomic-updates -- source/validation are let-locals of this generate() invocation; no other task can read or write them across the await
@@ -753,7 +790,7 @@ export function createLiminalProductionEffects(
             systemPrompt, budgeted(userPrompt, options.escalationGenerator), undefined, true,
           ));
           const escalatedRecovered = validateWithRecovery(escalated.code ?? '', domain, svgMode, fragmentSpec, input.prompt);
-          if (escalated.success && escalatedRecovered.validation.valid) {
+          if (escalated.success && escalated.finishReason !== 'length' && escalatedRecovered.validation.valid) {
             // eslint-disable-next-line require-atomic-updates -- source/validation are let-locals of this generate() invocation; no other task can read or write them across the await
             source = escalatedRecovered.source;
             // eslint-disable-next-line require-atomic-updates -- source/validation are let-locals of this generate() invocation; no other task can read or write them across the await
@@ -811,8 +848,8 @@ export function createLiminalProductionEffects(
               repairCodeChars: (repair.code ?? '').length,
               repairReasoningChars: ((repair as { reasoning?: string }).reasoning ?? '').length,
             });
-          } catch { /* telemetry must never break generation */ }
-          if (!repaired.validation.valid && repair.finishReason === 'length') {
+          } catch { Logger.warn('LiminalProductionEffects', 'Could not capture generation telemetry'); }
+          if (repair.finishReason === 'length') {
             // eslint-disable-next-line require-atomic-updates -- truncatedCap is a let-local of this generate() invocation; no other task can read or write it across the await
             truncatedCap = repairOpts?.maxTokens ?? outputCap;
           }
@@ -877,24 +914,24 @@ export function createLiminalProductionEffects(
           if (environmentFailure !== null) throw new Error(`LIMINAL_RENDER_ENVIRONMENT_UNAVAILABLE: ${environmentFailure}`);
           const runtimeErrors = smokeRuntimeErrors(smoke);
           // #1744: a clean run that drew nothing is still a lost take.
-          const frameProblem = smoke.success && runtimeErrors.length === 0 ? await smokeFrameProblem(domain, smoke) : null;
+          const contentProblem = smoke.success && runtimeErrors.length === 0 ? await smokeContentProblem(domain, smoke, options.fitDurationSec) : null;
           // Say when the pre-judge check could not run: a silent skip hid why a too-dark take reached the judge unrepaired.
           if (!smoke.success && runtimeErrors.length === 0) {
-            console.error(`[create] smoke render unavailable (${smoke.failureKind ?? 'no failure kind'}: ${String(smoke.error ?? smoke.errors[0] ?? 'no error text').slice(0, 200)}); the take goes to the judge without a pre-judge check`);
-          } else if (runtimeErrors.length > 0 || frameProblem !== null) {
-            console.error(`[create] smoke render found ${runtimeErrors.length > 0 ? `${runtimeErrors.length} runtime error(s)` : `a frame problem: ${frameProblem!.slice(0, 160)}`}; one repair turn`);
+            Logger.error('create', `smoke render unavailable (${smoke.failureKind ?? 'no failure kind'}: ${String(smoke.error ?? smoke.errors[0] ?? 'no error text').slice(0, 200)}); the take goes to the judge without a pre-judge check`);
+          } else if (runtimeErrors.length > 0 || contentProblem !== null) {
+            Logger.error('create', `smoke render found ${runtimeErrors.length > 0 ? `${runtimeErrors.length} runtime error(s)` : `a content problem: ${contentProblem!.slice(0, 160)}`}; one repair turn`);
           }
           const remainingMs = options.generationWallMs === undefined ? undefined
             : options.generationWallMs - (performance.now() - generationStartedAt) - 60_000;
-          if (runtimeErrors.length > 0 || frameProblem !== null) {
+          if (runtimeErrors.length > 0 || contentProblem !== null) {
             degraded = { reason: 'runtime-repair-failed',
-              errors: [...runtimeErrors.slice(0, 5).map(e => String(e).slice(0, 500)), ...(frameProblem !== null ? [frameProblem] : [])] };
+              errors: [...runtimeErrors.slice(0, 5).map(e => String(e).slice(0, 500)), ...(contentProblem !== null ? [contentProblem] : [])] };
           }
-          if ((runtimeErrors.length > 0 || frameProblem !== null) && (remainingMs === undefined || remainingMs > 0)) {
+          if ((runtimeErrors.length > 0 || contentProblem !== null) && (remainingMs === undefined || remainingMs > 0)) {
             setSinterMemoryStage('create:runtime-repair-transport');
             const failingChecks = runtimeErrors.slice(0, 5)
               .map(e => `browser runtime error: ${String(e).split('\n')[0].slice(0, 300)}`);
-            if (frameProblem !== null) failingChecks.push(frameProblem);
+            if (contentProblem !== null) failingChecks.push(contentProblem);
             const repairDeadlineMs = remainingMs === undefined ? undefined
               : Math.max(1, Math.min(180_000, Math.floor(remainingMs)));
             const repairSignal = repairDeadlineMs === undefined ? undefined : AbortSignal.timeout(repairDeadlineMs);
@@ -907,18 +944,18 @@ export function createLiminalProductionEffects(
             ));
             if (repairSignal?.aborted) throw new Error('LIMINAL_REPAIR_DEADLINE_EXCEEDED');
             const repaired = validateWithRecovery(stripRepairEnvelope(repair.code ?? ''), domain, svgMode, fragmentSpec, input.prompt);
-            if (repair.success && repaired.validation.valid) {
+            if (repair.success && repair.finishReason !== 'length' && repaired.validation.valid) {
               const repairedIntent = resolveLibraryIntent(declarationText(repair), repaired.validation.cleanedCode);
               const repairedPlayable = wrapPlayable(repaired.validation.cleanedCode, domain, repairedIntent.libraries);
               const recheck = await renderContained(options.renderer, repairedPlayable, domain);
-              if (recheck.success && recheck.errors.length === 0 && await smokeFrameProblem(domain, recheck) === null) {
+              if (recheck.success && recheck.errors.length === 0 && await smokeContentProblem(domain, recheck, options.fitDurationSec, contentProblem !== null) === null) {
                 // eslint-disable-next-line require-atomic-updates -- source/validation are let-locals of this generate() invocation; no other task can read or write them across the await
                 validation = repaired.validation;
                 libraryIntent = repairedIntent;
                 playable = repairedPlayable;
                 acceptedFrom = 'runtime-repair';
                 degraded = undefined;
-                console.error('[create] repair turn kept: its smoke render is clean');
+                Logger.warn('create', 'repair turn kept: its smoke render is clean');
                 acceptedProvenance = repair.provenance ?? null;
                 acceptedUsage = repair.usage ?? null;
               }
@@ -928,7 +965,15 @@ export function createLiminalProductionEffects(
         // The turn produced an artifact: its checkpoints did their job. Clear
         // them so the next run of the same brief samples fresh.
         if (options.checkpoints) {
-          await Promise.all(checkpointKeys.map(key => options.checkpoints!.remove(key).catch(() => {})));
+          const store = options.checkpoints;
+          await Promise.all(checkpointKeys.map(async key => {
+            try {
+              await store.remove(key);
+            } catch (error) {
+              Logger.warn('LiminalProductionEffects', 'Could not remove generation checkpoint', key,
+                (error as NodeJS.ErrnoException | null)?.code ?? 'unknown error');
+            }
+          }));
         }
         return {
           source: validation.cleanedCode,
@@ -967,7 +1012,7 @@ export function createLiminalProductionEffects(
       const started = performance.now();
       const result = await renderContained(options.renderer, input.playable, domain);
       return observationFromRender(result, options.rendererIdentity,
-        Math.round(performance.now() - started), domain);
+        Math.round(performance.now() - started), domain, options.fitDurationSec);
     },
 
     async evaluate(input) {
@@ -993,6 +1038,8 @@ export function createLiminalProductionEffects(
         const audioDomain = domain === 'tone' || domain === 'strudel';
         const craftBrief = domain === 'svg'
           ? 'Evaluate only the visible static vector artwork against primordial craft principles. SVG is a still medium: judge motionPurpose by how the composition directs the eye, and never penalise the absence of movement between frames.'
+          : domain === 'textgen'
+            ? 'Evaluate the static text artwork. Check the actual words, line count, indentation, line breaks and shape against the request. Judge reading rhythm and the path of the eye for motionPurpose.'
           : domain === 'ascii'
             ? 'Evaluate the static ASCII artwork against primordial craft principles. The Code below is the exact text shown on screen (light glyphs on a dark page, so pixel averages read dark): judge the composition of the characters, and never penalise darkness or the absence of movement between frames.'
           : domain === 'datamosh'
@@ -1033,7 +1080,7 @@ export function createLiminalProductionEffects(
         if (decisionEvaluator === undefined) decisionEvaluator = decisionEvaluatorFor(options) ?? null;
         const evaluation = await singleTransport(() => scoreRenderedEvidence(
           evidence,
-          audioDomain || domain === 'ascii' ? input.source ?? '' : '',
+          audioDomain || domain === 'ascii' || domain === 'textgen' ? input.source ?? '' : '',
           brief,
           options.evaluator,
           domain,

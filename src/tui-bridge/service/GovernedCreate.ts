@@ -41,7 +41,7 @@ export async function streamGovernedProductCreate(host: TuiBridgeService, sessio
         ? await host.resolvePriorArtifactExcerpt(options.creativePreferences.priorRunReceipt)
         : undefined;
       const providerPrompt = promptForCreativeDomain(userText, route.selectedDomain,
-        false, buildCreativeIntentBrief(userText), { ...options, priorArtifactExcerpt });
+        false, buildCreativeIntentBrief(userText, options), { ...options, priorArtifactExcerpt });
       const createOnce = async (prompt: string, maximum = 2) => {
         const command = await host.productCreateCommand!({ prompt,
           domain: route.selectedDomain, layers: [`${route.selectedDomain}-composition`],

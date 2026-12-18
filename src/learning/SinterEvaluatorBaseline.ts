@@ -66,7 +66,8 @@ export async function runEvaluatorBaseline(options: EvaluatorBaselineOptions): P
   const val = await readSplit(options.datasetDir, mode, 'val');
   const test = await readSplit(options.datasetDir, mode, 'test');
   const evalRows = test.length > 0 ? test : val;
-  const trainForModels = [...train, ...val];
+  // Validation can stand in for an empty test split. Never fit on it.
+  const trainForModels = test.length > 0 ? [...train, ...val] : train;
 
   const predictors = buildPredictors(trainForModels);
   const metrics = (Object.entries(predictors) as Array<[BaselineModel, Predictor]>).map(([model, predictor]) =>
@@ -195,6 +196,13 @@ function collectErrors(predictors: Record<BaselineModel, Predictor>, rows: Basel
 function recommend(params: { mode: string; train: BaselineRow[]; val: BaselineRow[]; test: BaselineRow[]; metrics: ModelMetrics[] }): EvaluatorBaselineReport['recommendation'] {
   const best = [...params.metrics].sort((a, b) => b.macroF1 - a.macroF1)[0];
   const totalEval = params.test.length || params.val.length;
+  if (totalEval === 0 || (params.train.length === 0 && (!params.test.length || !params.val.length))) {
+    return {
+      verdict: 'collect_more_data',
+      rationale: 'Both independent training data and held-out evaluation data are required.',
+      nextDataTargets: ['independent training and evaluation rows'],
+    };
+  }
   if (params.mode === 'primary' && (params.train.length < 500 || totalEval < 100)) {
     return {
       verdict: 'collect_more_data',
@@ -223,6 +231,7 @@ function majorityLabel(rows: BaselineRow[]): BaselineLabel {
 }
 
 function maxLabel(counts: Map<BaselineLabel, number>): BaselineLabel {
+  if (counts.size === 0) return 'unscored';
   let best: BaselineLabel = 'unscored';
   let bestCount = -1;
   for (const label of LABELS) {

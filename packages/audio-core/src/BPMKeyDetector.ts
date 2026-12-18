@@ -42,7 +42,8 @@ const NOTE_NAMES = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 
  * @returns Detected tempo with confidence
  */
 export function detectBPM(rmsValues: number[], hopDuration: number = 0.01): TempoResult {
-  if (rmsValues.length < 10) {
+  if (rmsValues.length < 10 || !Number.isFinite(hopDuration) || hopDuration <= 0
+    || rmsValues.some(value => !Number.isFinite(value) || value < 0)) {
     return { bpm: 120, confidence: 0 }; // default fallback
   }
 
@@ -55,7 +56,7 @@ export function detectBPM(rmsValues: number[], hopDuration: number = 0.01): Temp
   // Autocorrelate the onset function
   const minBPM = 60;
   const maxBPM = 200;
-  const minLag = Math.floor(60 / (maxBPM * hopDuration));
+  const minLag = Math.max(1, Math.ceil(60 / (maxBPM * hopDuration)));
   const maxLag = Math.floor(60 / (minBPM * hopDuration));
 
   let bestLag = minLag;
@@ -73,6 +74,9 @@ export function detectBPM(rmsValues: number[], hopDuration: number = 0.01): Temp
     }
   }
 
+  // Short clips may have no admissible lag. Silence and isolated transients
+  // provide no periodic evidence either.
+  if (!Number.isFinite(bestCorrelation) || bestCorrelation <= 0) return { bpm: 120, confidence: 0 };
   const bpm = Math.round(60 / (bestLag * hopDuration));
   const confidence = Math.min(1, bestCorrelation / (rmsValues.length * 0.01));
 

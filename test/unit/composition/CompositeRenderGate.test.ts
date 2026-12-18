@@ -9,7 +9,7 @@ vi.mock('playwright', () => ({ chromium: { launch: chromiumMocks.launch } }));
 function launchBrowserWithPage(page: object) {
   const context = {
     route: vi.fn(), routeWebSocket: vi.fn(), addInitScript: vi.fn(),
-    newPage: vi.fn(async () => page),
+    newPage: vi.fn(async () => ({ $$: async () => [], ...page })),
   };
   const browser = { newContext: vi.fn(async () => context), close: vi.fn(async () => {}) };
   chromiumMocks.launch.mockResolvedValue(browser);
@@ -98,6 +98,22 @@ describe('CompositeRenderGate', () => {
       expect(layersToDemote('washout', ['normal', 'multiply', 'difference'])).toEqual([]);
       expect(layersToDemote('too-dark', ['normal', 'screen', 'lighten'])).toEqual([]);
     });
+  });
+
+  it('rejects a layer showing a Chromium error page before measuring its pixels', async () => {
+    const page = {
+      setContent: vi.fn(),
+      $$: async () => [{
+        contentFrame: async () => ({ url: () => 'chrome-error://chromewebdata/' }),
+        getAttribute: async () => '2',
+      }],
+      screenshot: async () => 'base64-shot',
+      evaluate: async () => measure(0.87),
+    };
+    const { browser } = launchBrowserWithPage(page);
+    await expect(measureCompositeHtml('<iframe class="sinter-layer" data-layer-index="2"></iframe>', { settleMs: 0 }))
+      .rejects.toThrow(/layer 2.*browser error page/);
+    expect(browser.close).toHaveBeenCalledOnce();
   });
 
   it('measures screenshot pixels and always closes the browser', async () => {

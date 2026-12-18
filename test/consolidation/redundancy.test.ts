@@ -5,8 +5,10 @@
  * entry points and the absence of deprecated direct import paths.
  */
 
-import { describe, it, expect, beforeEach } from 'vitest';
-import { existsSync } from 'node:fs';
+import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { existsSync, mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { CollaborationEngine } from '../../src/collab/CollaborationEngine.js';
 import { ScoringEngine } from '../../src/core/ScoringEngine.js';
 import { harnessMemory, HarnessMemory } from '../../src/harness/HarnessMemory.js';
@@ -208,14 +210,27 @@ describe('Consolidated collaboration, scoring, and memory contracts', () => {
       expect(adaptations.some(a => a.id === adaptationId)).toBe(true);
     });
 
-    it('should provide memory status', () => {
-      const status = harnessMemory.getStatus();
-      
-      expect(status.initialized).toBe(true);
-      expect(typeof status.tasksTotal).toBe('number');
-      expect(typeof status.episodesTotal).toBe('number');
-      expect(typeof status.adaptationsTotal).toBe('number');
-      expect(typeof status.patternsTracked).toBe('number');
+    it('reports the memory lifecycle and numeric counters', async () => {
+      const home = mkdtempSync(join(tmpdir(), 'sinter-memory-status-'));
+      vi.stubEnv('HOME', home);
+      vi.stubEnv('USERPROFILE', home);
+      const memory = new HarnessMemory();
+      try {
+        expect(memory.getStatus().initialized).toBe(false);
+        await memory.initialize();
+        const status = memory.getStatus();
+        expect(status.initialized).toBe(true);
+        expect(typeof status.tasksTotal).toBe('number');
+        expect(typeof status.episodesTotal).toBe('number');
+        expect(typeof status.adaptationsTotal).toBe('number');
+        expect(typeof status.patternsTracked).toBe('number');
+        await memory.shutdown();
+        expect(memory.getStatus().initialized).toBe(false);
+      } finally {
+        await memory.shutdown();
+        vi.unstubAllEnvs();
+        rmSync(home, { recursive: true, force: true });
+      }
     });
   });
 

@@ -23,7 +23,7 @@ const DEFAULT_LINEAGE_DIR = join(homedir(), '.sinter', 'lineage');
 export class LineageTracker {
   private readonly lineageDir: string;
   private cache: Map<string, LineageRecord> = new Map();
-  private loaded = false;
+  private loading?: Promise<void>;
   /** Lineage files that could not be read as a record (not silently dropped). */
   private corruptFiles: string[] = [];
 
@@ -56,8 +56,8 @@ export class LineageTracker {
       createdAt: params.createdAt ?? new Date().toISOString(),
     };
 
-    this.cache.set(record.artifactId, record);
     await this.persist(record);
+    this.cache.set(record.artifactId, record);
 
     Logger.info('LineageTracker', `Recorded ${record.provenance} for ${record.artifactId} (parents: ${record.parentIds.length})`);
     return record;
@@ -233,11 +233,16 @@ export class LineageTracker {
   }
 
   private async ensureLoaded(): Promise<void> {
-    if (this.loaded) return;
-    this.loaded = true;
+    this.loading ??= this.loadExisting().catch(error => {
+      this.loading = undefined;
+      throw error;
+    });
+    await this.loading;
+  }
 
+  private async loadExisting(): Promise<void> {
     try {
-      const files = await fs.readdir(this.lineageDir).catch(() => [] as string[]);
+      const files = await fs.readdir(this.lineageDir);
       for (const file of files) {
         if (!file.endsWith('.json')) continue;
         try {
@@ -256,8 +261,8 @@ export class LineageTracker {
         Logger.warn('LineageTracker', `Skipped ${this.corruptFiles.length} unreadable lineage record(s): ${this.corruptFiles.join(', ')}`);
       }
       Logger.info('LineageTracker', `Loaded ${this.cache.size} lineage records`);
-    } catch {
-      // Directory doesn't exist yet — will be created on first persist
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
     }
   }
 

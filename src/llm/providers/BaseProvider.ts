@@ -208,7 +208,7 @@ export abstract class BaseProvider {
     reservation?: ReservedProviderTransport): AsyncGenerator<StreamEvent> {
     const config = this.claimReservedTransport(reservation);
     let callId: string | undefined;
-    let status: 'success' | 'error' = 'success';
+    let status: 'success' | 'error' = 'error';
     let usage: { inputTokens: number; outputTokens: number } | undefined;
     try {
       callId = authorizeProviderInvocation({ provider: config.logicalProvider ?? this.name,
@@ -218,20 +218,32 @@ export abstract class BaseProvider {
         } });
       assertWithinBudget(config.baseUrl, config.model);
       const iterator = this.streamImpl(req);
-      while (true) {
-        const next = await this.#transportContext.run(config, () => iterator.next());
-        if (next.done) break;
-        const event = next.value;
-        if (event.type === 'error') status = 'error';
-        if (event.type === 'done' && event.usage) usage = event.usage;
-        yield event;
+      try {
+        while (true) {
+          const next = await this.#transportContext.run(config, () => iterator.next());
+          if (next.done) break;
+          const event = next.value;
+          if (event.type === 'done') {
+            status = 'success';
+            usage = event.usage;
+          }
+          yield event;
+          if (event.type === 'done' || event.type === 'error') break;
+        }
+      } finally {
+        // Manual next() delegation must also forward early consumer returns.
+        // Adapters release body readers and host concurrency slots in finally.
+        await this.#transportContext.run(config, () => iterator.return(undefined));
       }
     } catch (error) {
       status = 'error';
       throw error;
     } finally {
-      completeProviderInvocation(callId, status, usage);
-      this.#inFlightCount -= 1;
+      try {
+        completeProviderInvocation(callId, status, usage);
+      } finally {
+        this.#inFlightCount -= 1;
+      }
     }
   }
 

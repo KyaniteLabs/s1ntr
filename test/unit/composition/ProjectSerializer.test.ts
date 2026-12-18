@@ -404,18 +404,21 @@ describe('ProjectSerializer', () => {
   // exportToZip
   // ───────────────────────────────────────────────────────────────────────
   describe('exportToZip', () => {
-    it('returns a Blob (fallback in Node)', async () => {
+    it('returns a Blob', async () => {
       const project = validV2Project();
       const blob = await serializer.exportToZip(project);
       expect(blob).toBeInstanceOf(Blob);
     });
 
-    it('fallback blob contains JSON', async () => {
+    it('writes a real ZIP containing project.json', async () => {
       const project = validV2Project();
       const blob = await serializer.exportToZip(project);
-      const text = await blob.text();
-      const parsed = JSON.parse(text);
-      expect(parsed.version).toBe('2.0');
+      const bytes = new Uint8Array(await blob.arrayBuffer());
+      expect(Array.from(bytes.slice(0, 4))).toEqual([80, 75, 3, 4]);
+      const { unzipSync } = await import('fflate');
+      const entries = unzipSync(bytes);
+      expect(Object.keys(entries)).toEqual(['project.json']);
+      expect(JSON.parse(new TextDecoder().decode(entries['project.json']))).toEqual(project);
     });
   });
 
@@ -423,6 +426,24 @@ describe('ProjectSerializer', () => {
   // importFromZip
   // ───────────────────────────────────────────────────────────────────────
   describe('importFromZip', () => {
+    it('accepts legacy JSON that was labeled ZIP and rejects malformed projects', async () => {
+      const project = validV2Project();
+      const blob = new Blob([JSON.stringify(project)], { type: 'application/zip' });
+      expect(await serializer.importFromZip(blob)).toEqual(project);
+      await expect(serializer.importFromZip(new Blob(['{}']))).rejects.toThrow('Invalid project');
+    });
+
+    it('rejects a ZIP that contains no project or exceeds the declared size limit', async () => {
+      const { zipSync } = await import('fflate');
+      const zip = zipSync({ 'other.json': new Uint8Array() });
+      await expect(serializer.importFromZip(new Blob([new Uint8Array(zip)]))).rejects.toThrow('missing project.json');
+      const oversized = zipSync({ 'project.json': new TextEncoder().encode('{}') });
+      const view = new DataView(oversized.buffer, oversized.byteOffset, oversized.byteLength);
+      const directory = view.getUint32(oversized.length - 6, true);
+      view.setUint32(directory + 24, 129 * 1024 * 1024, true);
+      await expect(serializer.importFromZip(new Blob([new Uint8Array(oversized)]))).rejects.toThrow(/size limit/);
+    });
+
     it('parses JSON blob as project (fallback)', async () => {
       const project = validV2Project();
       const json = JSON.stringify(project);
@@ -472,20 +493,18 @@ describe('ProjectSerializer', () => {
   });
 
   // ───────────────────────────────────────────────────────────────────────
-  // getAssetExtension
+  // Embedded assets
   // ───────────────────────────────────────────────────────────────────────
-  describe('getAssetExtension (via exportProject assets)', () => {
+  describe('embedded asset roundtrip', () => {
     it('handles image assets via export path', async () => {
-      // Test getAssetExtension indirectly through exportToZip with assets
       const project = validV2Project({
         assets: [
-          { id: 'img1', type: 'image' as const, name: 'bg.png', data: 'dGVzdA==' },
+          { id: 'img1', type: 'image' as const, url: 'bg.png', data: 'dGVzdA==' },
         ],
       });
       const blob = await serializer.exportToZip(project);
-      const text = await blob.text();
-      const parsed = JSON.parse(text);
-      expect(parsed.assets[0].type).toBe('image');
+      const parsed = await serializer.importFromZip(blob);
+      expect(parsed.assets).toEqual(project.assets);
     });
   });
 });

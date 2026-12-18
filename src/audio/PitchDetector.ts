@@ -1,15 +1,4 @@
-/**
- * PitchDetector — multi-method pitch detection with confidence scoring.
- *
- * Implements:
- * 1. Autocorrelation-based F0 detection (primary)
- * 2. Zero-crossing rate as secondary hint
- * 3. Hann windowing for spectral leakage reduction
- * 4. Pre-emphasis filter for high-frequency boost
- * 5. Confidence scoring based on autocorrelation peak clarity
- *
- * Ported from VoxForge pitch-detector.ts.
- */
+import { frequencyToMidi, frequencyToNoteName } from './PitchUtils.js';
 
 export interface PitchDetectionResult {
   /** Detected fundamental frequency in Hz, or null if unpitched */
@@ -35,112 +24,62 @@ const MAX_FREQ = 2000;
  * @returns Pitch detection result with confidence
  */
 export function detectPitch(buffer: Float32Array, sampleRate: number): PitchDetectionResult {
-  if (!buffer || buffer.length === 0) {
-    return { frequency: null, clarity: 0, midi: null, noteName: null };
-  }
+  const unpitched = { frequency: null, clarity: 0, midi: null, noteName: null };
+  if (!buffer || buffer.length < 4 || !Number.isFinite(sampleRate) || sampleRate <= 0) return unpitched;
 
-  // Check for silence
-  const rms = Math.sqrt(buffer.reduce((sum, s) => sum + s * s, 0) / buffer.length);
-  if (rms < 0.01) {
-    return { frequency: null, clarity: 0, midi: null, noteName: null };
-  }
+  // Subtract the DC component before estimating both signal level and period.
+  const mean = buffer.reduce((sum, sample) => sum + sample, 0) / buffer.length;
+  const centered = buffer.map(sample => sample - mean);
+  const energy = centered.reduce((sum, sample) => sum + sample * sample, 0);
+  if (!Number.isFinite(energy) || energy / buffer.length < 0.01 ** 2) return unpitched;
 
-  // Pre-emphasis filter (boost high frequencies for clearer pitch)
-  const emphasized = new Float32Array(buffer.length);
-  emphasized[0] = buffer[0];
-  for (let i = 1; i < buffer.length; i++) {
-    emphasized[i] = buffer[i] - 0.97 * buffer[i - 1];
-  }
-
-  // Apply Hann window
-  const windowed = applyHannWindow(emphasized);
-
-  // Autocorrelation
-  const { lag, clarity } = autocorrelation(windowed, sampleRate);
-
-  if (lag === null || clarity < 0.1) {
-    return { frequency: null, clarity, midi: null, noteName: null };
-  }
-
-  const frequency = sampleRate / lag;
-
-  // Validate frequency range
-  if (frequency < MIN_FREQ || frequency > MAX_FREQ) {
-    return { frequency: null, clarity: clarity * 0.5, midi: null, noteName: null };
-  }
-
-  // Convert to MIDI and note name
-  const midi = Math.round(69 + 12 * Math.log2(frequency / 440));
-  const noteName = midiToNoteName(midi);
-
-  return { frequency, clarity, midi, noteName };
+  const peak = firstStrongPeak(centered, sampleRate);
+  if (!peak) return unpitched;
+  const frequency = sampleRate / peak.lag;
+  // Allow half a cent of interpolation error at the band edges.
+  const edge = 2 ** (0.5 / 1200);
+  if (frequency < MIN_FREQ / edge || frequency > MAX_FREQ * edge) return unpitched;
+  const hz = Math.max(MIN_FREQ, Math.min(MAX_FREQ, frequency));
+  return {
+    frequency: hz, clarity: peak.clarity,
+    midi: Math.round(frequencyToMidi(hz)), noteName: frequencyToNoteName(hz),
+  };
 }
 
 /**
- * Compute autocorrelation and find the fundamental period.
+ * McLeod-style normalized square difference. Normalize by the energy of
+ * overlapping samples only. Dividing again by frame length would drive
+ * even a pure tone's clarity towards zero on ordinary audio buffers.
  */
-function autocorrelation(
-  buffer: Float32Array,
-  sampleRate: number,
-): { lag: number | null; clarity: number } {
-  const minLag = Math.floor(sampleRate / MAX_FREQ);
-  const maxLag = Math.min(Math.floor(sampleRate / MIN_FREQ), Math.floor(buffer.length / 2));
-
-  if (maxLag <= minLag) {
-    return { lag: null, clarity: 0 };
-  }
-
-  let bestLag = minLag;
-  let bestCorrelation = -Infinity;
-  let sumSq = 0;
-
-  // Normalize buffer
-  for (let i = 0; i < buffer.length; i++) {
-    sumSq += buffer[i] * buffer[i];
-  }
-  const norm = Math.sqrt(sumSq);
-  if (norm < 1e-10) return { lag: null, clarity: 0 };
-
-  // Compute normalized autocorrelation for each lag
-  for (let lag = minLag; lag <= maxLag; lag++) {
-    let correlation = 0;
-    const n = buffer.length - lag;
-    for (let i = 0; i < n; i++) {
-      correlation += buffer[i] * buffer[i + lag];
+function firstStrongPeak(buffer: Float32Array, sampleRate: number): { lag: number; clarity: number } | null {
+  const maxLag = Math.min(Math.ceil(sampleRate / MIN_FREQ), Math.floor(buffer.length / 2));
+  const values = new Float64Array(maxLag + 2);
+  values[0] = 1;
+  let crossedZero = false;
+  let strongest = 0;
+  const peaks: number[] = [];
+  for (let lag = 1; lag <= maxLag + 1; lag++) {
+    let product = 0;
+    let energy = 0;
+    for (let i = 0; i < buffer.length - lag; i++) {
+      const x = buffer[i];
+      const y = buffer[i + lag];
+      product += x * y;
+      energy += x * x + y * y;
     }
-    correlation /= (n * norm * norm);
-
-    if (correlation > bestCorrelation) {
-      bestCorrelation = correlation;
-      bestLag = lag;
+    values[lag] = energy > 0 ? 2 * product / energy : 0;
+    if (values[lag] <= 0) crossedZero = true;
+    const prev = values[lag - 1];
+    if (crossedZero && lag > 1 && prev > values[lag - 2] && prev >= values[lag] && prev >= 0.5) {
+      peaks.push(lag - 1);
+      strongest = Math.max(strongest, prev);
     }
   }
-
-  // Clarity is the peak autocorrelation value (1.0 = perfect periodic)
-  const clarity = Math.max(0, bestCorrelation);
-
-  return { lag: bestLag, clarity };
-}
-
-/**
- * Apply Hann window to reduce spectral leakage.
- */
-function applyHannWindow(buffer: Float32Array): Float32Array {
-  const windowed = new Float32Array(buffer.length);
-  const n = buffer.length;
-  for (let i = 0; i < n; i++) {
-    const window = 0.5 * (1 - Math.cos((2 * Math.PI * i) / (n - 1)));
-    windowed[i] = buffer[i] * window;
-  }
-  return windowed;
-}
-
-/**
- * Convert MIDI note number to human-readable name.
- */
-function midiToNoteName(midi: number): string {
-  const noteNames = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
-  const octave = Math.floor(midi / 12) - 1;
-  const noteIndex = ((midi % 12) + 12) % 12;
-  return `${noteNames[noteIndex]}${octave}`;
+  // Prefer the earliest comparable peak to avoid octave errors. Refine
+  // its position between samples with a parabola through the neighbors.
+  const peak = peaks.find(index => values[index] >= strongest * 0.9);
+  if (peak === undefined) return null;
+  const left = values[peak - 1], center = values[peak], right = values[peak + 1];
+  const shift = 0.5 * (left - right) / (left - 2 * center + right);
+  return { lag: peak + shift, clarity: Math.min(1, center) };
 }

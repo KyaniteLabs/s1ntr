@@ -1370,6 +1370,43 @@ describe('W8C-05 host-owned campaign funding reservation', () => {
 });
 
 describe('W8C-05 durable per-stage counters and atomic candidate insertion', () => {
+  it.each(['', 'null', '{}', '{"stageId":"stage-a","providerCalls":-1}', '{"stageId":"other","providerCalls":1,"inputTokens":0,"outputTokens":0,"activeMinutes":0}'])(
+    'refuses to reset a damaged or misbound counter on read or increment (%s)', async raw => {
+      const persistence = new FileCampaignLedgerPersistence(dir);
+      await persistence.write('counter:stage-a', raw);
+      const counters = new CampaignStageCounters(dir);
+      expect(() => counters.read('stage-a')).toThrow(/invalid/i);
+      await expect(counters.increment('stage-a', { providerCalls: 1, inputTokens: 2, outputTokens: 3, activeMinutes: 1 }))
+        .rejects.toThrow(/invalid/i);
+      expect(await persistence.read('counter:stage-a')).toBe(raw);
+    });
+
+  it('revalidates persisted candidate keys, statuses and digests before reporting or extending results', async () => {
+    const manifest = createCampaignManifest(manifestInput());
+    const persistence = new FileCampaignLedgerPersistence(dir);
+    const ledger = new DurableCampaignCandidateLedger(manifest, persistence);
+    const id = manifest.briefs[0]!.candidateSlots[0]!.id;
+    const candidate = { briefId: 'temporal', candidateSlotId: id, artifactDigest: D('b'), status: 'completed' as const };
+    const key = 'temporal:' + id;
+    const diskKey = 'ledger:' + manifest.manifestDigest;
+    for (const raw of ['', '[]', 'null', JSON.stringify({ other: candidate }),
+      JSON.stringify({ [key]: { ...candidate, artifactDigest: 'broken' } }),
+      JSON.stringify({ [key]: { ...candidate, status: 'running' } })]) {
+      await persistence.write(diskKey, raw);
+      expect(() => ledger.records()).toThrow(/invalid/i);
+      await expect(ledger.insert(candidate)).rejects.toThrow(/invalid/i);
+      expect(await persistence.read(diskKey)).toBe(raw);
+    }
+  });
+
+  it('rejects an unknown result status before creating a candidate record', async () => {
+    const manifest = createCampaignManifest(manifestInput());
+    const ledger = new DurableCampaignCandidateLedger(manifest, new FileCampaignLedgerPersistence(dir));
+    await expect(ledger.insert({ briefId: 'temporal', candidateSlotId: manifest.briefs[0]!.candidateSlots[0]!.id,
+      artifactDigest: D('b'), status: 'running' as never })).rejects.toThrow(/status/i);
+    expect(ledger.records()).toHaveLength(0);
+  });
+
   it('persists per-stage counters durably and survives restart', async () => {
     const counters = new CampaignStageCounters(dir);
     await counters.increment('stage-a', { providerCalls: 1, inputTokens: 100, outputTokens: 50, activeMinutes: 1 });
@@ -1444,6 +1481,24 @@ describe('W8C-05 shared Studio/CLI campaign service parity', () => {
       campaignFundingReservationDigest: admission.fundingReservation.reservationDigest,
     });
     expect(reserve).toHaveBeenCalledOnce();
+  });
+
+  it('reports both the campaign start error and failed funding rollback', async () => {
+    const manifest = createCampaignManifest(manifestInput());
+    const plan = buildCampaignExecutionPlan(manifest, buildGraphs(manifest), routeFreeze());
+    const coordinator = new CreativeRunCoordinator({
+      persistence: new MemoryCreativeRunPersistence(),
+      reserveProvider: vi.fn(async () => ({ id: 'res-2', status: 'reserved' as const })),
+    });
+    const authority = fundingAuthority();
+    const failed = new Error('start failed');
+    const cleanup = new Error('release failed');
+    vi.spyOn(coordinator, 'startCampaignPlan').mockRejectedValue(failed);
+    vi.spyOn(authority, 'releaseUnused').mockRejectedValue(cleanup);
+    const service = new CampaignService(coordinator, { authorityBoundary: unitTestCampaignAuthorityBoundary,
+      fundingAuthority: authority, executorAuthorityFactory: testExecutorFactory() });
+    await expect(service.startCampaign({ entryPoint: 'cli-compose', requestKey: manifest.campaignRunId }, manifest, plan))
+      .rejects.toMatchObject({ cause: failed, errors: [failed, cleanup] });
   });
 
   it('refuses to start when host-owned capacity is insufficient', async () => {

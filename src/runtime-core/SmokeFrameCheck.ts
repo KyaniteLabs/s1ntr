@@ -26,7 +26,7 @@ const ANIMATED_DOMAINS: ReadonlySet<string> = new Set([
 const BLANK_REASON = /transparent|blank or solid/;
 
 /** A one-line problem for the repair turn, or null when the frames look fine or cannot be judged. */
-export async function smokeFrameProblem(domain: string, smoke: Pick<RenderResult, 'screenshot' | 'lateScreenshot'>): Promise<string | null> {
+export async function smokeFrameProblem(domain: string, smoke: Pick<RenderResult, 'screenshot' | 'lateScreenshot' | 'interaction'>): Promise<string | null> {
   if (!FRAME_DOMAINS.has(domain)) return null;
   const late = smoke.lateScreenshot?.success ? smoke.lateScreenshot : smoke.screenshot;
   if (!late?.success || late.buffer.length === 0) return null;
@@ -34,13 +34,16 @@ export async function smokeFrameProblem(domain: string, smoke: Pick<RenderResult
   if (!analysis.hasVisibleContent && BLANK_REASON.test(analysis.reason ?? '')) {
     return 'your frame is blank: the page ran without errors but drew nothing visible (a single flat colour). Draw visible content from the first frame and keep it drawing.';
   }
-  // Early and late frames are 3 s of wall (60 s of piece time) apart: byte-identical PNGs mean nothing moved.
-  // Probed on the v16 bench (renderer is fine: shader, p5, html, kinetic differ; the same-frame takes had a
-  // dead script or never drew anything animated).
+  // Identical idle frames are expected in input-driven works. Only credit an action
+  // the renderer attributed to input after comparing against an idle control window.
   const early = smoke.screenshot;
-  if (ANIMATED_DOMAINS.has(domain) && early?.success && smoke.lateScreenshot?.success
+  const action = smoke.interaction;
+  const respondsToInput = (domain === 'html' || domain === 'custom' || domain === 'meta')
+    && action?.stateChanged === true && action.actions > 0
+    && (action.target === 'control' || action.target === 'canvas-pointer');
+  if (ANIMATED_DOMAINS.has(domain) && !respondsToInput && early?.success && smoke.lateScreenshot?.success
     && early.buffer.length > 0 && early.buffer.equals(smoke.lateScreenshot.buffer)) {
-    return 'your frame is static: the first frame and the frame a minute later are identical, so nothing animates. Make the piece change over time (drive it from the clock or the frame count) and keep it moving.';
+    return 'your frame is static across the two samples. Check that the requested animation or interaction works. Preserve intentional pauses and looping motion.';
   }
   return luminanceProblem(await smokeRenderMeasure(smoke));
 }

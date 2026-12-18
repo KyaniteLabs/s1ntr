@@ -6,11 +6,14 @@
  * Sovereignty (Sol v4/v5.1): evaluator assets are read-only here; the driver only
  * CONSUMES them. Telemetry/engagement axes are capped in GuiEvolution.composite.
  */
-import { mkdirSync, writeFileSync, readFileSync, existsSync } from 'node:fs';
+import { mkdirSync, readFileSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
+import { writeFileAtomicSync } from '../utils/atomicWrite.js';
+import { Logger } from '../utils/Logger.js';
+import { TASK_AXES } from './GuiSpec.js';
 import type {
   AcceptDecision, AtelierMetrics, CycleReport, EnsembleVerdict, ElementCritique,
-  MutationDirective,
+  MutationDirective, EnsembleFailure,
 } from './GuiSpec.js';
 import { evaluateFitness, paretoImproves, deterministicTie } from './FitnessStack.js';
 import { GuiEvolution, type LibraryEntry } from './GuiEvolution.js';
@@ -43,11 +46,10 @@ interface Checkpoint {
   readonly html?: string;
   readonly metrics?: AtelierMetrics;
   readonly ensemble?: EnsembleVerdict;
+  readonly report?: CycleReport;
 }
 
 export class CycleDriver {
-  private lastGates: { build: boolean; render: boolean; runtimeErrors: boolean; coverageFloor: boolean; simplicityFloor: boolean } | null = null;
-
   constructor(private readonly options: CycleDriverOptions) {}
 
   private cyclesDir(): string {
@@ -66,8 +68,8 @@ export class CycleDriver {
   private saveCheckpoint(cp: Checkpoint): void {
     const dir = join(this.cyclesDir(), cp.cycleId);
     mkdirSync(dir, { recursive: true });
-    writeFileSync(join(dir, 'checkpoint.json'), JSON.stringify(cp, null, 2));
-    if (cp.html) writeFileSync(join(dir, 'candidate.html'), cp.html);
+    if (cp.stage === 'generated' && cp.html) writeFileAtomicSync(join(dir, 'candidate.html'), cp.html);
+    writeFileAtomicSync(join(dir, 'checkpoint.json'), JSON.stringify(cp, null, 2));
   }
 
   /** Element-anchored rationales → seeds JSONL (PRD fix 2: exact path + ingest contract). */
@@ -78,7 +80,7 @@ export class CycleDriver {
       kind: 'atelier-rationale', cycle, cycleId, ...c,
       ingestedBy: `node bin/sinter compost add ${path}`,
     }));
-    writeFileSync(path, lines.join('\n') + '\n');
+    writeFileAtomicSync(path, lines.join('\n') + '\n');
     return path;
   }
 
@@ -88,13 +90,31 @@ export class CycleDriver {
     const cycleId = `cycle-${cycle}`;
     const startedAt = (this.options.now?.() ?? new Date()).toISOString();
     const existingCp = this.loadCheckpoint(cycleId);
+    if (existingCp && (existingCp.cycle !== cycle || existingCp.cycleId !== cycleId)) {
+      throw new Error('ATELIER_CHECKPOINT_MISMATCH: ' + cycleId);
+    }
     if (existingCp?.stage === 'decided') {
+      // The atomic decision is authoritative. A missing report projection
+      // must never generate or pay for another candidate with the same ID.
       const reportPath = join(this.cyclesDir(), cycleId, 'report.json');
-      if (existsSync(reportPath)) {
-        try {
-          return JSON.parse(readFileSync(reportPath, 'utf8')) as CycleReport;
-        } catch { /* fall through if report is corrupted */ }
+      const text = existsSync(reportPath) ? readFileSync(reportPath, 'utf8') : '';
+      let report = existingCp.report;
+      if (!report) {
+        // Legacy checkpoints stored the decision only in the report.
+        try { report = JSON.parse(text) as CycleReport; }
+        catch (cause) { throw new Error('ATELIER_REPORT_INVALID: ' + cycleId, { cause }); }
       }
+      if (report?.cycle !== cycle || report.nicheKey !== existingCp.nicheKey || !report.gates
+        || !report.completedAt || !report.metrics || typeof report.decision?.accepted !== 'boolean'
+        || !report.directive?.id || report.directive.id !== existingCp.directive?.id) {
+        throw new Error('ATELIER_REPORT_INVALID: ' + cycleId);
+      }
+      if (existingCp.report && text !== JSON.stringify(report, null, 2)) {
+        Logger.warn('CycleDriver', 'restoring decision report from checkpoint', cycleId);
+        writeFileAtomicSync(reportPath, JSON.stringify(report, null, 2));
+      }
+      this.restoreAdmission(existingCp, report);
+      return report;
     }
     let cp: Checkpoint = existingCp ?? { cycleId, cycle, stage: 'selected', nicheKey: this.options.evolution.selectNiche() };
 
@@ -105,7 +125,9 @@ export class CycleDriver {
         incumbents: incumbent ? [JSON.stringify(incumbent.metrics)] : [],
         librarySummaries: this.options.evolution.allEntries().slice(-5).map(e => e.nicheKey),
       });
-      if (!directive.verifyingMetric) throw new Error('ATELIER_DIRECTIVE_INELIGIBLE: no verifying metric (A3 law)');
+      if (directive.verifyingMetric !== 'runtimeErrors' && !TASK_AXES.includes(directive.verifyingMetric)) {
+        throw new Error('ATELIER_DIRECTIVE_INELIGIBLE: invalid verifying metric (A3 law)');
+      }
       cp = { ...cp, stage: 'directed', directive };
       this.saveCheckpoint(cp);
     }
@@ -124,25 +146,31 @@ export class CycleDriver {
       html, renderSucceeded: render.succeeded, runtimeErrors: render.runtimeErrors,
       renderMs: render.renderMs, requiredControls: this.options.requiredControls,
     });
-    this.lastGates = fitness.gates;
     const gatesGreen = fitness.gates.build && fitness.gates.render && fitness.gates.runtimeErrors && fitness.gates.coverageFloor && fitness.gates.simplicityFloor;
     cp = { ...cp, stage: 'rendered', metrics: fitness.metrics };
     this.saveCheckpoint(cp);
 
     if (!gatesGreen) {
-      return this.finish(cp, { accepted: false, reason: 'gate-failed' }, null, startedAt, fitness.metrics);
+      return this.finish(cp, { accepted: false, reason: 'gate-failed' }, null, startedAt, fitness.metrics, fitness.gates);
     }
 
     // Vision ensemble: independent critiques from every eye + consensus grounding probes.
     // Tolerance law (PRD pre-mortem 3): one flaky eye degrades the cycle honestly,
     // never kills it — retry once, then proceed with the eyes that answered.
-    const withRetry = async <T>(op: () => Promise<T>): Promise<T | null> => {
-      try { return await op(); } catch { try { return await op(); } catch { return null; } }
+    const failures: EnsembleFailure[] = [];
+    const withRetry = async <T>(op: () => Promise<T>, context: Omit<EnsembleFailure, 'attempts'>): Promise<T | null> => {
+      try { return await op(); } catch {
+        try { return await op(); } catch {
+          failures.push({ ...context, attempts: 2 });
+          return null;
+        }
+      }
     };
     const allCritiques: ElementCritique[] = [];
     const liveEyes: import('./GuiSpec.js').AtelierTransport[] = [];
     for (const eye of this.options.eyes) {
-      const critiques = await withRetry(() => eye.critique({ html, specBrief: this.options.specBrief, controls: this.options.requiredControls }));
+      const critiques = await withRetry(() => eye.critique({ html, specBrief: this.options.specBrief, controls: this.options.requiredControls }),
+        { eye: eye.label, stage: 'critique' });
       if (critiques !== null) { liveEyes.push(eye); allCritiques.push(...critiques); }
     }
     let probesPassed = 0;
@@ -150,13 +178,13 @@ export class CycleDriver {
     for (const control of this.options.requiredControls) {
       let located = 0;
       for (const eye of liveEyes) {
-        const ok = await withRetry(() => eye.probe({ html, control }));
+        const ok = await withRetry(() => eye.probe({ html, control }), { eye: eye.label, stage: 'probe', control });
         if (ok === true) located += 1;
       }
       if (liveEyes.length > 0 && located === liveEyes.length) probesPassed += 1; // consensus of live eyes
     }
     const metrics: AtelierMetrics = { ...fitness.metrics, findability: probesPassed / probesTotal };
-    let ensemble: EnsembleVerdict = { critiques: allCritiques, pairwiseWinsIncumbent: null, probesPassed, probesTotal };
+    let ensemble: EnsembleVerdict = { critiques: allCritiques, pairwiseWinsIncumbent: null, probesPassed, probesTotal, failures };
     cp = { ...cp, stage: 'critiqued', metrics, ensemble };
     this.saveCheckpoint(cp);
 
@@ -172,7 +200,12 @@ export class CycleDriver {
       // A critique that throws during the tie-break must not abort the cycle (#1710):
       // the incumbent stays and the report says the tie-break could not run.
       let wins: boolean | null;
-      try { wins = await this.pairwise(html, incumbent.html, liveEyes); } catch { wins = null; }
+      const eye = liveEyes[0];
+      try { wins = eye ? await this.pairwise(html, incumbent.html, eye) : null; }
+      catch {
+        failures.push({ stage: 'pairwise', eye: eye.label, attempts: 1 });
+        wins = null;
+      }
       decision = wins === null
         ? { accepted: false, reason: 'pairwise-critique-failed' }
         : wins
@@ -182,16 +215,14 @@ export class CycleDriver {
     } else {
       decision = { accepted: false, reason: 'frozen-regression' };
     }
-    return this.finish(cp, decision, ensemble, startedAt, metrics);
+    return this.finish(cp, decision, ensemble, startedAt, metrics, fitness.gates);
   }
 
   private async pairwise(
     candidateHtml: string,
     incumbentHtml: string,
-    liveEyes: readonly import('./GuiSpec.js').AtelierTransport[] = [],
+    eye: import('./GuiSpec.js').AtelierTransport,
   ): Promise<boolean> {
-    const eye = liveEyes[0] ?? this.options.eyes[0];
-    if (!eye) return false;
     // Honest pairwise (review critical 3c): BOTH pages critiqued; fewer anchored
     // defects wins. Order still randomized so neither page benefits from
     // position-dependent critique depth.
@@ -207,33 +238,37 @@ export class CycleDriver {
     return candidateDefects < incumbentDefects;
   }
 
+  private restoreAdmission(cp: Checkpoint, report: CycleReport): void {
+    if (!report.decision?.accepted || this.options.evolution.getEntry(cp.cycleId)) return;
+    if (!cp.html || !report.metrics || !report.completedAt) throw new Error('ATELIER_REPORT_INVALID: ' + cp.cycleId);
+    const entry: LibraryEntry = {
+      id: cp.cycleId, html: cp.html, metrics: report.metrics,
+      admittedAt: report.completedAt, nicheKey: cp.nicheKey,
+    };
+    this.options.evolution.admit(entry);
+  }
+
   private finish(cp: Checkpoint, decision: AcceptDecision, ensemble: EnsembleVerdict | null,
-    startedAt: string, metrics: AtelierMetrics | null): CycleReport {
+    startedAt: string, metrics: AtelierMetrics, gates: CycleReport['gates']): CycleReport {
     let seedsFile: string | null = null;
     if (ensemble && ensemble.critiques.length > 0) {
       seedsFile = this.writeSeeds(cp.cycleId, cp.cycle, ensemble.critiques);
-    }
-    if (decision.accepted && metrics) {
-      const entry: LibraryEntry = {
-        id: cp.cycleId, html: cp.html!, metrics,
-        admittedAt: (this.options.now?.() ?? new Date()).toISOString(), nicheKey: cp.nicheKey,
-      };
-      this.options.evolution.admit(entry);
     }
     const bonusObservations = ensemble
       ? ensemble.critiques.filter(c => c.element === '#system').length
       : 0;
     const report: CycleReport = {
       cycle: cp.cycle, nicheKey: cp.nicheKey, directive: cp.directive!,
-      gates: this.lastGates ?? { build: true, render: true, runtimeErrors: metrics?.runtimeErrors === 0, coverageFloor: (metrics?.coverage ?? 0) >= 0.5, simplicityFloor: true },
+      gates,
       metrics, ensemble, decision,
       vlmOverrideAdmit: decision.accepted && decision.reason === 'deterministic-pareto-improvement',
       bonusObservations,
       telemetryAdmit: false,
       seedsFile, startedAt, completedAt: (this.options.now?.() ?? new Date()).toISOString(),
     };
-    this.saveCheckpoint({ ...cp, stage: 'decided', ...(ensemble ? { ensemble } : {}) });
-    writeFileSync(join(this.cyclesDir(), cp.cycleId, 'report.json'), JSON.stringify(report, null, 2));
+    this.saveCheckpoint({ ...cp, stage: 'decided', report, ...(ensemble ? { ensemble } : {}) });
+    writeFileAtomicSync(join(this.cyclesDir(), cp.cycleId, 'report.json'), JSON.stringify(report, null, 2));
+    this.restoreAdmission(cp, report);
     return report;
   }
 }

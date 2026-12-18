@@ -1,3 +1,4 @@
+import { STRUDEL_CUE } from '../types/mediumNames.js';
 /**
  * registerGenerators - Registers all generators with the GeneratorRegistry.
  *
@@ -180,7 +181,7 @@ const kineticConfidence = (prompt: string): number => {
 const strudelConfidence = (prompt: string): number => {
   const lower = prompt.toLowerCase();
   // Explicit Strudel/Tidal mentions
-  if (/\bstrudel\b|\btidal\b|live\s*coding\s*music/.test(lower)) return 0.95;
+  if (STRUDEL_CUE.test(lower)) return 0.95;
   // Strong pattern-based music indicators
   if (/\b(techno|drum|beat|rhythm|sequencer|pattern)\b.*\bmusic\b/.test(lower)) return 0.85;
   if (/\bcycle\b|\bnote\b|\bchord\b|\bmelody\b.*\bsequence/.test(lower)) return 0.75;

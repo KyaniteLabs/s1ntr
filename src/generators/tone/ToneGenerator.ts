@@ -276,7 +276,12 @@ const codeEl=document.getElementById('toneCode');
 const generatedCode=JSON.parse(codeEl.textContent||'""');
 const canExecuteGeneratedCode=codeEl.dataset.executable==='true';
 async function startTonePatch(){
-  try { await Tone.start(); } catch (error) { console.warn('Tone audio context did not start:', error); }
+  try { await Tone.start(); } catch (error) {
+    console.warn('Tone audio context did not start:', error);
+    statusEl.textContent='Audio context error: '+(error&&error.message?error.message:String(error));
+    statusEl.className='err';
+    return;
+  }
   try {
     if (!canExecuteGeneratedCode) {
       statusEl.textContent='Generated full HTML/module artifact is preserved below; playback requires extracting its Tone.js script.';

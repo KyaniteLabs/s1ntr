@@ -7,6 +7,20 @@ import {
 } from '../creative-vocabulary/index.js';
 import type { Domain, GenerationContext, Suggestion } from './types.js';
 
+const stillness = /\b(still|static|motionless|stationary|(?:no|without) (?:motion|animation|movement)|do not animate)\b/i;
+export const motionCue = /\b(dance|dancing|move|moving|movement|rotate|spinning|pulse|breath|breathes|breathing|flow|grow|morph|animate|animated|animation|motion|kinetic|still|static|motionless|stationary|looping)\b/i;
+export const densityCue = /\b(sparse|minimal|minimalist|dense|busy|crowded|density)\b/i;
+export const paletteCue = /\b(red|orange|yellow|green|blue|purple|violet|pink|white|black|gold|silver|cyan|magenta|monochrome|neon|pastel|palette)\b/i;
+
+/** Current choices take precedence over past feedback on the same subject. */
+export function relevantTaste(request: string): (trait: string) => boolean {
+  const choices = [motionCue, densityCue, paletteCue].filter(cue => cue.test(request));
+  // Match whole phrases so "feathered" cannot cancel a preference about "red".
+  const words = (text: string) => ` ${text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim()} `;
+  const current = words(request);
+  return trait => !current.includes(words(trait)) && !choices.some(cue => cue.test(trait));
+}
+
 const DOMAIN_TO_VOCABULARY: Record<string, CreativeVocabularyDomain[]> = {
   p5: ['color', 'motion'],
   glsl: ['color', 'motion'],
@@ -42,6 +56,7 @@ export function buildCreativePreferencePromptHints(input: CreativePreferenceProm
   const scoped: DomainPreferenceMap = {};
 
   for (const domain of domains) {
+    if (domain === 'motion' && stillness.test(conversationText)) continue;
     scoped[domain] = inferred[domain] ?? {};
   }
 

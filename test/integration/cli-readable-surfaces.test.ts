@@ -14,7 +14,7 @@ const run = (args: string[]) => runSinterAsync(args, env, proj);
 beforeAll(async () => {
   work = mkdtempSync(path.join(tmpdir(), 'sinter-surfaces-')); fake = await startFakeProvider();
   proj = path.join(work, 'proj'); mkdirSync(proj, { recursive: true });
-  env = fakeProviderEnv(fake, { home: path.join(work, 'home'), stateRoot: path.join(work, 'state') });
+  env = fakeProviderEnv(fake, { projectRoot: proj, home: path.join(work, 'home'), stateRoot: path.join(work, 'state') });
 });
 afterAll(async () => { await fake.close(); rmSync(work, { recursive: true, force: true }); });
 

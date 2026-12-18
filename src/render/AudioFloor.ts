@@ -2,7 +2,7 @@
  * Deterministic audio measurements and a floor that rejects clearly broken
  * sound (#1631). Model judges cannot be trusted here: the LFM3 sound judges
  * scored music, white noise and silence within 0.2 of each other (#1627).
- * The floor is deliberately loose; it only catches what cannot be music.
+ * Keep musical judgments separate from measurable output faults.
  */
 
 export interface AudioMeasurements {
@@ -12,6 +12,19 @@ export interface AudioMeasurements {
   readonly loudnessDb: number;
   /** Median spectral flatness of the non-silent frames: 1 = white noise, near 0 = tonal. */
   readonly noisiness: number | null;
+}
+
+/** Scan every sample, including partial analysis windows, before any normalization. */
+export function measureAudioLevels(samples: Float32Array) {
+  let peakAmplitude = 0;
+  let sumSquares = 0;
+  for (const sample of samples) {
+    if (!Number.isFinite(sample)) return { error: 'audio capture contains non-finite samples' } as const;
+    peakAmplitude = Math.max(peakAmplitude, Math.abs(sample));
+    sumSquares += sample * sample;
+  }
+  const rmsAmplitude = samples.length ? Math.sqrt(sumSquares / samples.length) : 0;
+  return { peakAmplitude, rmsAmplitude } as const;
 }
 
 const WINDOW = 2048;
@@ -98,10 +111,17 @@ export function measureAudio(samples: Float32Array): AudioMeasurements | null {
   };
 }
 
-/** Why a recording cannot be good music, or null when it clears the floor. */
-export function audioFloorFailure(measured: AudioMeasurements | null | undefined): string | null {
+export function excessiveSilence(share: number | undefined): boolean {
+  return share !== undefined && share > 0.8;
+}
+
+/** A sample peak is meaningful even when there is too little audio for spectral analysis. */
+export function audioFloorFailure(measured: AudioMeasurements | null | undefined, peakAmplitude?: number): string | null {
+  if (peakAmplitude !== undefined && peakAmplitude > 1) {
+    return `peak ${Number(peakAmplitude.toPrecision(8))} exceeds full scale (1.0), risking clipping. Lower the summed output gain.`;
+  }
   if (!measured) return null;
-  if (measured.silentShare > 0.8) return `silent ${Math.round(measured.silentShare * 100)}% of the time`;
+  if (excessiveSilence(measured.silentShare)) return `silent ${Math.round(measured.silentShare * 100)}% of the time`;
   if (measured.noisiness !== null && measured.noisiness > 0.6) return `noise-like (noisiness ${measured.noisiness})`;
   return null;
 }

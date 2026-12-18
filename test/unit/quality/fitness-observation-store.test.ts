@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, utimes, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 
@@ -194,4 +194,61 @@ describe('fitness observation persistence', () => {
     expect(malformedCount).toBe(1);
     expect(await readFile(filePath, 'utf8')).toBe(legacy);
   });
+});
+
+describe('fitness evidence used for model comparisons', () => {
+  it('reconstructs missing score states from run evidence before choosing a seat', async () => {
+    const filePath = await tempPath();
+    const rows = ['infra', 'parse', 'scorer', 'none'].map((failure, i) => {
+      const row = createFitnessObservation(input(String(i), failure as FitnessFailureClass, { confidence: i === 3 ? 0 : 1 }));
+      delete row.scoreState;
+      return row;
+    });
+    await writeFile(filePath, rows.map(row => JSON.stringify(row)).join('\n'));
+    const report = await buildFitnessObservationReport({ filePath });
+    expect(report.byMediumSeat.p5['openai/gpt-test']).toMatchObject({ totalCount: 4, failureCount: 3, scoredCount: 0, meanScore: null });
+    expect(report.bestSeatByMedium.p5).toBeNull();
+  });
+
+  it('excludes overflowed JSON numbers and empty run IDs from evidence', async () => {
+    const filePath = await tempPath();
+    const row = JSON.stringify(createFitnessObservation(input('1')));
+    await writeFile(filePath, [
+      row.replace('"score":0.8', '"score":1e999'),
+      row.replace('"confidence":1', '"confidence":1e999'),
+      row.replace('"runId":"1"', '"runId":" "'),
+      row,
+    ].join('\n'));
+    expect(await buildFitnessObservationReport({ filePath })).toMatchObject({ count: 1, malformedCount: 3 });
+  });
+
+  it('counts unattributed runs but never names an unknown seat as best', async () => {
+    const filePath = await tempPath();
+    for (const id of ['1','2','3']) await appendFitnessObservation(input(id, 'none', { model: 'auto' }), { filePath });
+    const report = await buildFitnessObservationReport({ filePath });
+    expect(report.byMediumSeat.p5['openai/unattributed'].scoredCount).toBe(3);
+    expect(report.bestSeatByMedium.p5).toBeNull();
+  });
+});
+
+it('never steals an old lock from a live writer and recovers an abandoned lock', async () => {
+  const filePath = await tempPath();
+  const lock = filePath + '.lock';
+  const old = new Date(Date.now() - 120000);
+  await writeFile(lock, String(process.pid));
+  await utimes(lock, old, old);
+  await expect(appendFitnessObservation(input('1'), { filePath, lockTimeoutMs: 10 })).rejects.toThrow(/TIMEOUT/);
+  expect(await readFile(lock, 'utf8')).toBe(String(process.pid));
+  await writeFile(lock, '');
+  await utimes(lock, old, old);
+  await appendFitnessObservation(input('2'), { filePath });
+  expect((await readFitnessObservations({ filePath })).observations.map(row => row.runId)).toEqual(['2']);
+});
+
+it('rejects malformed retention options without creating a replacement log', async () => {
+  const filePath = await tempPath();
+  await expect(appendFitnessObservation(input('1'), { filePath, maxBytes: NaN })).rejects.toThrow(/maxBytes/);
+  await expect(appendFitnessObservation(input('2'), { filePath, maxArchives: -1 })).rejects.toThrow(/maxArchives/);
+  await expect(readFitnessObservations({ filePath, maxArchives: 0.5 })).rejects.toThrow(/maxArchives/);
+  await expect(readFile(filePath)).rejects.toMatchObject({ code: 'ENOENT' });
 });

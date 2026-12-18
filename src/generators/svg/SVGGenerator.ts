@@ -1,3 +1,4 @@
+import { setTimeout as delay } from 'node:timers/promises';
 import { GenerationError } from '../../errors/GenerationError.js';
 import { PromptBuilder } from '../../llm/PromptBuilder.js';
 import { detectModelTier, trimContext } from '../../llm/ModelTier.js';
@@ -24,18 +25,17 @@ const SVG_RETRY_MAX_TOKENS = 8_000;
 const SVG_MINIMAL_MAX_TOKENS = 4_000;
 
 export class SVGGenerator extends TierBasedGenerator {
-  private currentMode: SVGMode = 'generative-art';
-
   constructor(llmOrConfig?: ConstructorParameters<typeof TierBasedGenerator>[1]) {
     super('svg', llmOrConfig);
   }
 
   async generate(prompt: string, options?: SVGGeneratorOptions): Promise<string> {
+    options?.signal?.throwIfAborted();
     await this.resolveConfigIfNeeded();
-    this.currentMode = options?.mode ?? inferSVGMode(prompt);
-    const svgPrompt = this.buildSVGPrompt(prompt, { mode: this.currentMode });
+    const mode = options?.mode ?? inferSVGMode(prompt);
+    const svgPrompt = this.buildSVGPrompt(prompt, { mode });
     const builtPrompt = await this.buildTieredSVGPrompt(svgPrompt, options);
-    const direct = await this.retrySVGDirect(prompt, builtPrompt, options);
+    const direct = await this.retrySVGDirect(prompt, builtPrompt, mode, options);
     if (direct.svg) return direct.svg;
     throw new GenerationError(
       `SVGGenerator: provider returned no valid SVG after ${direct.attempts} bounded direct attempt(s): ${direct.error ?? 'provider returned no valid SVG candidate'}`,
@@ -80,7 +80,9 @@ export class SVGGenerator extends TierBasedGenerator {
   }
 
   private async buildTieredSVGPrompt(svgPrompt: string, options?: SVGGeneratorOptions): Promise<{ systemPrompt: string; userPrompt: string }> {
-    await this.llm.resolveEffectiveModel().catch(() => undefined);
+    await this.llm.resolveEffectiveModel().catch(() => {
+      Logger.warn('SVGGenerator', 'Could not resolve the effective model. Building prompts from the configured model.');
+    });
     this.tier = detectModelTier(this.llm.getConfig());
     this.promptBuilder = new PromptBuilder(this.llm.getConfig());
 
@@ -97,7 +99,7 @@ export class SVGGenerator extends TierBasedGenerator {
   }
 
   protected validateOutput(code: string): { valid: boolean; error?: string } {
-    const result = validateSVG(code, { mode: this.currentMode });
+    const result = validateSVG(code, { mode: 'generative-art' });
     return result.valid ? { valid: true } : { valid: false, error: result.error };
   }
 
@@ -140,8 +142,7 @@ export class SVGGenerator extends TierBasedGenerator {
     }
   }
 
-  private async retrySVGDirect(prompt: string, primaryPrompt: { systemPrompt: string; userPrompt: string }, options?: SVGGeneratorOptions): Promise<{ svg: string | null; error?: string; attempts: number }> {
-    const mode = this.currentMode;
+  private async retrySVGDirect(prompt: string, primaryPrompt: { systemPrompt: string; userPrompt: string }, mode: SVGMode, options?: SVGGeneratorOptions): Promise<{ svg: string | null; error?: string; attempts: number }> {
     let lastError: string | undefined;
     let timeoutCount = 0;
     const prompts: Array<{ systemPrompt: string; prompt: string; maxTokens: number; temperature?: number; isMinimal?: boolean }> = [
@@ -160,15 +161,20 @@ export class SVGGenerator extends TierBasedGenerator {
     ];
 
     for (let attemptIndex = 0; attemptIndex < Math.min(prompts.length, SVG_MAX_ATTEMPTS); attemptIndex += 1) {
+      options?.signal?.throwIfAborted();
       const attempt = prompts[attemptIndex];
       if (attemptIndex > 0) {
         const backoff = SVG_RETRY_BACKOFF_BASE_MS * (2 ** (attemptIndex - 1));
-        await new Promise((resolve) => setTimeout(resolve, backoff));
+        await delay(backoff, undefined, { signal: options?.signal }).catch(error => {
+          options?.signal?.throwIfAborted();
+          throw error;
+        });
       }
       let result: Awaited<ReturnType<typeof this.llm.complete>>;
       try {
         result = await this.completeSVGAttempt(attempt, options);
       } catch (error) {
+        options?.signal?.throwIfAborted();
         lastError = this.describeError(error);
         if (this.isTimeoutError(error)) {
           timeoutCount += 1;
@@ -247,7 +253,9 @@ export class SVGGenerator extends TierBasedGenerator {
     parentSignal?.addEventListener('abort', abortFromParent, { once: true });
 
     try {
-      return await run(controller.signal);
+      const response = await run(controller.signal);
+      controller.signal.throwIfAborted();
+      return response;
     } finally {
       clearTimeout(timeout);
       parentSignal?.removeEventListener('abort', abortFromParent);

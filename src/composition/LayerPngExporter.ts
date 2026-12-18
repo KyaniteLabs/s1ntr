@@ -20,7 +20,7 @@ export function extractLayerHtml(compositionHtml: string, layerIndex: number): s
     throw new Error(`Composition layer ${layerIndex} violates the transparent foreground contract`);
   }
 
-  const encoded = /src="data:text\/html;base64,([^"]+)"/.exec(iframe)?.[1];
+  const encoded = /\s(?:data-layer-src|src)="data:text\/html;base64,([^"]+)"/.exec(iframe)?.[1];
   if (!encoded) throw new Error(`Composition layer ${layerIndex} has no renderable HTML`);
   return Buffer.from(encoded, 'base64').toString('utf8');
 }

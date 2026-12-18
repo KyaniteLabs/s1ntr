@@ -116,10 +116,16 @@ export class EmergenceHooks {
    * must not throw.
    */
   hydrateArchive(): ArchiveCell[] {
-    const entries = this.fsAdapter.readAllArchiveEntries();
-    if (entries.length === 0) return [];
-
     const archive = new ArchivePlacement({ ...this.archiveConfig });
+    this.replayEntries(archive);
+    return archive.getAllCells();
+  }
+
+  private replayEntries(archive: ArchivePlacement): void {
+    // Quality ties and novelty depend on the incumbent. Ref names are artifact
+    // IDs, so filesystem enumeration does not give us the admission order.
+    const entries = this.fsAdapter.readAllArchiveEntries();
+    entries.sort((a, b) => Date.parse(a.archivedAt) - Date.parse(b.archivedAt));
     for (const entry of entries) {
       archive.place({
         artifactRef: entry.artifactRef,
@@ -129,7 +135,6 @@ export class EmergenceHooks {
         signals: entry.signals,
       });
     }
-    return archive.getAllCells();
   }
 
   /**
@@ -177,9 +182,10 @@ export class EmergenceHooks {
 
     // 5. Persist to SinterFS if accepted
     if (placement.accepted) {
-      const entry = placement.outcome === 'new-cell'
-        ? this.archive.getElite(placement.cellId)
-        : this.archive.getCell(placement.cellId)?.elite;
+      const cell = this.archive.getCell(placement.cellId);
+      const entry = placement.outcome === 'near-elite'
+        ? cell?.nearElites.find(candidate => candidate.id === placeholderRef.uri)
+        : cell?.elite;
 
       if (entry) {
         if (input.dreamSourceAdmission && this.dreamSourceAdmission) {
@@ -208,16 +214,8 @@ export class EmergenceHooks {
    */
   getArchive(): ArchivePlacement {
     if (!this.hydrated) {
+      this.replayEntries(this.archive);
       this.hydrated = true;
-      for (const entry of this.fsAdapter.readAllArchiveEntries()) {
-        this.archive.place({
-          artifactRef: entry.artifactRef,
-          descriptor: entry.descriptor,
-          lineage: entry.lineage,
-          qualityScore: entry.qualityScore,
-          signals: entry.signals,
-        });
-      }
     }
     return this.archive;
   }

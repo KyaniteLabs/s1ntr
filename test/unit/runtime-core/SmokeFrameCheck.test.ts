@@ -17,6 +17,21 @@ describe('smokeFrameProblem', () => {
     const f = await frame(91);
     expect(await smokeFrameProblem('custom', { screenshot: f, lateScreenshot: f })).toMatch(/static/);
   });
+  it.each(['html', 'custom', 'meta'])('respects observed input-driven change in %s', async domain => {
+    const f = await frame(91);
+    const interaction = { actions: 1, stateChanged: true, target: 'control' as const };
+    expect(await smokeFrameProblem(domain, { screenshot: f, lateScreenshot: f, interaction })).toBeNull();
+  });
+  it.each([false, null])('keeps the static warning for an unconfirmed interaction (%s)', async stateChanged => {
+    const f = await frame(91);
+    const interaction = { actions: 1, stateChanged, target: 'canvas-pointer' as const };
+    expect(await smokeFrameProblem('custom', { screenshot: f, lateScreenshot: f, interaction })).toMatch(/static/);
+  });
+  it('still checks autonomous motion in animated domains after input', async () => {
+    const f = await frame(91);
+    const interaction = { actions: 1, stateChanged: true, target: 'control' as const };
+    expect(await smokeFrameProblem('p5', { screenshot: f, lateScreenshot: f, interaction })).toMatch(/static/);
+  });
   it('accepts a piece whose frames differ', async () => {
     expect(await smokeFrameProblem('p5', { screenshot: await frame(91), lateScreenshot: await frame(37) })).toBeNull();
   });

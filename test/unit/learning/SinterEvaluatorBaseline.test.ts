@@ -78,3 +78,22 @@ describe('SinterEvaluatorBaseline', () => {
     expect(report.recommendation.verdict).toBe('collect_more_data');
   });
 });
+
+it('never fits on the validation split when it substitutes for missing test rows', async () => {
+  const dir = makeTempDir();
+  writeJsonl(join(dir, 'primary-train.jsonl'), [row('a', 'rescore', 'p5', 'excellent', 0.9)]);
+  writeJsonl(join(dir, 'primary-val.jsonl'), [row('b', 'rescore', 'svg', 'poor', 0.1)]);
+  writeJsonl(join(dir, 'primary-test.jsonl'), []);
+  const report = await runEvaluatorBaseline({ datasetDir: dir, outputDir: dir });
+  expect(report.metrics.map(m => m.correct)).toEqual([0, 0, 0]);
+});
+
+it('does not claim a strong baseline when a proxy model lacks training evidence', async () => {
+  const dir = makeTempDir();
+  writeJsonl(join(dir, 'proxy-train.jsonl'), []);
+  writeJsonl(join(dir, 'proxy-val.jsonl'), []);
+  writeJsonl(join(dir, 'proxy-test.jsonl'), [row('c', 'routing', 'svg', 'poor', 0.1)]);
+  const report = await runEvaluatorBaseline({ datasetDir: dir, outputDir: dir, mode: 'proxy' });
+  expect(report.recommendation.verdict).toBe('collect_more_data');
+  expect(report.metrics.every(m => m.correct === 0)).toBe(true);
+});

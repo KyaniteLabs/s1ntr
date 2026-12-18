@@ -77,8 +77,8 @@ function p5CanvasPlacementBootstrap(): string {
 }
 
 function inferStageDomain(code: string): 'p5' | 'three' | 'html' {
-  if (/\bTHREE\.|from\s+['"]three['"]|new\s+THREE\./.test(code)) return 'three';
   if (/<!doctype\s+html|<html\b/i.test(code)) return 'html';
+  if (/\bTHREE\.|from\s+['"]three['"]|new\s+THREE\./.test(code)) return 'three';
   return 'p5';
 }
 
@@ -95,7 +95,14 @@ function needsThreeCanvasBinding(code: string): boolean {
 export function buildSyncPreviewHtml(code: string): string {
   const domain = inferStageDomain(code);
   if (domain === 'html') {
-    return code.replace(/<head([^>]*)>/i, `<head$1><script>${audioBootstrap()}</script>`);
+    // HTML may contain Three.js and may omit the head or html element.
+    // Inject before the first user script without mistaking a header for head.
+    const bootstrap = `<script>${audioBootstrap()}</script>`;
+    const opening = /<head\b[^>]*>/i.exec(code);
+    if (opening) return code.replace(opening[0], tag => tag + bootstrap);
+    const root = /<html\b[^>]*>/i.exec(code) ?? /<!doctype\s+html[^>]*>/i.exec(code);
+    const at = root ? root.index + root[0].length : 0;
+    return code.slice(0, at) + `<head>${bootstrap}</head>` + code.slice(at);
   }
 
   if (domain === 'three') {

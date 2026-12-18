@@ -118,6 +118,27 @@ describe('GuidanceEngine action wiring (B10)', () => {
       fakeMemory.episodes.push({ type: 'feedback', tags: ['session-taste', 'studio-reflection', ...tags] });
     }
 
+    it('preserves negative-only feedback in both the suggestion and its prompt adaptation', async () => {
+      seedTasteEpisode(['dislike', 'busy patterns']);
+      const suggestion = guidance.suggestNextAction(CONTEXT).find(s => s.title === 'Apply learned taste');
+      expect(suggestion?.description).toContain('Avoid busy patterns.');
+      expect(suggestion?.description).not.toContain('favored');
+      await suggestion!.action!();
+      const [adaptation] = fakeMemory.getSuccessfulAdaptations();
+      expect(adaptation.description).toContain('Avoid busy patterns.');
+      expect(adaptation.description).not.toMatch(/toward|dislike/);
+    });
+
+    it('keeps unrelated negatives when the current request overrides a motion preference', async () => {
+      seedTasteEpisode(['continuous motion']);
+      seedTasteEpisode(['dislike', 'red']);
+      const suggestion = guidance.suggestNextAction({ ...CONTEXT, prompt: 'A still feathered owl' })
+        .find(s => s.title === 'Apply learned taste');
+      expect(suggestion?.description).toContain('Avoid red.');
+      await suggestion!.action!();
+      expect(fakeMemory.getSuccessfulAdaptations()[0].description).not.toContain('continuous motion');
+    });
+
     it('feeds the learned likes forward as a successful prompt adaptation', async () => {
       seedTasteEpisode(['restraint', 'dim-highlights']);
 

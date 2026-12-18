@@ -52,7 +52,7 @@ function fakeTone() {
     starts: 0,
     context: { state: 'suspended' },
     start: async () => { tone.starts += 1; tone.context.state = 'running'; },
-    Transport: { bpm: { value: 120 }, state: 'stopped', start() { this.state = 'started'; }, stop() {}, cancel() {} },
+    Transport: { bpm: { value: 120 }, state: 'stopped', schedule() { return 1; }, start() { this.state = 'started'; }, stop() {}, cancel() {} },
   };
   return tone;
 }
@@ -92,8 +92,8 @@ describe('the renderer starts every audio shell with a real click', () => {
   // own Start is the only control, so the renderer must still press it: Tone.start()
   // unlocks the context and the Transport runs what the piece scheduled (#1784).
   const controlless: Array<[string, string]> = [
-    ['plain Tone.js with no button and no play()', 'window.scheduled = true; Tone.Transport.schedule(() => {}, 0);'],
-    ['Tone HTML with no button and no play()', toneHtml('<script>window.scheduled = true; Tone.Transport.schedule(() => {}, 0);</script>')],
+    ['plain Tone.js with no button and no play()', 'window.scheduled = Tone.Transport.schedule(() => {}, 0) === 1;'],
+    ['Tone HTML with no button and no play()', toneHtml('<script>window.scheduled = Tone.Transport.schedule(() => {}, 0) === 1;</script>')],
   ];
 
   it.each(controlless)('%s', async (_, code) => {
@@ -163,6 +163,25 @@ describe('the renderer starts every audio shell with a real click', () => {
     };
     return strudel;
   }
+
+  it('suspends the Strudel clock after hush and resumes on replay', async () => {
+    const ctx = {
+      state: 'running',
+      async suspend() { this.state = 'suspended'; },
+      async resume() { this.state = 'running'; },
+    };
+    const strudel = { ...fakeStrudel(0), getAudioContext: () => ctx };
+    const { page, window } = shellPage(GenericWrapper.wrap('note("c3").s("sine")', { domain: 'strudel' }), { strudel });
+    expect((await trigger(page, 'strudel')).started).toBe(true);
+    await settle();
+    const button = window.document.getElementById('sinter-strudel-play')!;
+    button.click();
+    await settle();
+    expect(ctx.state).toBe('suspended');
+    button.click();
+    await settle();
+    expect(ctx.state).toBe('running');
+  });
 
   it('strudel, booted', async () => {
     const strudel = fakeStrudel(0);

@@ -415,21 +415,24 @@ function audioCapturePageInit(maxSamples: number): void {
   // per-tick swap hammered the allocator (10 contexts/sec -> census + heap
   // limit failures) when the rawContext setter silently refused assignment.
   let lastRawToneContext: AudioContext | null = null;
-  const hookTone = () => {
-    const Tone = (window as unknown as { Tone?: { context: { rawContext: AudioContext } } }).Tone;
-    if (!Tone?.context) return;
-    const raw = Tone.context.rawContext as (AudioContext & { __liminalCapture?: boolean }) | undefined;
-    if (!raw || raw.__liminalCapture || raw === lastRawToneContext) return;
-    lastRawToneContext = raw;
-    try {
-      const NewContext = (window as unknown as { AudioContext: typeof AudioContext }).AudioContext;
-      const newCtx = new NewContext();
-      (newCtx as unknown as { __liminalCapture: boolean }).__liminalCapture = true;
-      Tone.context.rawContext = newCtx;
-    } catch { /* read-only setter — nothing to steer */ }
+  // Method syntax keeps this callback self-contained after tsx serialization.
+  const tone = {
+    hook() {
+      const Tone = (window as unknown as { Tone?: { context: { rawContext: AudioContext } } }).Tone;
+      if (!Tone?.context) return;
+      const raw = Tone.context.rawContext as (AudioContext & { __liminalCapture?: boolean }) | undefined;
+      if (!raw || raw.__liminalCapture || raw === lastRawToneContext) return;
+      lastRawToneContext = raw;
+      try {
+        const NewContext = (window as unknown as { AudioContext: typeof AudioContext }).AudioContext;
+        const newCtx = new NewContext();
+        (newCtx as unknown as { __liminalCapture: boolean }).__liminalCapture = true;
+        Tone.context.rawContext = newCtx;
+      } catch { /* read-only setter — nothing to steer */ }
+    },
   };
-  hookTone();
-  setInterval(hookTone, 100);
+  tone.hook();
+  setInterval(tone.hook, 100);
   // Strudel/Tone compatibility (tempo globals, Pattern no-ops, sample
   // banks) lives in the shared music runtime, injected beside this script
   // (#1732). This init only taps audio.
@@ -570,10 +573,9 @@ export class HeadlessRenderer {
    * chain (override → Playwright → compatible Puppeteer → runner scan) in one
    * place so callers like rescore-tops.mjs get the same logic (#339).
    */
-  // eslint-disable-next-line @typescript-eslint/require-await
   /** Launch the real browser and return the digest every observation will carry (F07). Throws when no browser can launch. */
   static async probeRendererEnvironmentDigest(): Promise<string> {
-    const executablePath = await HeadlessRenderer.resolveChromiumExecutable();
+    const executablePath = resolveChromiumExecutablePath();
     if (!executablePath) throw missingChromiumError();
     const { chromium } = await import('playwright');
     const browser = await launchPlaywrightChromium(chromium, {
@@ -583,10 +585,6 @@ export class HeadlessRenderer {
       return computeRendererEnvironmentDigest(executablePath,
         typeof browser.version === 'function' ? browser.version() : 'unknown');
     } finally { await browser.close(); }
-  }
-
-  private static async resolveChromiumExecutable(): Promise<string | undefined> {
-    return resolveChromiumExecutablePath();
   }
 
   /**
@@ -603,7 +601,7 @@ export class HeadlessRenderer {
   private async launchBrowserAndContext(): Promise<void> {
     try {
       if (!this.browser) {
-        const executablePath = await HeadlessRenderer.resolveChromiumExecutable();
+        const executablePath = resolveChromiumExecutablePath();
         if (!executablePath) {
           // resolveChromiumExecutablePath already attempted one-shot install.
           throw missingChromiumError();
@@ -2151,8 +2149,11 @@ export async function probeInteraction(): Promise<InteractionObservation> {
       wait(finish);
     });
     const settle = () => new Promise<void>(resolve => wait(resolve));
+    // Clicking the selected tab again often produces no observable transition.
     const control = document.querySelector<Element>(
-      'button:not([disabled]), [role="button"], input[type="range"]');
+      '[role="tab"][aria-selected="false"]:not([disabled],[aria-disabled="true"])')
+      ?? document.querySelector<Element>(
+        'button:not([disabled]), [role="button"], input[type="range"], details > summary, [role="tab"]:not([disabled],[aria-disabled="true"])');
     let canvas: HTMLCanvasElement | undefined;
     let canvasArea = 0;
     for (const candidate of Array.from(document.querySelectorAll('canvas'))) {

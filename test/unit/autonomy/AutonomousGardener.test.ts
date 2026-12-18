@@ -69,6 +69,69 @@ describe('AutonomousGardener', () => {
     expect(result).toBeNull();
   });
 
+  it('counts each cycle once toward the stagnation window', () => {
+    const gardener = new AutonomousGardener({ stagnationWindow: 3 });
+    const monitor = gardener.getPolicy().getHealthMonitor();
+    const prior = monitor.measure(emptyCells);
+
+    const first = gardener.cycle(emptyCells, axes)!;
+    expect(monitor.getHistory()).toEqual([prior, first.health]);
+    expect(first.stagnation.isStagnant).toBe(false);
+
+    const second = gardener.cycle(emptyCells, axes)!;
+    expect(monitor.getHistory()).toEqual([prior, first.health, second.health]);
+    expect(second.stagnation.isStagnant).toBe(true);
+  });
+
+  it.each([
+    // budget, archive limit, total actions, scheduled fallback actions, remainder
+    [10, 0, 1, 1, 0],
+    [19, 0, 1, 1, 9],
+    [20, 0, 2, 2, 0],
+    [69, 6, 6, 0, 9],
+    [70, 6, 7, 1, 0],
+    [100, 6, 9, 3, 10],
+  ])('charges only scheduled work with budget %i and archive limit %i',
+    (totalBudget, maxArchiveTasks, actions, scheduled, budgetRemaining) => {
+      const gardener = new AutonomousGardener({ totalBudget, maxArchiveTasks });
+      const cells = [makeCell('a', 0.65), makeCell('b', 0.65), makeCell('c', 0.65)];
+
+      expect(gardener.cycle(cells, axes)).toMatchObject({ actions, budgetRemaining });
+      expect(gardener.getScheduler().getHistory()).toHaveLength(scheduled);
+      expect(gardener.getBudgetRemaining()).toBe(budgetRemaining);
+    });
+
+  it.each([[-1, 0], [9, 9]])('skips unaffordable cycles at budget %i', (totalBudget, remaining) => {
+    const gardener = new AutonomousGardener({ totalBudget });
+    expect(gardener.cycle(emptyCells, axes)).toBeNull();
+    expect(gardener.getCycleCount()).toBe(0);
+    expect(gardener.getBudgetRemaining()).toBe(remaining);
+  });
+
+  it('counts only scheduled cycles across saturation and release of a slot', () => {
+    const gardener = new AutonomousGardener({ totalBudget: 45, maxArchiveTasks: 0 });
+    const cells = [makeCell('a', 0.65), makeCell('b', 0.65), makeCell('c', 0.65)];
+    const scheduler = gardener.getScheduler();
+    const monitor = gardener.getPolicy().getHealthMonitor();
+
+    expect(gardener.cycle(cells, axes)).toMatchObject({ cycle: 1, actions: 3, budgetRemaining: 15 });
+    expect(gardener.cycle(cells, axes)).toBeNull();
+    expect(gardener.getBudgetRemaining()).toBe(15);
+    expect(monitor.getHistory()).toHaveLength(1);
+
+    scheduler.complete(scheduler.getHistory()[0]);
+    expect(gardener.cycle(cells, axes)).toMatchObject({ cycle: 2, actions: 1, budgetRemaining: 5 });
+    expect(monitor.getHistory()).toHaveLength(2);
+    expect(scheduler.getHistory()).toHaveLength(4);
+  });
+
+  it('does not advance the stagnation window when no tasks qualify', () => {
+    const gardener = new AutonomousGardener({ maxArchiveTasks: 0, explorationFraction: 0 });
+    expect(gardener.cycle([makeCell('a', 0.95)], axes)).toBeNull();
+    expect(gardener.getPolicy().getHealthMonitor().getHistory()).toHaveLength(0);
+    expect(gardener.getCycleCount()).toBe(0);
+  });
+
   it('decrements budget across multiple cycles', () => {
     const gardener = new AutonomousGardener({ totalBudget: 50 });
     const r1 = gardener.cycle([makeCell('a', 0.7)], axes);
@@ -117,6 +180,24 @@ describe('AutonomousGardener', () => {
 
   describe('start/stop lifecycle', () => {
     afterEach(() => { vi.useRealTimers(); });
+
+    it.each([[9, 0, 9], [20, 1, 0], [45, 2, 5]])(
+      'ends without another interval or archive read at budget %i',
+      async (totalBudget, expectedCycles, remaining) => {
+        vi.useFakeTimers();
+        const gardener = new AutonomousGardener({ totalBudget });
+        let reads = 0;
+        const done = gardener.start(() => { reads++; return []; }, () => axes);
+        const interval = gardener.getScheduler().getCycleInterval(gardener.getMode());
+        await vi.advanceTimersByTimeAsync(Math.max(0, expectedCycles - 1) * interval);
+        expect(gardener.getBudgetRemaining()).toBe(remaining);
+        expect(gardener.isActive()).toBe(false);
+        await done;
+        expect(reads).toBe(expectedCycles);
+        expect(gardener.getCycleCount()).toBe(expectedCycles);
+        expect(gardener.getPolicy().getHealthMonitor().getHistory()).toHaveLength(expectedCycles);
+      },
+    );
 
     it('a second start while running joins the live loop instead of starting another', async () => {
       vi.useFakeTimers();

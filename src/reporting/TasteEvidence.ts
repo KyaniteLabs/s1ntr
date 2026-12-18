@@ -32,14 +32,20 @@ export async function tasteAlignedIdsFromModel(
 ): Promise<Set<string> | undefined> {
   const { TasteLearningService } = await import('../learning/TasteLearningService.js');
   const weights = new TasteLearningService(sinterFs).loadLatestModel();
-  if (!weights || !Number.isSafeInteger(weights.heldOutPairCount) || (weights.heldOutPairCount ?? 0) < 1
-    || !unitRate(weights.heldOutAgreement) || weights.heldOutAgreement <= 0.5
+  // Aggregate success can consist entirely of score-gap labels.
+  const human = weights?.heldOutHuman;
+  if (!weights || !human || !Number.isSafeInteger(human.pairCount) || human.pairCount < 1
+    || human.pairCount > (weights.heldOutPairCount ?? 0)
+    || !unitRate(human.agreement) || human.agreement <= 0.5
+    || !unitRate(human.tieRate) || human.agreement + human.tieRate > 1
+    || !Number.isSafeInteger(weights.heldOutPairCount) || (weights.heldOutPairCount ?? 0) < 1
+    || !unitRate(weights.heldOutAgreement)
     || !unitRate(weights.heldOutTieRate) || weights.heldOutAgreement + weights.heldOutTieRate > 1
     || !unitRate(weights.qualityWeight) || !weights.axisWeights.length
     || !weights.axisWeights.every(Number.isFinite)) return undefined;
   const { TasteModelRuntime } = await import('../learning/TasteModelRuntime.js');
   const runtime = new TasteModelRuntime();
-  runtime.load(weights);
+  if (!runtime.load(weights)) return undefined;
   return new Set(entries.filter(entry => runtime.score(entry) >= 0.5).map(entry => entry.id));
 }
 

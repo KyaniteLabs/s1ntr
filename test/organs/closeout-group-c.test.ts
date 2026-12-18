@@ -71,7 +71,7 @@ describe('chat reflect: distills saved sessions through the studio seat', () => 
     g.recordTurn({ turnId: 't1', input: 'ORGAN_CHAT_TURN make it slower and warmer', intent: 'create', delegatedTo: 'generator', response: 'done', durationMs: 5 });
     const chatFake = await startFakeProvider({ generate: () => JSON.stringify({ likes: ['slow'], dislikes: [], intentSummary: 'slower warmer piece', satisfaction: 0.8 }) });
     try {
-      const env = fakeProviderEnv(chatFake, { home: path.join(work, 'h-chat'), stateRoot: path.join(work, 's-chat') });
+      const env = fakeProviderEnv(chatFake, { projectRoot: proj, home: path.join(work, 'h-chat'), stateRoot: path.join(work, 's-chat') });
       const bare = await runSinterAsync(['chat'], env, proj);
       expect(bare.status).toBe(2);
       expect(bare.out).toMatch(/retired/i);

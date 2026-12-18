@@ -26,6 +26,30 @@ const ALL_AXES = Object.keys(AXIS_LABELS) as DescriptorAxis[];
 /** Axis order of every extracted descriptor (and so of TasteModelWeights.axisWeights). */
 export const DESCRIPTOR_AXES: readonly DescriptorAxis[] = ALL_AXES;
 
+/** Ignore SVG layout whitespace while retaining text and numeric shape data. */
+function svgFeatures(output: string) {
+  if (!/^\s*(?:<\?xml[^>]*>\s*)?<svg\b/i.test(output)) return;
+
+  const geometry: number[] = [];
+  const markup = output.trim().replace(/>\s+</g, '><').replace(/<[^<>]+>/g, tag => tag
+    .replace(/\s+/g, ' ')
+    .replace(/ ?= ?/g, '=')
+    .replace(/ (?=\/?>)/g, '')
+    .replace(/ (d|points|viewBox|transform|x[12]?|y[12]?|cx|cy|r[xy]?|width|height)=["']([^"']*)["']/g,
+      (_, name: string, value: string) => {
+        // Command letters, signs and commas can separate coordinates without spaces.
+        const tokens = value.match(/[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?|[^\s,]/g) ?? [];
+        const canonical = tokens.map(token => {
+          const n = Number(token);
+          if (!Number.isFinite(n)) return token;
+          if (name !== 'viewBox') geometry.push(Math.abs(n));
+          return String(n);
+        });
+        return ' ' + name + '="' + canonical.join(' ') + '"';
+      }));
+  return { markup, geometry };
+}
+
 export interface BehaviorDescriptorExtractorConfig {
   /** Which axes to extract (default: all six) */
   axes?: DescriptorAxis[];
@@ -47,9 +71,13 @@ export class BehaviorDescriptorExtractor {
    * Uses structural heuristics — no LLM calls needed.
    */
   extract(output: string, metadata?: Record<string, unknown>): BehaviorDescriptor {
+    const svg = svgFeatures(output);
     const values: DescriptorValue[] = this.axes.map(axis => ({
       axis,
-      value: this.computeAxis(axis, output, metadata),
+      // For SVG, measure irregularity of geometry instead of source line lengths.
+      value: axis === 'order-chaos' && svg && svg.geometry.length > 1
+        ? this.variation(svg.geometry)
+        : this.computeAxis(axis, svg?.markup ?? output, metadata),
     }));
 
     return {
@@ -97,14 +125,18 @@ export class BehaviorDescriptorExtractor {
     const lineLengths = lines.map(l => l.length);
     if (lineLengths.length < 2) return 0.3;
 
-    // Coefficient of variation of line lengths — low CV = ordered, high CV = chaotic
-    const mean = lineLengths.reduce((a, b) => a + b, 0) / lineLengths.length;
+    return this.variation(lineLengths);
+  }
+
+  /** Coefficient of variation — low CV = ordered, high CV = chaotic. */
+  private variation(samples: number[]): number {
+    const mean = samples.reduce((a, b) => a + b, 0) / samples.length;
     if (mean === 0) return 0.5;
-    const variance = lineLengths.reduce((sum, l) => sum + (l - mean) ** 2, 0) / lineLengths.length;
+    const variance = samples.reduce((sum, l) => sum + (l - mean) ** 2, 0) / samples.length;
     const cv = Math.sqrt(variance) / mean;
 
     // Normalize: CV of 0 = 0 (ordered), CV > 2 = 1 (chaotic)
-    return Math.min(1, cv / 2);
+    return Number.isFinite(cv) ? Math.min(1, cv / 2) : 0.5;
   }
 
   /** High density = lots of content per line, lots of symbols. Low = whitespace-heavy, sparse. */

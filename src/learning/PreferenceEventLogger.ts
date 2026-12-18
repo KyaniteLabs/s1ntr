@@ -21,6 +21,24 @@ export interface PreferenceEventLoggerConfig {
 
 const DEFAULT_PREF_DIR = join(homedir(), '.sinter', 'preferences');
 
+const ACTIONS = new Set<PreferenceAction>([
+  'pin', 'favorite', 'branch', 'compost', 'more-like-this', 'less-like-this',
+  'pairwise-a', 'pairwise-b', 'reject', 'score-gap',
+]);
+
+function assertPreference(value: unknown): asserts value is PreferenceRecord {
+  const row = value as Partial<PreferenceRecord> | null;
+  if (!row?.action || !ACTIONS.has(row.action)
+    || typeof row.artifactId !== 'string' || !row.artifactId.trim()
+    || typeof row.capturedAt !== 'string' || !Number.isFinite(Date.parse(row.capturedAt))
+    || (row.sessionId !== undefined && typeof row.sessionId !== 'string')
+    || (row.comparedTo !== undefined && typeof row.comparedTo !== 'string')
+    || ((row.action === 'pairwise-a' || row.action === 'pairwise-b')
+      && (!row.comparedTo?.trim() || row.artifactId === row.comparedTo))) {
+    throw new Error('Invalid preference event');
+  }
+}
+
 export class PreferenceEventLogger {
   private readonly prefDir: string;
   private events: PreferenceRecord[] = [];
@@ -51,11 +69,12 @@ export class PreferenceEventLogger {
       capturedAt: new Date().toISOString(),
     };
 
+    assertPreference(record);
     await this.persist(record);
     this.events.push(record);
 
     Logger.info('PreferenceEventLogger', `${params.action} on ${params.artifactId}${params.comparedTo ? ` vs ${params.comparedTo}` : ''}`);
-    return record;
+    return { ...record };
   }
 
   /**
@@ -85,7 +104,7 @@ export class PreferenceEventLogger {
       results = results.filter(e => new Date(e.capturedAt) >= sinceDate);
     }
 
-    return results;
+    return results.map(record => ({ ...record }));
   }
 
   /**
@@ -96,38 +115,17 @@ export class PreferenceEventLogger {
     loser: string;
     capturedAt: string;
   }>> {
-    const pairwiseEvents = await this.getEvents({
-      action: 'pairwise-a' as PreferenceAction,
-      sessionId,
-    });
-
-    const pairedB = await this.getEvents({
-      action: 'pairwise-b' as PreferenceAction,
-      sessionId,
-    });
-
+    const events = await this.getEvents({ sessionId });
     const comparisons: Array<{ winner: string; loser: string; capturedAt: string }> = [];
-
-    // pairwise-a: artifactId won, comparedTo lost
-    for (const event of pairwiseEvents) {
-      if (!event.comparedTo) continue;
+    for (const event of events) {
+      if (!event.comparedTo || (event.action !== 'pairwise-a' && event.action !== 'pairwise-b')) continue;
+      const firstWon = event.action === 'pairwise-a';
       comparisons.push({
-        winner: event.artifactId,
-        loser: event.comparedTo,
+        winner: firstWon ? event.artifactId : event.comparedTo,
+        loser: firstWon ? event.comparedTo : event.artifactId,
         capturedAt: event.capturedAt,
       });
     }
-
-    // pairwise-b: comparedTo won, artifactId lost
-    for (const event of pairedB) {
-      if (!event.comparedTo) continue;
-      comparisons.push({
-        winner: event.comparedTo,
-        loser: event.artifactId,
-        capturedAt: event.capturedAt,
-      });
-    }
-
     return comparisons;
   }
 
@@ -269,7 +267,8 @@ export class PreferenceEventLogger {
       if (!file.endsWith('.json')) continue;
       try {
         const data = await fs.readFile(join(this.prefDir, file), 'utf-8');
-        const record: PreferenceRecord = JSON.parse(data);
+        const record: unknown = JSON.parse(data);
+        assertPreference(record);
         this.events.push(record);
       } catch (err) {
         this.corruptedFiles.push(file);

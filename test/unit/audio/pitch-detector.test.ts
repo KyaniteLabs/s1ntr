@@ -56,3 +56,29 @@ describe('PitchDetector (autocorrelation)', () => {
     });
   });
 });
+
+describe('pitch reference tones', () => {
+  it.each([
+    [44100, 440, 2048, 'A4'],
+    [48000, 110, 2048, 'A2'],
+    [44100, 261.6256, 4096, 'C4'],
+    [48000, 1760, 4096, 'A6'],
+  ])('recovers note, tuning and clarity at %iHz with a %fHz tone', (sampleRate, hz, frames, note) => {
+    const buffer = Float32Array.from({ length: frames }, (_, i) => 0.1 + 0.45 * Math.sin(2 * Math.PI * hz * i / sampleRate));
+    const result = detectPitch(buffer, sampleRate);
+    expect(result.noteName).toBe(note);
+    expect(Math.abs((result.frequency ?? 0) / hz - 1)).toBeLessThan(0.005);
+    expect(result.clarity).toBeGreaterThan(0.9);
+    expect(result.clarity).toBeLessThanOrEqual(1);
+  });
+
+  it('rejects DC, nonfinite samples and sub-bass without returning a boundary pitch', () => {
+    for (const buffer of [
+      new Float32Array(2048).fill(0.25),
+      new Float32Array(2048).fill(NaN),
+      Float32Array.from({ length: 8192 }, (_, i) => 0.5 * Math.sin(2 * Math.PI * 30 * i / 44100)),
+    ]) {
+      expect(detectPitch(buffer, 44100)).toMatchObject({ frequency: null, clarity: 0 });
+    }
+  });
+});

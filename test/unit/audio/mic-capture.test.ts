@@ -32,7 +32,8 @@ vi.mock('child_process', () => ({
   spawn: vi.fn(() => mockFfmpegProcess),
 }));
 
-import { captureMicAudio } from '../../../src/audio/MicCapture.js';
+import { captureMicAudio as packageCapture } from '@sinter/audio-core/MicCapture.js';
+import { captureMicAudio as cliCapture } from '../../../src/audio/MicCapture.js';
 
 // -----------------------------------------------------------------------
 // Helpers
@@ -70,7 +71,7 @@ function mockStdinIsTTY(value: boolean | undefined) {
   };
 }
 
-describe('captureMicAudio', () => {
+describe.each([['CLI', cliCapture], ['package', packageCapture]] as const)('captureMicAudio %s', (_, captureMicAudio) => {
   let restoreStdin: (() => void) | null = null;
   let stdoutWriteSpy: ReturnType<typeof vi.spyOn> | null = null;
 
@@ -88,6 +89,39 @@ describe('captureMicAudio', () => {
     restoreStdin?.();
     stdoutWriteSpy?.mockRestore();
     stdoutWriteSpy = null;
+    vi.useRealTimers();
+  });
+
+  it('returns complete samples from an interrupted final chunk and cancels pending timers', async () => {
+    vi.useFakeTimers();
+    restoreStdin = mockStdinIsTTY(true);
+    const captured = captureMicAudio();
+    const on = vi.mocked(mockFfmpegProcess.stdout!.on);
+    const feed = on.mock.calls.find(([event]) => event === 'data')?.[1];
+    feed?.(Buffer.from([0, 32, 42]));
+    _stdinOnListener?.(Buffer.from('\n'));
+    simulateFfmpegClose(255);
+    await expect(captured).resolves.toEqual(Float32Array.of(0.25));
+    vi.advanceTimersByTime(65000);
+    expect(mockFfmpegProcess.kill).toHaveBeenCalledTimes(1);
+  });
+
+  it('never treats an unexpected external termination as a successful recording', async () => {
+    restoreStdin = mockStdinIsTTY(true);
+    const captured = captureMicAudio();
+    simulateFfmpegClose(null);
+    await expect(captured).rejects.toThrow(/unexpectedly/);
+  });
+
+  it('forces termination if a timed out ffmpeg ignores SIGTERM', async () => {
+    vi.useFakeTimers();
+    restoreStdin = mockStdinIsTTY(true);
+    const captured = captureMicAudio();
+    vi.advanceTimersByTime(60000);
+    await expect(captured).rejects.toThrow(/timed out/);
+    vi.advanceTimersByTime(5000);
+    expect(mockFfmpegProcess.kill).toHaveBeenCalledWith('SIGKILL');
+    simulateFfmpegClose(null);
   });
 
   it('returns Float32Array when ffmpeg exits with code 0', async () => {

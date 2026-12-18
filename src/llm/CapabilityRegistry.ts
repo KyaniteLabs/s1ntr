@@ -64,6 +64,8 @@ const DEFAULT_CAPABILITIES: ModelCapabilities = {
 // across ~30 entries. Text-only local models (qwen, deepseek, glm-5.1, llama, …)
 // deliberately do not match and so never receive rendered screenshots.
 const VISION_MODEL_PATTERNS: string[] = [
+  // Kilo image probe, 2026-12-18. This exact route described a rendered SVG from pixels alone.
+  'deepseek/deepseek-v4.1-flash-1214',
   'claude-*', 'gpt-5*', 'gpt-4o*', 'o3*', 'o4*',
   // GPT-6 family: gpt-6-luna, gpt-6.1-terra and gpt-6.1-sol each read a test
   // frame natively through the Hermes gateway (probe 2026-11-10).

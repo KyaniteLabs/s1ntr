@@ -1,7 +1,8 @@
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { mkdtempSync, rmSync, existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
+import { Logger } from '../../../src/utils/Logger.js';
 import { SinterFS } from '../../../src/fs/SinterFS.js';
 
 describe('SinterFS', () => {
@@ -192,6 +193,25 @@ describe('SinterFS', () => {
 
     const result = liminalFs.readRef('overwrite');
     expect(result?.uri).toBe('sinter://artifact/v2');
+  });
+
+  it('distinguishes corrupt state from absent files without logging payloads', () => {
+    const warn = vi.spyOn(Logger, 'warn').mockImplementation(() => {});
+    try {
+      expect(liminalFs.readRef('missing')).toBeNull();
+      expect(liminalFs.readManifest('missing')).toBeNull();
+      expect(warn).not.toHaveBeenCalled();
+      for (const kind of ['refs', 'manifests']) {
+        const dir = join(tempDir, '.sinter', kind);
+        mkdirSync(dir, { recursive: true });
+        for (const raw of ['[', '["private payload"]', 'null']) {
+          writeFileSync(join(dir, 'broken.json'), raw);
+          expect(kind === 'refs' ? liminalFs.readRef('broken') : liminalFs.readManifest('broken')).toBeNull();
+        }
+      }
+      expect(warn).toHaveBeenCalledTimes(6);
+      expect(warn.mock.calls.flat().join(' ')).not.toContain('private payload');
+    } finally { warn.mockRestore(); }
   });
 
   it('readRef — returns null for non-existent ref', () => {

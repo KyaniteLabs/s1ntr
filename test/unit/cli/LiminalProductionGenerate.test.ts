@@ -132,7 +132,9 @@ describe('governed CLI generation', () => {
 
     it('does not mirror a replayed Create whose artifacts live in another run dir', async () => {
       const { outputRoot, factory } = setup('operation:replayed', false);
-      await runProductionCliGenerate({ prompt: 'p', domain: 'p5', outputRoot }, factory);
+      const output = { log: vi.fn(), warn: vi.fn() };
+      await runProductionCliGenerate({ prompt: 'p', domain: 'p5', outputRoot }, factory, output);
+      expect(output.warn).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('REPLAYED Create'));
       expect(existsSync(path.join(outputRoot, 'product-projections.json'))).toBe(false);
     });
   });

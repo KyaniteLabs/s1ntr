@@ -15,6 +15,8 @@
  *   // result.suiteResult has per-case pass/fail
  */
 
+import type { AestheticCritic } from '../aesthetic/AestheticCritic.js';
+import { goldenCaseRange, hasTrustedJudgment } from './goldenCaseRange.js';
 import { HybridJudge } from './HybridJudge.js';
 import type {
   EvaluationCandidate,
@@ -37,12 +39,18 @@ export class EvaluationFabric {
   private judge: HybridJudge;
   private config: Required<EvaluationFabricConfig>;
 
-  constructor(config?: EvaluationFabricConfig) {
-    this.config = { ...DEFAULT_CONFIG, ...config };
-    this.judge = new HybridJudge({
-      threshold: this.config.qualityThreshold,
-      weights: this.config.hybridWeights,
-      strategy: this.config.scoringStrategy,
+  constructor(config?: EvaluationFabricConfig, private readonly aestheticCritic?: AestheticCritic) {
+    this.config = resolveConfig(DEFAULT_CONFIG, config);
+    this.judge = this.createJudge(this.config);
+  }
+
+  private createJudge(config: Required<EvaluationFabricConfig>): HybridJudge {
+    return new HybridJudge({
+      threshold: config.qualityThreshold,
+      weights: config.hybridWeights,
+      strategy: config.scoringStrategy,
+      useLLM: config.useLLM,
+      aestheticCritic: this.aestheticCritic,
     });
   }
 
@@ -52,7 +60,9 @@ export class EvaluationFabric {
    */
   async evaluate(candidate: EvaluationCandidate): Promise<EvaluationFabricResult> {
     const start = Date.now();
-    const judgment = await this.judge.judge(candidate);
+    const { minConfidence } = this.config;
+    const raw = await this.judge.judge(candidate);
+    const judgment = { ...raw, passed: raw.passed && hasTrustedJudgment(raw, minConfidence) };
     const durationMs = Date.now() - start;
 
     return {
@@ -80,19 +90,20 @@ export class EvaluationFabric {
     suite: GoldenSuite,
   ): Promise<EvaluationFabricResult> {
     const start = Date.now();
-    const judgment = await this.judge.judge(candidate);
+    const { minConfidence } = this.config;
+    const { judgment } = await this.evaluate(candidate);
+    const trusted = hasTrustedJudgment(judgment, minConfidence);
 
     // Compare the single judgment against each golden case
     const caseResults: GoldenCaseResult[] = suite.cases.map(goldenCase => {
-      const passed = judgment.score >= goldenCase.minScore;
-      const margin = judgment.score - goldenCase.minScore;
+      const range = goldenCaseRange(judgment.score, goldenCase);
 
       return {
         caseId: goldenCase.id,
         candidate,
         judgment,
-        passed,
-        margin: Math.round(margin * 1000) / 1000,
+        passed: trusted && range.passed,
+        margin: range.margin,
       };
     });
 
@@ -129,14 +140,34 @@ export class EvaluationFabric {
 
   /** Get the current configuration */
   getConfig(): Required<EvaluationFabricConfig> {
-    return { ...this.config };
+    return { ...this.config, hybridWeights: { ...this.config.hybridWeights } };
   }
 
   /** Update configuration */
   setConfig(update: Partial<EvaluationFabricConfig>): void {
-    this.config = { ...this.config, ...update };
-    if (update.qualityThreshold !== undefined) {
-      this.judge.setThreshold(update.qualityThreshold);
-    }
+    const next = resolveConfig(this.config, update);
+    this.judge = this.createJudge(next);
+    this.config = next;
   }
+}
+
+function resolveConfig(
+  base: Required<EvaluationFabricConfig>,
+  config?: EvaluationFabricConfig,
+): Required<EvaluationFabricConfig> {
+  const qualityThreshold = config?.qualityThreshold ?? base.qualityThreshold;
+  const minConfidence = config?.minConfidence ?? base.minConfidence;
+  if (![qualityThreshold, minConfidence].every(v => Number.isFinite(v) && v >= 0 && v <= 1)) {
+    throw new RangeError('Quality and confidence thresholds must be within [0, 1]');
+  }
+  const hybridWeights = { ...(config?.hybridWeights ?? base.hybridWeights) };
+  const { code, creative } = hybridWeights;
+  if (!Number.isFinite(code + creative) || code < 0 || creative < 0 || code + creative <= 0) {
+    throw new RangeError('Hybrid weights must be non-negative with a positive finite total');
+  }
+  return {
+    qualityThreshold, minConfidence, hybridWeights,
+    scoringStrategy: config?.scoringStrategy ?? base.scoringStrategy,
+    useLLM: config?.useLLM ?? base.useLLM,
+  };
 }

@@ -67,14 +67,14 @@ describe('parseOpenAIStream', () => {
     ]);
   });
 
-  it('silently skips malformed JSON lines', async () => {
+  it('rejects malformed JSON instead of reporting a complete answer', async () => {
     const sse =
       'data: {"choices":[{"delta":{"content":"ok"}}]}\n\ndata: {bad json\n\ndata: [DONE]\n\n';
     const events = await collect(parseOpenAIStream(toStream(sse)));
 
     expect(events).toEqual([
       { type: 'content', content: 'ok' },
-      { type: 'done' },
+      { type: 'error', error: expect.stringMatching(/malformed/) },
     ]);
   });
 
@@ -230,14 +230,14 @@ describe('parseAnthropicStream', () => {
 
 describe('parseOllamaStream', () => {
   it('yields content from response field', async () => {
-    const line = '{"response":"token","done":false}\n';
+    const line = '{"response":"token","done":true}\n';
     const events = await collect(parseOllamaStream(toStream(line)));
 
     expect(events).toEqual([{ type: 'content', content: 'token' }, { type: 'done' }]);
   });
 
   it('yields thinking from thinking field', async () => {
-    const line = '{"thinking":"reasoning","done":false}\n';
+    const line = '{"thinking":"reasoning","done":true}\n';
     const events = await collect(parseOllamaStream(toStream(line)));
 
     expect(events).toEqual([
@@ -278,7 +278,7 @@ describe('parseOllamaStream', () => {
   });
 
   it('yields thinking before content on same line', async () => {
-    const line = '{"thinking":"pondering","response":"answer","done":false}\n';
+    const line = '{"thinking":"pondering","response":"answer","done":true}\n';
     const events = await collect(parseOllamaStream(toStream(line)));
 
     expect(events).toEqual([
@@ -310,13 +310,12 @@ describe('parseOllamaStream', () => {
     ]);
   });
 
-  it('silently skips malformed JSON lines', async () => {
+  it('rejects malformed JSON instead of reporting a complete answer', async () => {
     const lines = 'not json\n{"response":"ok","done":false}\n{"response":"","done":true}\n';
     const events = await collect(parseOllamaStream(toStream(lines)));
 
     expect(events).toEqual([
-      { type: 'content', content: 'ok' },
-      { type: 'done' },
+      { type: 'error', error: expect.stringMatching(/malformed/) },
     ]);
   });
 });
@@ -401,5 +400,73 @@ describe('parseThinkTagStream', () => {
       { type: 'content', content: 'suffix' },
       { type: 'done' },
     ]);
+  });
+});
+
+describe('stream integrity across chunk boundaries', () => {
+  function splitAt(text: string, cut: number) {
+    const bytes = new TextEncoder().encode(text);
+    return new ReadableStream<Uint8Array>({ start(controller) {
+      controller.enqueue(bytes.slice(0, cut));
+      controller.enqueue(bytes.slice(cut));
+      controller.close();
+    } });
+  }
+
+  it('delivers content and usage on newline-free OpenAI tails', async () => {
+    const text = 'data: {"choices":[{"delta":{"content":"🌊"},"finish_reason":"stop"}],"usage":{"prompt_tokens":5,"completion_tokens":4}}';
+    for (let cut = 0; cut <= new TextEncoder().encode(text).length; cut++) {
+      expect(await collect(parseOpenAIStream(splitAt(text, cut)))).toEqual([
+        { type: 'content', content: '🌊' }, { type: 'done', usage: { inputTokens: 5, outputTokens: 4 } },
+      ]);
+    }
+  });
+
+  it('carries real Anthropic start and delta usage into a newline-free stop', async () => {
+    const text = [
+      'data: {"type":"message_start","message":{"usage":{"input_tokens":8,"output_tokens":1}}}',
+      'data: {"type":"message_delta","usage":{"output_tokens":23}}',
+      'data: {"type":"message_stop"}',
+    ].join('\r\n\r\n');
+    expect(await collect(parseAnthropicStream(toStream(text)))).toEqual([
+      { type: 'done', usage: { inputTokens: 8, outputTokens: 23 } },
+    ]);
+  });
+
+  it('keeps a final Ollama token and an explicitly zero output count', async () => {
+    expect(await collect(parseOllamaStream(toStream('{"response":"ok","done":true,"eval_count":0,"prompt_eval_count":12}')))).toEqual([
+      { type: 'content', content: 'ok' }, { type: 'done', usage: { inputTokens: 12, outputTokens: 0 } },
+    ]);
+  });
+
+  it('does not label an incomplete native response as done', async () => {
+    expect(await collect(parseOllamaStream(toStream('{"response":"a","done":false}')))).toEqual([
+      { type: 'content', content: 'a' }, { type: 'error', error: expect.stringMatching(/truncated/) },
+    ]);
+  });
+
+  it('reports upstream failures once, even when a sentinel follows', async () => {
+    const error = [{ type: 'error', error: 'unavailable' }];
+    expect(await collect(parseOpenAIStream(toStream('data: {"error":{"message":"unavailable"}}\n\ndata: [DONE]')))).toEqual(error);
+    expect(await collect(parseOllamaStream(toStream('{"error":"unavailable"}')))).toEqual(error);
+  });
+
+  it('does not accept a token limit as a complete answer', async () => {
+    for (const stream of [
+      parseOpenAIStream(toStream('data: {"choices":[{"finish_reason":"length"}]}\ndata: [DONE]')),
+      parseAnthropicStream(toStream('data: {"type":"message_delta","delta":{"stop_reason":"max_tokens"}}\ndata: {"type":"message_stop"}')),
+      parseOllamaStream(toStream('{"done":true,"done_reason":"length"}')),
+    ]) expect(await collect(stream)).toEqual([{type: 'error', error: expect.stringMatching(/truncated/) }]);
+  });
+
+  it('keeps thinking separate when opening or closing tags straddle any byte boundary', async () => {
+    const text = '🌊<think/>hidden</think/>shown';
+    for (let cut = 0; cut <= new TextEncoder().encode(text).length; cut++) {
+      const events = await collect(parseThinkTagStream(splitAt(text, cut)));
+      const join = (kind: string) => events.map(e => e.type === kind && 'content' in e ? e.content : '').join('');
+      expect(join('thinking')).toBe('hidden');
+      expect(join('content')).toBe('🌊shown');
+      expect(events.at(-1)).toEqual({ type: 'done' });
+    }
   });
 });

@@ -241,3 +241,43 @@ describe('EvaluationFabric', () => {
     });
   });
 });
+
+it('enforces confidence, maximum score and disagreement on threshold sweeps', async () => {
+  const fabric = new EvaluationFabric({ minConfidence: 0.95 });
+  const mock = createMockJudge(0.8);
+  Object.assign(fabric, { judge: mock });
+  const suite = makeGoldenSuite([{ id: 'range', minScore: 0.7 }]);
+  const candidate = { code: 'test' };
+  expect((await fabric.evaluate(candidate)).judgment.passed).toBe(false);
+  expect((await fabric.evaluateWithSuite(candidate, suite)).suiteResult?.suitePassed).toBe(false);
+  const thresholdFabric = new EvaluationFabric();
+  Object.assign(thresholdFabric, { judge: mock });
+  suite.cases[0].maxScore = 0.75;
+  const above = await thresholdFabric.evaluateWithSuite(candidate, suite);
+  expect(above.suiteResult?.caseResults[0]).toMatchObject({ passed: false, margin: -0.05 });
+  suite.cases[0].maxScore = 0.8;
+  expect((await thresholdFabric.evaluateWithSuite(candidate, suite)).suiteResult?.suitePassed).toBe(true);
+  const disagreed = makeJudgment(0.8, { passed: false, blockedByDisagreement: true });
+  disagreed.confidence.agreement = 'major-divergence';
+  mock.judge.mockResolvedValue(disagreed);
+  expect((await thresholdFabric.evaluateWithSuite(candidate, suite)).suiteResult?.suitePassed).toBe(false);
+});
+
+it('applies runtime strategy and weight updates while keeping config snapshots independent', async () => {
+  const fabric = new EvaluationFabric();
+  const weights = { code: 1, creative: 0 };
+  fabric.setConfig({ scoringStrategy: 'keyword', hybridWeights: weights });
+  weights.code = 0;
+  fabric.getConfig().hybridWeights.creative = 1;
+  expect(fabric.getConfig().hybridWeights).toEqual({ code: 1, creative: 0 });
+  const result = await fabric.evaluate({ code: 'function setup() { createCanvas(400,400); }', domain: 'p5' });
+  expect(result.judgment.strategies[0]).toBe('keyword');
+  expect(result.judgment.score).toBeCloseTo(result.judgment.confidence.scoringResult.score, 3);
+  expect(() => fabric.setConfig({ minConfidence: NaN })).toThrow(/confidence/i);
+  expect(fabric.getConfig().minConfidence).toBe(0.3);
+});
+
+it('requires real evidence when LLM evaluation is explicitly requested', async () => {
+  const fabric = new EvaluationFabric({ useLLM: true });
+  await expect(fabric.evaluate({ code: 'function setup() {}' })).rejects.toThrow(/LLM/);
+});

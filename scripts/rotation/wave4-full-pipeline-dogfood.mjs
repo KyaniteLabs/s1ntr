@@ -23,6 +23,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import http from 'node:http';
 import crypto from 'node:crypto';
+import { assertRunMode } from './wave2-run.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO = path.resolve(__dirname, '../..');
@@ -39,6 +40,7 @@ const EXPECTED = {
 };
 
 export function resolvePipelineRoster(freeze, wave, live) {
+  assertRunMode(freeze, !live);
   const block = freeze[`wave${wave}`];
   const seats = {};
   const expected = {};

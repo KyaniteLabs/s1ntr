@@ -55,6 +55,22 @@ describe('DigestScheduler', () => {
   });
 
   describe('schedule()', () => {
+    it('replaces schedules and does not restart after cancellation during a digest', async () => {
+      let done!: () => void;
+      mockDigest.mockReturnValueOnce(new Promise<void>(resolve => { done = resolve; }));
+      scheduler.schedule(mill, 'daily');
+      scheduler.schedule(mill, 'weekly');
+      expect(vi.getTimerCount()).toBe(1);
+      await vi.advanceTimersByTimeAsync(7 * 86400000);
+      scheduler.cancel();
+      done();
+      await vi.advanceTimersByTimeAsync(7 * 86400000);
+      expect(mockDigest).toHaveBeenCalledTimes(1);
+      scheduler.schedule(mill, 'daily');
+      scheduler.schedule(mill, 'manual');
+      expect(vi.getTimerCount()).toBe(0);
+    });
+
     it('does nothing for manual mode', () => {
       scheduler.schedule(mill, 'manual');
       vi.advanceTimersByTime(30 * 24 * 60 * 60 * 1000);

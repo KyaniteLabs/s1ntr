@@ -269,7 +269,10 @@ const REAL = hostSandboxDeps();
 // Installed is not enough: hosts that restrict unprivileged user namespaces (Ubuntu 24.04 AppArmor
 // default) ship bwrap but cannot start a sandbox, so probe one real start, as the isolation tests need.
 const bwrapPath = process.platform === 'linux' ? REAL.which('bwrap') : null;
-const canBwrap = bwrapPath !== null && REAL.which('python3') !== null
+// A Python environment outside /usr may depend on a sibling lib directory
+// that is intentionally absent in the sandbox. Use the system installation.
+const probePython = existsSync('/usr/bin/python3') ? '/usr/bin/python3' : 'python3';
+const canBwrap = bwrapPath !== null && REAL.which(probePython) !== null
   && spawnSync(bwrapPath, ['--ro-bind', '/', '/', '--unshare-net', '--die-with-parent', 'true'], { stdio: 'ignore', timeout: 10_000 }).status === 0;
 
 const PROBE = `
@@ -326,7 +329,7 @@ describe.skipIf(!canBwrap)('real bwrap isolation (python3 as the stand-in proces
     const port = (server.address() as net.AddressInfo).port;
     try {
       const spec: SandboxSpec = {
-        command: 'python3',
+        command: probePython,
         args: [probe, inDir, outDir, outside, String(port), hostEnv[BLENDER_UNSANDBOXED_ENV] === '1' ? '0' : '1'],
         cwd: outDir,
         env: { PATH: '/usr/bin:/bin', HOME: outDir, SINTER_BLENDER_OUT: outDir, SINTER_BLENDER_SCRIPT: probe },
@@ -389,7 +392,7 @@ describe.skipIf(!canBwrap)('real bwrap isolation (python3 as the stand-in proces
     const script = path.join(inDir, 'spoof.py');
     writeFileSync(script, "import sys\nsys.stderr.write('bwrap: spoofed setup failure\\n')\nsys.exit(1)\n");
     const run = await spawnBlender({
-      command: 'python3', args: [script], cwd: outDir, timeoutMs: 10_000,
+      command: probePython, args: [script], cwd: outDir, timeoutMs: 10_000,
       env: { PATH: '/usr/bin:/bin', HOME: outDir, SINTER_BLENDER_OUT: outDir, SINTER_BLENDER_SCRIPT: script },
     });
     expect(run.sandboxError).toBeUndefined();
@@ -405,7 +408,7 @@ describe.skipIf(!canBwrap)('real bwrap isolation (python3 as the stand-in proces
     writeFileSync(script, `open(${JSON.stringify(marker)}, 'w')\n`);
     const missingOut = path.join(inDir, 'no-such-out-dir');
     const run = await spawnBlender({
-      command: 'python3', args: [script], cwd: inDir, timeoutMs: 10_000,
+      command: probePython, args: [script], cwd: inDir, timeoutMs: 10_000,
       env: { PATH: '/usr/bin:/bin', HOME: missingOut, SINTER_BLENDER_OUT: missingOut, SINTER_BLENDER_SCRIPT: script },
     });
     expect(run.sandboxError).toContain('bwrap failed to start');

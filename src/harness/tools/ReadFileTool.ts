@@ -3,6 +3,7 @@
  */
 
 import fs from 'node:fs/promises';
+import { isEnoent } from '../../utils/errors.js';
 import { Tool, type ToolResult, type ReadFileParams, type ReadFileResult } from './types.js';
 
 export class ReadFileTool extends Tool {
@@ -60,7 +61,10 @@ export class ReadFileTool extends Tool {
       }
       
       // Check if file exists
-      const stats = await fs.stat(filePath).catch(() => null);
+      const stats = await fs.stat(filePath).catch((error: unknown) => {
+        if (isEnoent(error)) return null;
+        throw error;
+      });
       if (!stats || !stats.isFile()) {
         return {
           success: false,

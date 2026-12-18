@@ -1,3 +1,4 @@
+import { STRUDEL_CUE } from '../types/mediumNames.js';
 import { CodeValidator } from '../core/CodeValidator.js';
 import { Domain } from '../types/domains.js';
 import type { Domain as PreviewDomain } from '../utils/htmlWrapper.js';
@@ -5,6 +6,10 @@ import type { Domain as PreviewDomain } from '../utils/htmlWrapper.js';
 const VISUAL_FALLBACKS: Domain[] = [Domain.THREE, Domain.P5, Domain.HYDRA, Domain.GLSL];
 
 // Mediums the direct `--domain` route serves but the conversational classifier did not know (Sol G12).
+const P5_CUE = /\bp5(?:\.?js|\s+(?:generative\s+)?(?:sketch|code))\b|\bprocessing\b/;
+const POETRY_CUE = /\b(?:textgen|concrete poetry|visual poetry)\b/;
+const CUSTOM_CUE = /\b(?:invent a medium|(?:custom|arbitrary|invented) (?:creative )?(?:medium|domain))\b/;
+const HTML_CUE = /\b(?:html|web\s?page|website|landing page)\b/;
 const SVG_CUE = /\bsvg\b|\bvector\b|\blogo\b|\bicon\b|\bdiagram\b|\bcutfile\b|\bcnc\b|\bsticker\b/;
 const BLENDER_CUE = /\bblender\b|\bbpy\b/;
 const DATAVIZ_CUE = /\bd3(?:\.js)?\b|\bdata\s*viz(?:ualization|ualisation)?\b|\bdata\s+visuali[sz]ation\b/;
@@ -12,10 +17,10 @@ const NBE_CUE = /\bnbe\b|\bneural\s+bloom\b/;
 
 export function hasExplicitCreativeDomainCue(prompt: string): boolean {
   const lower = prompt.toLowerCase();
-  return /\bp5\.?js\b|\bp5js\b|\bp5\s+(sketch|code)\b|\bprocessing\b/.test(lower)
+  return P5_CUE.test(lower) || POETRY_CUE.test(lower) || CUSTOM_CUE.test(lower) || HTML_CUE.test(lower)
     || /\bthree\.js\b|\bthreejs\b|\bthree\s*js\b/.test(lower)
     || /\bshader\b|\bglsl\b|\bfragment\s+shader\b/.test(lower)
-    || /\bstrudel\b|\btidal\b|\blive\s+coding\s+music\b/.test(lower)
+    || STRUDEL_CUE.test(lower)
     || /\bhydra\b|\bvideo\s+synth\b/.test(lower)
     || /\btone\.?js\b|\btonejs\b|\bweb\s*audio\b/.test(lower)
     || /\bkinetic\s+(typography|type|text|css)\b|\bcss\s+kinetic\b/.test(lower)
@@ -35,7 +40,9 @@ export function inferCreativeDomain(prompt: string): Domain {
   const lower = prompt.toLowerCase();
   const hasExplicitFrameworkCue = /\bthree\.js\b|\bthreejs\b|\b3d\b|\bwebgl\b|\bscene\b|\bcamera\b|\bmesh\b|\bgeometry\b|\bshader\b|\bglsl\b|\bstrudel\b|\bhydra\b|\btone\.?js\b|\btonejs\b|\bweb\s*audio\b/.test(lower);
 
-  if (/\bp5\.?js\b|\bp5js\b|\bp5\s+sketch\b|\bp5\s+code\b/.test(lower)) return Domain.P5;
+  if (P5_CUE.test(lower)) return Domain.P5;
+  if (CUSTOM_CUE.test(lower)) return Domain.CUSTOM;
+  if (POETRY_CUE.test(lower)) return Domain.TEXTGEN;
   if (BLENDER_CUE.test(lower)) return Domain.BLENDER;
   if (NBE_CUE.test(lower)) return Domain.NBE;
   if (DATAVIZ_CUE.test(lower)) return Domain.DATAVIZ;
@@ -48,10 +55,11 @@ export function inferCreativeDomain(prompt: string): Domain {
   if (/\bthree\.js\b|\bthreejs\b|\bthree\b|\b3d\b|\bwebgl\b|\bscene\b|\bcamera\b|\bmesh\b|\bgeometry\b|\borbit(?:ing)?\b/.test(lower)) {
     return Domain.THREE;
   }
-  if (/\bstrudel\b|\btidal\b|\blive\s*coding\s*music\b/.test(lower)) return Domain.STRUDEL;
+  if (STRUDEL_CUE.test(lower)) return Domain.STRUDEL;
   if (/\bhydra\b|\bvideo\s*synth\b|\bkaleid\b/.test(lower)) return Domain.HYDRA;
   if (/\btone\.?js\b|\btonejs\b|\bweb\s*audio\b|\bsynth\b|\bdrone\b|\bsequencer\b/.test(lower)) return Domain.TONE;
   if (/\boscillator\b/.test(lower)) return Domain.HYDRA;
+  if (HTML_CUE.test(lower)) return Domain.HTML;
   if (/\bascii\b|\btext\s*art\b/.test(lower)) return Domain.ASCII;
   return Domain.P5;
 }
@@ -104,6 +112,8 @@ function isGlslPreviewCode(code: string): boolean {
 }
 
 export function detectPreviewDomainForCode(code: string): PreviewDomain | undefined {
+  if (/^\s*(?:<\?xml[^>]*>\s*)?<svg\b/i.test(code)) return 'svg';
+  if (/^\s*(?:import\s+bpy\b|from\s+bpy\b)/m.test(code)) return 'blender';
   if (PREVIEW_TONE_PATTERN.test(code)) return 'tone';
   if (PREVIEW_STRUDEL_PATTERN.test(code)) return 'strudel';
   if (PREVIEW_HYDRA_PATTERN.test(code)) return 'hydra';
@@ -120,14 +130,7 @@ export function detectPreviewDomainForCode(code: string): PreviewDomain | undefi
 export function previewDomainForCode(code: string, requestedDomain: Domain): PreviewDomain {
   const detected = detectPreviewDomainForCode(code);
   if (detected) return detected;
-  if (requestedDomain === Domain.THREE) return 'three';
-  if (requestedDomain === Domain.GLSL || requestedDomain === Domain.SHADER || requestedDomain === Domain.WEBGL) return 'shader';
-  if (requestedDomain === Domain.HYDRA) return 'hydra';
-  if (requestedDomain === Domain.TONE) return 'tone';
-  if (requestedDomain === Domain.KINETIC) return 'html';
-  if (requestedDomain === Domain.STRUDEL || requestedDomain === Domain.MUSIC) return 'strudel';
-  if (requestedDomain === Domain.ASCII) return 'ascii';
-  return 'p5';
+  return expectedPreviewDomainsForCreativeDomain(requestedDomain)[0] ?? 'p5';
 }
 
 export interface GeneratedDomainValidation {
@@ -144,7 +147,10 @@ export function expectedPreviewDomainsForCreativeDomain(domain: Domain): Preview
   if (domain === Domain.HYDRA) return ['hydra'];
   if (domain === Domain.TONE) return ['tone'];
   if (domain === Domain.STRUDEL || domain === Domain.MUSIC) return ['strudel'];
-  if (domain === Domain.KINETIC) return ['html'];
+  if (domain === Domain.SVG) return ['svg'];
+  if (domain === Domain.BLENDER) return ['blender'];
+  if (domain === Domain.TEXTGEN) return ['ascii'];
+  if ([Domain.HTML, Domain.CUSTOM, Domain.DATAVIZ, Domain.NBE, Domain.KINETIC].includes(domain)) return ['html'];
   if (domain === Domain.ASCII) return ['ascii'];
   if (domain === Domain.P5) return ['p5'];
   return ['p5', 'three', 'shader', 'hydra', 'tone', 'strudel', 'ascii', 'html'];

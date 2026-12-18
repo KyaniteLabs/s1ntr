@@ -16,11 +16,15 @@ const admit = (domain: string, model: string, criterionScore: number) =>
 const { mockMkdir, mockWriteFile, mockReadFile, mockRecordOutcome, mockIsReady, mockSelectModel, mockGetDomainStats } = vi.hoisted(() => ({
   mockMkdir: vi.fn().mockResolvedValue(undefined),
   mockWriteFile: vi.fn().mockResolvedValue(undefined),
-  mockReadFile: vi.fn().mockRejectedValue(new Error('no file')),
+  mockReadFile: vi.fn().mockRejectedValue(Object.assign(new Error('no file'), { code: 'ENOENT' })),
   mockRecordOutcome: vi.fn(),
   mockIsReady: vi.fn().mockReturnValue(false),
   mockSelectModel: vi.fn().mockReturnValue(null),
   mockGetDomainStats: vi.fn().mockReturnValue(null),
+}));
+
+vi.mock('../../src/utils/fileLock.js', () => ({
+  withFileLock: (_path: string, fn: () => Promise<void>) => fn(),
 }));
 
 vi.mock('node:fs/promises', () => ({
@@ -62,7 +66,7 @@ describe('RoutingData async functions', () => {
     vi.clearAllMocks();
     mockMkdir.mockResolvedValue(undefined);
     mockWriteFile.mockResolvedValue(undefined);
-    mockReadFile.mockRejectedValue(new Error('no file'));
+    mockReadFile.mockRejectedValue(Object.assign(new Error('no file'), { code: 'ENOENT' }));
     mockRecordOutcome.mockReturnValue(undefined);
     mockIsReady.mockReturnValue(false);
     mockSelectModel.mockReturnValue(null);
@@ -171,7 +175,9 @@ describe('RoutingData async functions', () => {
         qualityScore: 0.5,
         timestamp: `2026-01-${String(i + 1).padStart(2, '0')}`,
       }));
-      mockReadFile.mockResolvedValue(JSON.stringify(records));
+      mockReadFile.mockResolvedValue(JSON.stringify(records.map(row => ({
+        ...row, admission: admit(row.domain, row.model, row.qualityScore),
+      }))));
 
       const result = await getRollingPerformance('music');
       expect(result).toBeNull();
@@ -185,7 +191,9 @@ describe('RoutingData async functions', () => {
         { domain: 'code', model: 'cloud', qualityScore: 0.5, timestamp: '2026-01-04' },
         { domain: 'code', model: 'local', qualityScore: 0.7, timestamp: '2026-01-05' },
       ];
-      mockReadFile.mockResolvedValue(JSON.stringify(records));
+      mockReadFile.mockResolvedValue(JSON.stringify(records.map(row => ({
+        ...row, admission: admit(row.domain, row.model, row.qualityScore),
+      }))));
 
       const result = await getRollingPerformance('code');
       expect(result).toMatchObject({ local: { count: 3 }, cloud: { count: 2 } });
@@ -203,7 +211,9 @@ describe('RoutingData async functions', () => {
         { domain: 'music', model: 'local', qualityScore: 0.8, timestamp: '2026-01-04' },
         { domain: 'music', model: 'cloud', qualityScore: 0.4, timestamp: '2026-01-05' },
       ];
-      mockReadFile.mockResolvedValue(JSON.stringify(records));
+      mockReadFile.mockResolvedValue(JSON.stringify(records.map(row => ({
+        ...row, admission: admit(row.domain, row.model, row.qualityScore),
+      }))));
 
       const result = await getRollingPerformance('music');
       expect(result!.local.count).toBe(4); // 3 hybrid + 1 local

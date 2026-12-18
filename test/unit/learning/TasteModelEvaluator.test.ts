@@ -87,3 +87,40 @@ describe('TasteModelEvaluator.evaluatePairs', () => {
     });
   });
 });
+
+describe('linked archive holdout (#11)', () => {
+  it('groups aliases, every parent, unknown ancestors, cycles and identical digests transitively', () => {
+    const alias = entry('sinter://artifact/a');
+    alias.lineage.artifactId = 'original';
+    const child = entry('child', ['original', 'shared']);
+    const sibling = entry('sibling', ['other', 'shared']);
+    const clone = entry('clone');
+    sibling.artifactRef = { kind: 'generated-code', uri: 'sinter://artifact/third', hash: 'a'.repeat(64) };
+    clone.artifactRef = { kind: 'generated-code', uri: 'sinter://artifact/clone', hash: 'a'.repeat(64) };
+    const family = [alias, child, sibling, clone, entry('third'), entry('a'), entry('other', ['sibling'])];
+    const rows = [...family, entry('independent')];
+    const split = splitEntriesByRoot(rows);
+    expect(split.rootCount).toBe(2);
+    expect([split.train, split.test].some(side => family.every(e => side.includes(e)))).toBe(true);
+    expect(new Set(splitEntriesByRoot(rows.reverse()).test)).toEqual(new Set(split.test));
+    expect(splitEntriesByRoot(family).test).toEqual([]);
+  });
+});
+
+it('never reports quality fallback as learned agreement after an invalid load', () => {
+  const result = new TasteModelEvaluator().evaluatePairs(
+    [pair([0.1, 0.2], 1, [0.9, 0.8], 0)],
+    { ...weights, axisWeights: [NaN, 0] },
+  );
+  expect(result).toMatchObject({ pairCount: 0, agreement: 0, beatsBaseline: false });
+});
+
+it('excludes missing, sparse and mismatched descriptors from held-out evidence', () => {
+  const result = new TasteModelEvaluator().evaluatePairs([
+    pair([1, 0], 1, [0, 1], 0),
+    pair([1], 1, [0], 0),
+    pair([1, 0], 1, Array(2), 0),
+    pair([1, NaN], 1, [0, 1], 0),
+  ], weights);
+  expect(result).toMatchObject({ pairCount: 1, agreement: 1, tieRate: 0 });
+});

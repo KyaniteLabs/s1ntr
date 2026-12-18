@@ -10,10 +10,13 @@
  */
 
 import type { PreferencePair } from './PreferenceDatasetBuilder.js';
+import { DESCRIPTOR_AXES } from '../emergence/BehaviorDescriptorExtractor.js';
 
 export interface TasteModelWeights {
-  /** Per-axis weights (aligned with descriptor values order) */
+  /** Signed per-axis weights, aligned with descriptor values. Negative favors low values. */
   axisWeights: number[];
+  /** Descriptor width at training time. Older models omit this field. */
+  axisCount?: number;
   /** Quality weight (how much quality score matters vs descriptor) */
   qualityWeight: number;
   /** Training metadata */
@@ -32,6 +35,34 @@ export interface TasteModelWeights {
   heldOutTieRate?: number;
   /** Number of root-held-out pairs evaluated */
   heldOutPairCount?: number;
+  /** Per-channel holdouts. Older models lack provenance and cannot certify personal taste. */
+  heldOutHuman?: PairAgreement & { pairCount: number };
+  heldOutPseudo?: PairAgreement & { pairCount: number };
+}
+
+/** Models may use a subset of axes, but a replacement must match the active model. */
+export function isTasteModelWeights(value: unknown, expectedAxisCount?: number): value is TasteModelWeights {
+  if (!value || typeof value !== 'object') return false;
+  const { axisWeights, axisCount, qualityWeight, trainedAt, pairCount, trainingAgreement } =
+    value as Partial<TasteModelWeights>;
+  if (!Array.isArray(axisWeights) || !axisWeights.length || axisWeights.length > DESCRIPTOR_AXES.length
+    || (axisCount !== undefined && axisWeights.length !== axisCount)
+    || (expectedAxisCount !== undefined && axisWeights.length !== expectedAxisCount)) return false;
+  // Array.every skips holes in a sparse vector.
+  for (const weight of axisWeights) if (!Number.isFinite(weight)) return false;
+  return typeof qualityWeight === 'number' && qualityWeight >= 0 && qualityWeight <= 1
+    && typeof trainedAt === 'string' && Number.isSafeInteger(pairCount)
+    && Number.isFinite(trainingAgreement);
+}
+
+/** Center signed contributions so reversing a direction preserves the neutral score. */
+export function scoreTaste(
+  axisWeights: number[], qualityWeight: number, descriptor: number[], quality: number,
+): number {
+  const descScore = axisWeights.reduce(
+    (sum, w, i) => sum + w * ((descriptor[i] ?? 0.5) - 0.5), 0.5,
+  );
+  return descScore * (1 - qualityWeight) + quality * qualityWeight;
 }
 
 export interface TasteModelTrainerConfig {
@@ -67,10 +98,12 @@ export function scorePairAgreement(
   return { agreement: correct / pairs.length, tieRate: ties / pairs.length };
 }
 
-function isUsablePair(pair: PreferencePair, dimCount: number): boolean {
+export function isUsablePair(pair: PreferencePair, dimCount = pair.winner.descriptor.length): boolean {
+  if (dimCount < 1 || dimCount > DESCRIPTOR_AXES.length) return false;
   const side = (a: { descriptor: number[]; quality: number }) =>
     a.descriptor.length === dimCount
-    && a.descriptor.every(Number.isFinite)
+    // Iteration visits holes as undefined, unlike Array.every.
+    && Array.from(a.descriptor).every(Number.isFinite)
     && Number.isFinite(a.quality);
   return side(pair.winner) && side(pair.loser) && Number.isFinite(pair.confidence);
 }
@@ -120,7 +153,7 @@ export class TasteModelTrainer {
    * Returns learned weights over descriptor dimensions.
    */
   train(inputPairs: PreferencePair[]): TasteModelWeights {
-    const dimCount = inputPairs[0]?.winner.descriptor.length ?? 0;
+    const dimCount = inputPairs.find(p => isUsablePair(p))?.winner.descriptor.length ?? 0;
     const pairs = inputPairs.filter(p => isUsablePair(p, dimCount));
     const rejectedPairCount = inputPairs.length - pairs.length;
     if (pairs.length === 0) {
@@ -135,7 +168,10 @@ export class TasteModelTrainer {
       };
     }
 
-    const axisWeights = new Array(dimCount).fill(1 / dimCount);
+    // Direct votes start direction-neutral. The positive prior used for inferred
+    // rankings otherwise dominates small differences even after many epochs.
+    const hasVote = pairs.some(p => p.confidence > 0 && (p.source === 'pairwise-a' || p.source === 'pairwise-b'));
+    const axisWeights = new Array(dimCount).fill(hasVote ? 0 : 1 / dimCount);
     let qualityWeight = 0.5;
     const rand = mulberry32(this.seed);
 
@@ -166,7 +202,7 @@ export class TasteModelTrainer {
         qualityWeight -= this.reg * (qualityWeight - 0.5);
       }
 
-      // Normalize weights to sum to 1 (keep quality separate)
+      // Unit L1 norm keeps signed descriptor scores in [0, 1].
       const sum = axisWeights.reduce((a, b) => a + Math.abs(b), 0);
       if (sum > 0) {
         for (let i = 0; i < dimCount; i++) axisWeights[i] /= sum;
@@ -180,6 +216,7 @@ export class TasteModelTrainer {
 
     return {
       axisWeights,
+      axisCount: dimCount,
       qualityWeight,
       trainedAt: new Date().toISOString(),
       pairCount: pairs.length,
@@ -194,9 +231,6 @@ export class TasteModelTrainer {
     qualityWeight: number,
     artifact: { descriptor: number[]; quality: number },
   ): number {
-    const descScore = axisWeights.reduce(
-      (sum, w, i) => sum + w * (artifact.descriptor[i] ?? 0), 0,
-    );
-    return (descScore * (1 - qualityWeight)) + (artifact.quality * qualityWeight);
+    return scoreTaste(axisWeights, qualityWeight, artifact.descriptor, artifact.quality);
   }
 }

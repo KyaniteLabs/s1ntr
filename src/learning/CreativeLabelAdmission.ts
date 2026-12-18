@@ -1,5 +1,7 @@
+import os from 'node:os';
+import path from 'node:path';
 import { createHash } from 'node:crypto';
-import { sealCreativeAdmission, verifyCreativeAdmission,
+import { bootstrapProductionCreativeAdmissionSigner, sealCreativeAdmission, verifyCreativeAdmission,
   type CreativeAdmissionProof, type CreativeAdmissionSigner } from
   '../runtime-core/CreativeAdmissionAuthority.js';
 
@@ -87,5 +89,20 @@ export function isCreativeLabelAdmitted(value: CreativeLabelAdmission | undefine
     return Boolean(value && validateCreativeLabelAdmission(value, use));
   } catch {
     return false;
+  }
+}
+
+/** Standalone evaluation and growth jobs start without an in-memory host authority. */
+export async function bootstrapDatasetAdmissions(rows: readonly unknown[]): Promise<void> {
+  const containsProductionLabel = rows.some(row => {
+    const record = row as { label?: { creative_label?: CreativeLabelAdmission } } | null;
+    return record?.label?.creative_label?.authorityProof?.authorityTier === 'production';
+  });
+  if (!containsProductionLabel) return;
+  try {
+    await bootstrapProductionCreativeAdmissionSigner(path.join(os.homedir(), '.sinter', 'authority', 'liminal-command-receipt.key'));
+  } catch (error) {
+    // A missing host key leaves the rows subject to the existing admission checks.
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
   }
 }

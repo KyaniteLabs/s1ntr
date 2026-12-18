@@ -103,6 +103,23 @@ function validCounter(value: number): boolean {
   return Number.isSafeInteger(value) && value >= 0;
 }
 
+// Absence is the only case in which an increment may start from zero.
+function parseCounter(raw: string | null, stageId: string): CampaignStageCounterRecord | null {
+  if (raw === null) return null;
+  let record: CampaignStageCounterRecord | null;
+  try {
+    record = JSON.parse(raw) as CampaignStageCounterRecord | null;
+  } catch (cause) {
+    throw new Error('Campaign stage counter record is invalid', { cause });
+  }
+  if (!record || record.stageId !== stageId
+    || ![record.providerCalls, record.inputTokens, record.outputTokens, record.activeMinutes].every(validCounter)
+    || typeof record.updatedAt !== 'string' || !Number.isFinite(Date.parse(record.updatedAt))) {
+    throw new Error('Campaign stage counter record is invalid');
+  }
+  return record;
+}
+
 /** Cross-process durable per-stage budget counter. */
 export class CampaignStageCounters {
   private readonly persistence: FileCampaignLedgerPersistence;
@@ -121,7 +138,7 @@ export class CampaignStageCounters {
     }
     return this.persistence.claim(this.key(stageId), async () => {
       const raw = await this.persistence.read(this.key(stageId));
-      const current = raw ? JSON.parse(raw) as CampaignStageCounterRecord : null;
+      const current = parseCounter(raw, stageId);
       const record = Object.freeze({
         stageId,
         providerCalls: (current?.providerCalls ?? 0) + delta.providerCalls,
@@ -139,7 +156,7 @@ export class CampaignStageCounters {
 
   read(stageId: string): CampaignStageCounterRecord | null {
     const raw = this.persistence.readSync(this.key(stageId));
-    return raw ? JSON.parse(raw) as CampaignStageCounterRecord : null;
+    return parseCounter(raw, stageId);
   }
 }
 
@@ -183,8 +200,20 @@ export class DurableCampaignCandidateLedger {
   }
 
   private parseMap(raw: string | null): Map<string, CampaignCandidateInsertion> {
-    if (!raw) return new Map();
-    return new Map(Object.entries(JSON.parse(raw) as Record<string, CampaignCandidateInsertion>));
+    const entries = new Map<string, CampaignCandidateInsertion>();
+    if (raw === null) return entries;
+    try {
+      const parsed = JSON.parse(raw) as Record<string, CampaignCandidateInsertion>;
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('Expected a slot map');
+      const ledger = new CampaignCandidateLedger(this.manifest);
+      for (const [key, candidate] of Object.entries(parsed)) {
+        if (key !== `${candidate.briefId}:${candidate.candidateSlotId}`) throw new Error('Slot key mismatch');
+        entries.set(key, ledger.insert(candidate));
+      }
+      return entries;
+    } catch (cause) {
+      throw new Error('Campaign candidate ledger is invalid', { cause });
+    }
   }
 
   records(): readonly CampaignCandidateInsertion[] {

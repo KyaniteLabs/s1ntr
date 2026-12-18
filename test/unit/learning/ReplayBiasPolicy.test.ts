@@ -6,12 +6,13 @@
 
 import { describe, it, expect, beforeEach } from 'vitest';
 import { ReplayBiasPolicy } from '../../../src/learning/ReplayBiasPolicy.js';
+import { TasteModelTrainer } from '../../../src/learning/TasteModelTrainer.js';
+import { DESCRIPTOR_AXES } from '../../../src/emergence/BehaviorDescriptorExtractor.js';
 import type { ArchiveEntry } from '../../../src/emergence/types.js';
 
 function makeDescriptor(values: number[]): import('../../../src/emergence/types.js').BehaviorDescriptor {
-  const axes = ['order-chaos', 'sparse-dense', 'symmetry-asymmetry'];
   return {
-    values: values.map((v, i) => ({ axis: axes[i] as any, value: v })),
+    values: values.map((v, i) => ({ axis: DESCRIPTOR_AXES[i], value: v })),
     source: 'test',
     extractedAt: new Date().toISOString(),
   };
@@ -42,6 +43,40 @@ describe('ReplayBiasPolicy', () => {
 
   beforeEach(() => {
     policy = new ReplayBiasPolicy({ minTasteScore: 0.1 });
+  });
+
+  it.each([
+    { winner: 'A', dimensions: 6, low: 0.1, high: 0.9, quality: 0.5 },
+    { winner: 'B', dimensions: 6, low: 0.1, high: 0.9, quality: 0.5 },
+    { winner: 'A', dimensions: 2, low: 0.48, high: 0.52, quality: 0.6 },
+    { winner: 'B', dimensions: 2, low: 0.48, high: 0.52, quality: 0.6 },
+  ])('learns and replays a single vote for $winner on $dimensions axes', ({
+    winner, dimensions, low, high, quality,
+  }) => {
+    const rest = Array(dimensions - 1).fill(0.5);
+    const a = { id: 'A', descriptor: [low, ...rest], quality };
+    const b = { id: 'B', descriptor: [high, ...rest], quality };
+    const pool = [a, b].map(c => makeEntry(c.id, c.descriptor, c.quality));
+    const weights = new TasteModelTrainer().train([{
+      winner: winner === 'A' ? a : b,
+      loser: winner === 'A' ? b : a,
+      channel: 'human', source: winner === 'A' ? 'pairwise-a' : 'pairwise-b',
+      confidence: 1, capturedAt: '2026-01-01T00:00:00Z',
+    }]);
+    expect(weights.trainingAgreement).toBe(1);
+    expect(weights.trainingTieRate).toBe(0);
+    expect(Math.sign(weights.axisWeights[0])).toBe(winner === 'A' ? -1 : 1);
+
+    const replay = new ReplayBiasPolicy();
+    replay.loadModel(JSON.parse(JSON.stringify(weights)));
+    const selected = replay.selectForReplay(pool, 2).map(entry => entry.id);
+    expect(selected[0]).toBe(winner);
+    if (dimensions === 6) {
+      expect(selected).toEqual([winner]);
+      const strict = new ReplayBiasPolicy({ minTasteScore: 0.95 });
+      strict.loadModel(JSON.parse(JSON.stringify(weights)));
+      expect(strict.selectForReplay(pool, 2)).toEqual([]);
+    }
   });
 
   it('falls back to quality + fertility when no model loaded', () => {

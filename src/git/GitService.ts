@@ -177,7 +177,7 @@ export class GitService {
 
   /** Get diff between two refs (defaults to working tree vs HEAD) */
   async diff(from?: string, to?: string): Promise<DiffResult> {
-    const args: string[] = ['--stat'];
+    const args: string[] = ['--numstat', '-z'];
     if (from && to) {
       args.push(`${from}..${to}`);
     } else if (from) {
@@ -197,9 +197,9 @@ export class GitService {
     Logger.info('GitService', 'Stashed changes');
   }
 
-  /** Pop the most recent stash */
-  async stashPop(): Promise<void> {
-    await this.git.stash(['pop']);
+  /** Restore the named stash, or the most recent stash for interactive callers. */
+  async stashPop(ref?: string): Promise<void> {
+    await this.git.stash(ref ? ['pop', ref] : ['pop']);
     Logger.info('GitService', 'Popped stash');
   }
 
@@ -232,48 +232,31 @@ export class GitService {
 
   // ── Internal helpers ───────────────────────────────
 
-  /** Parse git diff --stat output into a DiffResult */
+  /** The visual --stat histogram scales its +/- marks and abbreviates names.
+   * --numstat -z reports exact counts and preserves arbitrary path characters. */
   private parseDiffOutput(raw: string, from: string, to: string): DiffResult {
     const files: DiffFile[] = [];
+    const records = raw.split('\0');
     let insertions = 0;
     let deletions = 0;
-
-    // Parse stat lines like: " src/foo.js | 5 +++--"
-    const lines = raw.split('\n');
-    for (const line of lines) {
-      const match = line.match(/^\s+(.+?)\s+\|\s+(\d+)\s+([+-]+)/);
-      if (match) {
-        const path = match[1].trim();
-        const plusCount = (match[3].match(/\+/g) || []).length;
-        const minusCount = (match[3].match(/-/g) || []).length;
-        files.push({
-          path,
-          insertions: plusCount,
-          deletions: minusCount,
-          binary: false,
-        });
-        insertions += plusCount;
-        deletions += minusCount;
+    for (let i = 0; i < records.length - 1; i++) {
+      const match = /^(\d+|-)\t(\d+|-)\t([\s\S]*)$/.exec(records[i]);
+      if (!match || (match[1] === '-') !== (match[2] === '-')) throw new Error('Invalid Git numstat record');
+      const binary = match[1] === '-';
+      const added = binary ? 0 : Number(match[1]);
+      const removed = binary ? 0 : Number(match[2]);
+      let path = match[3];
+      if (!path) {
+        // Renames and copies have two separate path fields after an empty one.
+        if (!records[i + 1] || !records[i + 2]) throw new Error('Incomplete Git numstat rename');
+        i += 2;
+        path = records[i];
       }
-      // Binary file line: " src/binary.dat | Bin 0 -> 1234 bytes"
-      const binMatch = line.match(/^\s+(.+?)\s+\|\s+Bin/);
-      if (binMatch) {
-        files.push({
-          path: binMatch[1].trim(),
-          insertions: 0,
-          deletions: 0,
-          binary: true,
-        });
-      }
+      files.push({ path, insertions: added, deletions: removed, binary });
+      insertions += added;
+      deletions += removed;
     }
-
-    return {
-      from,
-      to,
-      filesChanged: files.length,
-      insertions,
-      deletions,
-      files,
-    };
+    if (records.at(-1) !== '') throw new Error('Incomplete Git numstat output');
+    return { from, to, filesChanged: files.length, insertions, deletions, files };
   }
 }

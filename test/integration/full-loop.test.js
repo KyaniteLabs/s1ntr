@@ -47,6 +47,7 @@ import { P5Generator } from '../../src/generators/p5/P5Generator.js';
 import { Gallery } from '../../src/gallery/Gallery.js';
 import fs from 'fs/promises';
 import path from 'path';
+import { enterProofWorkspace } from './helpers/proof-workspace.js';
 import { installIntegrationProofLLMEnv } from './helpers/proof-llm-server.js';
 
 vi.setConfig({ testTimeout: 60_000 });
@@ -57,7 +58,10 @@ describe('Full-Loop Integration Tests', () => {
   let proofLLMCleanup;
   let savedScoreTimeout;
 
+  beforeEach(enterProofWorkspace);
   beforeEach(() => {
+    testGalleryDir = path.join(process.cwd(), 'gallery');
+    gallery = new Gallery(testGalleryDir);
     // test/setup.ts wipes every LLM env var in its own beforeEach; re-apply the
     // fake provider so LLMClient.isConfigured() is true when the loop runs.
     proofLLMCleanup?.reapply();
@@ -68,8 +72,6 @@ describe('Full-Loop Integration Tests', () => {
     savedScoreTimeout = process.env.LIMINAL_RENDERED_SCORE_TIMEOUT_MS;
     process.env.LIMINAL_RENDERED_SCORE_TIMEOUT_MS = '30000';
     proofLLMCleanup = await installIntegrationProofLLMEnv();
-    testGalleryDir = path.join(process.cwd(), 'test-full-loop-gallery');
-    gallery = new Gallery(testGalleryDir);
   });
 
   afterAll(async () => {
@@ -78,12 +80,7 @@ describe('Full-Loop Integration Tests', () => {
     else process.env.LIMINAL_RENDERED_SCORE_TIMEOUT_MS = savedScoreTimeout;
   });
 
-  afterEach(async () => {
-    try {
-      await fs.rm(testGalleryDir, { recursive: true, force: true });
-    } catch (error) {
-      // Ignore if directory doesn't exist
-    }
+  afterEach(() => {
     ContextAccumulation.clear();
     RalphLoop.reset();
   });

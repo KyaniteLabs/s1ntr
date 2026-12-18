@@ -15,6 +15,12 @@ export interface AestheticDataPoint {
 
 type AestheticLoadState = 'unloaded' | 'ok' | 'missing' | 'corrupt';
 
+function validFeedback(point: AestheticDataPoint): boolean {
+  return point != null && typeof point.domain === 'string'
+    && Number.isFinite(point.rating) && point.rating >= 0 && point.rating <= 5
+    && Array.isArray(point.behavior) && Array.from(point.behavior).every(Number.isFinite);
+}
+
 export class AestheticModel {
   private data: AestheticDataPoint[];
   private kNeighbors: number;
@@ -22,6 +28,9 @@ export class AestheticModel {
 
   constructor(kNeighbors?: number) {
     this.kNeighbors = kNeighbors ?? 5;
+    if (!Number.isSafeInteger(this.kNeighbors) || this.kNeighbors < 1) {
+      throw new RangeError('kNeighbors must be a positive integer');
+    }
     this.data = [];
   }
 
@@ -53,12 +62,16 @@ export class AestheticModel {
     }));
     distances.sort((a, b) => a.dist - b.dist);
 
+    const exact = distances[0].dist === 0;
     let weightedSum = 0;
     let totalWeight = 0;
 
     for (let i = 0; i < k; i++) {
       const { point, dist } = distances[i];
-      let weight = dist === 0 ? 1.0 : 1.0 / dist;
+      // Inverse distance tends to infinity at an exact match. Only other
+      // exact observations may share its influence, with the usual domain bonus.
+      if (exact && dist !== 0) break;
+      let weight = exact ? 1 : distances[0].dist / dist;
       if (point.domain === metadata.domain) {
         weight *= 1.5;
       }
@@ -71,13 +84,14 @@ export class AestheticModel {
 
   /** Add training data from human feedback */
   update(feedbacks: AestheticDataPoint[]): void {
-    this.data.push(...feedbacks);
+    if (!feedbacks.every(validFeedback)) throw new Error('Invalid aesthetic feedback');
+    for (const point of feedbacks) this.data.push({ ...point, behavior: [...point.behavior] });
   }
 
   /** Save model data to JSON file (atomically; refuses after a corrupt load). */
   async save(path: string): Promise<void> {
     if (this.loadState === 'corrupt') {
-      Logger.warn('AestheticModel', `Refusing to overwrite ${path}: the previous load was corrupt and has been quarantined.`);
+      Logger.warn('AestheticModel', `Refusing to overwrite ${path}: the previous load was corrupt and requires recovery.`);
       return;
     }
     await writeFileAtomic(path, JSON.stringify(this.data), { mode: 0o600 });
@@ -88,13 +102,8 @@ export class AestheticModel {
     try {
       const raw = await fs.readFile(path, 'utf-8');
       const parsed = JSON.parse(raw) as unknown;
-      if (!Array.isArray(parsed) || !parsed.every((point) => (
-        point !== null && typeof point === 'object'
-        && Array.isArray((point as AestheticDataPoint).behavior)
-        && typeof (point as AestheticDataPoint).rating === 'number'
-        && typeof (point as AestheticDataPoint).domain === 'string'
-      ))) {
-        throw new Error('expected an array of { behavior, rating, domain }');
+      if (!Array.isArray(parsed) || !parsed.every(validFeedback)) {
+        throw new SyntaxError('expected an array of { behavior, rating, domain }');
       }
       this.data = parsed as AestheticDataPoint[];
       this.loadState = 'ok';
@@ -104,10 +113,14 @@ export class AestheticModel {
         this.loadState = 'missing';
         return;
       }
+      if (!(error instanceof SyntaxError)) throw error;
       const quarantined = `${path}.corrupt.${Date.now()}`;
-      await fs.rename(path, quarantined).catch(() => undefined);
-      this.data = [];
       this.loadState = 'corrupt';
+      try {
+        await fs.rename(path, quarantined);
+      } catch (renameError) {
+        throw new Error(`AESTHETIC_MODEL_CORRUPT: could not quarantine ${path}`, { cause: renameError });
+      }
       const message = error instanceof Error ? error.message : String(error);
       throw new Error(`AESTHETIC_MODEL_CORRUPT: ${path} (${message}); moved to ${quarantined}`);
     }

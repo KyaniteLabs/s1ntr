@@ -10,7 +10,7 @@ import { createHash } from 'node:crypto';
 import { promises as fs } from 'node:fs';
 import { homedir } from 'node:os';
 import path from 'node:path';
-import { isCreativeLabelAdmitted, type CreativeLabelAdmission }
+import { bootstrapDatasetAdmissions, isCreativeLabelAdmitted, type CreativeLabelAdmission }
   from './CreativeLabelAdmission.js';
 
 export type DatasetSplit = 'train' | 'val' | 'test' | 'quarantine';
@@ -95,6 +95,7 @@ export async function prepareEvaluatorDataset(options: EvaluatorDatasetPrepareOp
   );
 
   const rawRows = await readJsonl(inputJsonl);
+  await bootstrapDatasetAdmissions(rawRows);
   const prepared = canonicalizeRows(rawRows.map((row) => toPreparedRow(row)));
   const included = options.includeQuarantinedInSplits
     ? prepared
@@ -142,7 +143,7 @@ function toPreparedRow(row: unknown): PreparedEvaluatorRow {
   const source = stringValue(record.source) ?? 'unknown';
   const numericScore = numberValue(label.score);
   const scoreBucket = stringValue(label.bucket) ?? scoreBucketFromScore(numericScore);
-  const trust = trustFor(source, stringValue(label.kind));
+  const trust = trustFor(source);
   const quarantineReasons = quarantineReasonsFor({ source, input, label,
     numericScore, scoreBucket });
   const groupKey = artifactGroupKey({ id, source, input, label });
@@ -170,8 +171,27 @@ function toPreparedRow(row: unknown): PreparedEvaluatorRow {
 }
 
 function canonicalizeRows(rows: PreparedEvaluatorRow[]): PreparedEvaluatorRow[] {
+  // An ID may have multiple revisions, and multiple IDs may point to
+  // identical bytes. Link both identities before choosing the best label.
+  const parent = new Map<string, string>();
+  function root(key: string): string {
+    while (parent.has(key)) {
+      const next = parent.get(key)!;
+      parent.set(key, parent.get(next) ?? next);
+      key = next;
+    }
+    return key;
+  }
+  for (const row of rows) {
+    const hash = stringValue(row.input.artifact_sha256);
+    if (!hash || row.metadata.trainingUse !== 'primary' || row.metadata.quarantineReasons.length) continue;
+    const a = root(row.metadata.groupKey);
+    const b = root('sha256:' + hash);
+    if (a !== b) parent.set(a < b ? b : a, a < b ? a : b);
+  }
   const byGroup = new Map<string, PreparedEvaluatorRow[]>();
   for (const row of rows) {
+    row.metadata.groupKey = root(row.metadata.groupKey);
     const group = byGroup.get(row.metadata.groupKey) ?? [];
     group.push(row);
     byGroup.set(row.metadata.groupKey, group);
@@ -179,7 +199,8 @@ function canonicalizeRows(rows: PreparedEvaluatorRow[]): PreparedEvaluatorRow[] 
 
   for (const group of byGroup.values()) {
     if (group.length <= 1) continue;
-    group.sort((a, b) => rowPriority(b) - rowPriority(a) || a.source.localeCompare(b.source));
+    group.sort((a, b) => rowPriority(b) - rowPriority(a) || a.source.localeCompare(b.source)
+      || a.id.localeCompare(b.id) || stableHash(a).localeCompare(stableHash(b)));
     const canonical = group[0];
     for (const duplicate of group.slice(1)) {
       duplicate.metadata.duplicateOf = canonical.id;
@@ -197,14 +218,14 @@ function rowPriority(row: PreparedEvaluatorRow): number {
   return (trustScore[row.metadata.trustTier] ?? 0) + row.metadata.labelWeight + hardNegativeBonus + quarantinePenalty;
 }
 
-function trustFor(source: string, labelKind: string | undefined): { trustTier: TrustTier; labelWeight: number; trainingUse: TrainingUse } {
-  if (source === 'rescore' || labelKind === 'rescore_quality_score') {
+function trustFor(source: string): { trustTier: TrustTier; labelWeight: number; trainingUse: TrainingUse } {
+  if (source === 'rescore') {
     return { trustTier: 'high', labelWeight: 1.0, trainingUse: 'primary' };
   }
-  if (source === 'quality_archive' || labelKind === 'quality_score') {
+  if (source === 'quality_archive') {
     return { trustTier: 'medium', labelWeight: 0.7, trainingUse: 'primary' };
   }
-  if (source === 'routing' || labelKind === 'routing_quality_score') {
+  if (source === 'routing') {
     return { trustTier: 'proxy', labelWeight: 0.35, trainingUse: 'proxy' };
   }
   return { trustTier: 'untrusted', labelWeight: 0.2, trainingUse: 'proxy' };
@@ -231,12 +252,29 @@ function quarantineReasonsFor(params: {
   const reasons: string[] = [];
   const { source, input, label, numericScore, scoreBucket } = params;
 
+  const kind = stringValue(label.kind);
+  const expectedSource = kind === 'quality_score' ? 'quality_archive'
+    : kind === 'routing_quality_score' ? 'routing'
+      : kind === 'rescore_quality_score' ? 'rescore' : undefined;
+  if (!['quality_archive', 'rescore', 'routing'].includes(source)
+    || (expectedSource && expectedSource !== source)) reasons.push('inconsistent_label_source');
+  if (numericScore !== undefined && scoreBucket !== scoreBucketFromScore(numericScore)) {
+    reasons.push('score_bucket_mismatch');
+  }
   if (['quality_archive', 'rescore'].includes(source)) {
     const admission = asRecord(label.creative_label) as unknown as CreativeLabelAdmission;
     if (!isCreativeLabelAdmitted(admission, 'evaluator-training')) {
       reasons.push('creative_label_admission_missing_or_invalid');
     } else if (stringValue(input.artifact_sha256) !== admission.artifactDigest) {
       reasons.push('creative_label_artifact_digest_mismatch');
+    } else {
+      if (admission.trainingEvidence && numericScore !== admission.trainingEvidence.quality) {
+        reasons.push('signed_training_score_mismatch');
+      }
+      if (input.artifact_text !== undefined &&
+        (typeof input.artifact_text !== 'string' || stableHash(input.artifact_text) !== admission.artifactDigest)) {
+        reasons.push('artifact_text_digest_mismatch');
+      }
     }
   }
 
@@ -286,19 +324,26 @@ function assignSplits(rows: PreparedEvaluatorRow[], seed: string, ratios: { trai
   for (const units of strata.values()) {
     const grouped = [...units.entries()].sort((a, b) => stableHash(`${seed}:${a[0]}`).localeCompare(stableHash(`${seed}:${b[0]}`)));
     const n = grouped.length;
-    let trainCount = Math.floor(n * ratios.train);
-    let valCount = Math.floor(n * ratios.val);
-    let testCount = n - trainCount - valCount;
-
-    if (n >= 3) {
-      if (valCount === 0 && ratios.val > 0) valCount = 1;
-      if (testCount === 0 && ratios.test > 0) testCount = 1;
-      trainCount = Math.max(1, n - valCount - testCount);
+    // Allocate only to enabled splits. Keep tiny strata together, and reserve
+    // one row per enabled split when possible before distributing leftovers.
+    const weights = [ratios.train, ratios.val, ratios.test];
+    const enabled = weights.map((_, i) => i).filter(i => weights[i] > 0);
+    const counts = [0, 0, 0];
+    if (n < 3) {
+      counts[enabled[0]] = n;
     } else {
-      trainCount = n;
-      valCount = 0;
-      testCount = 0;
+      for (const i of enabled) counts[i] = Math.max(1, Math.floor(n * weights[i]));
+      let remaining = n - counts[0] - counts[1] - counts[2];
+      while (remaining !== 0) {
+        const direction = Math.sign(remaining);
+        const eligible = enabled.filter(i => direction > 0 || counts[i] > 1);
+        const deficit = (i: number) => direction * (weights[i] * n - counts[i]);
+        const next = eligible.reduce((a, b) => deficit(a) >= deficit(b) ? a : b);
+        counts[next] += direction;
+        remaining -= direction;
+      }
     }
+    const [trainCount, valCount] = counts;
 
     grouped.forEach(([, groupRows], index) => {
       const split: DatasetSplit = index < trainCount ? 'train' : index < trainCount + valCount ? 'val' : 'test';
@@ -462,7 +507,9 @@ function renderBullets(counts: Record<string, number>): string {
 
 function normalizeSplits(ratios: { train: number; val: number; test: number }): { train: number; val: number; test: number } {
   const total = ratios.train + ratios.val + ratios.test;
-  if (!Number.isFinite(total) || total <= 0) return DEFAULT_SPLITS;
+  if (!Number.isFinite(total) || total <= 0 || [ratios.train, ratios.val, ratios.test].some(value => value < 0)) {
+    throw new Error('Split ratios must be finite, non-negative and sum to a positive number');
+  }
   return { train: ratios.train / total, val: ratios.val / total, test: ratios.test / total };
 }
 

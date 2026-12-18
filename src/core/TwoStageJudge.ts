@@ -172,7 +172,7 @@ export function parseAuditorReply(raw: string): AuditStageResult {
   const findings: CodeFinding[] = parsed.findings.map((entry: unknown) => {
     const item = entry as { severity?: unknown; line?: unknown; note?: unknown };
     const severities: FindingSeverity[] = ['crash', 'wrong-per-brief', 'perf', 'dead-code'];
-    if (!severities.includes(item.severity as FindingSeverity) || typeof item.note !== 'string') {
+    if (!item || !severities.includes(item.severity as FindingSeverity) || typeof item.note !== 'string' || !item.note.trim()) {
       throw new JudgeStageReplyError('audit', 'a finding needs a known severity and a note');
     }
     return { severity: item.severity as FindingSeverity, note: item.note,
@@ -271,21 +271,24 @@ export function seatCanSee(seat: JudgeSeat): boolean {
     && (!baseUrl.startsWith('cli://') || baseUrl.startsWith('cli://hermes/'));
 }
 
-async function runBugs(input: TwoStageInput, seat: JudgeSeat, signal?: AbortSignal): Promise<BugStageResult> {
+async function runBugs(input: TwoStageInput, seat: JudgeSeat, signal?: AbortSignal): Promise<BugStageResult & { inspected: boolean }> {
   const images = await frames(input.evidence);
   // No frames means nothing to inspect: that is itself the defect, and no model is asked to guess.
   if (images.length === 0) {
-    return { pass: false, bugs: ['no rendered frame was captured'], raw: '' };
+    return { pass: false, bugs: ['no rendered frame was captured'], raw: '', inspected: false };
   }
   const user = `Brief: ${input.brief}\nDomain: ${input.domain}\nFrames attached: ${images.length} (early, then late).`;
   const response = await seat.client.generateWithImages(buildBugsSystemPrompt(seat.strictness), user,
     images, signal, true, { jsonMode: true, requireVision: true });
   if (!response.success) throw new JudgeStageReplyError('visual-bugs', `transport failed: ${String(response.error ?? 'unknown')}`);
-  return parseBugsReply(response.code);
+  return { ...parseBugsReply(response.code), inspected: true };
 }
 
 export async function judgeTwoStage(input: TwoStageInput, options: TwoStageOptions): Promise<TwoStageResult> {
   if (!options.auditor) throw new JudgeSeatMissingError('auditor');
+  if (input.evidence.infraUnavailable) {
+    throw new JudgeStageReplyError('render', 'render infrastructure unavailable');
+  }
   // One action-wide budget: every stage draws on the same absolute deadline.
   const deadline = input.timeoutMs && input.timeoutMs > 0 ? Date.now() + input.timeoutMs : undefined;
   const remaining = () => deadline === undefined ? undefined : deadline - Date.now();
@@ -304,7 +307,12 @@ export async function judgeTwoStage(input: TwoStageInput, options: TwoStageOptio
   const [audit, bugsStage] = await Promise.all([runAudit(input, auditor, stageSignal()), runBugs(input, vision, stageSignal())]);
 
   // Measured, deterministic: a saturated, structured, moving frame is alive glitch, whatever B1 thinks of its look.
-  const measure = await measureRenderEvidence(input.evidence).catch(() => undefined);
+  // The player shell is not the music. A pixel measurement failure for a
+  // visual piece cannot be treated as evidence that the piece is lifeless.
+  const audioDomain = input.domain === 'tone' || input.domain === 'strudel';
+  const measure = audioDomain ? undefined : await measureRenderEvidence(input.evidence).catch((error: unknown) => {
+    throw new JudgeStageReplyError('render', error instanceof Error ? error.message : 'frame measurement failed');
+  });
   const alive = measure?.glitchLiveness?.alive === true;
   let bugs = bugsStage;
   let aesthetics: GenerationEvaluation | null = null;
@@ -313,28 +321,38 @@ export async function judgeTwoStage(input: TwoStageInput, options: TwoStageOptio
     stageSignal(); // throws if the action budget is already spent
     const told = `${input.brief}\n${bugs.pass ? 'Visual-bug check found nothing blocking.' : 'Visual-bug check raised look findings; the frame is measured alive (saturated, structured, moving), so judge its impact, not its glitch.'} ${strictnessBrief(vision.strictness)}`;
     // Same as the single-stage judge: for music and ASCII the source is the artwork, so B2 reads it (Sol L3-10).
-    const b2Source = input.domain === 'tone' || input.domain === 'strudel' || input.domain === 'ascii' ? input.source : '';
+    const b2Source = audioDomain || input.domain === 'ascii' ? input.source : '';
     aesthetics = await scoreRenderedEvidence(input.evidence, b2Source, told, vision.client, input.domain, {
       judgmentProfile: createCreativeJudgmentProfile(), deadlineAt: deadline
     });
     // The deterministic render gate inside the scorer can still reject the frames B1 passed.
     // That is a verdict (a capped visual defect with the gate's repair advice), not a transport failure.
-    if (aesthetics.failureClass === 'render' || aesthetics.failureClass === 'infra') {
+    if (aesthetics.scoreState === 'unscored' || !Number.isFinite(aesthetics.score)
+      || aesthetics.score < 0 || aesthetics.score > 1 || !Number.isFinite(aesthetics.confidence)
+      || aesthetics.confidence <= 0 || aesthetics.confidence > 1) {
+      throw new JudgeStageReplyError('aesthetics', aesthetics.unscoredReason ?? `invalid score or confidence (${aesthetics.failureClass})`);
+    }
+    if (aesthetics.failureClass === 'render') {
       gate = aesthetics;
       bugs = { ...bugs, pass: false, bugs: [...bugs.bugs, `render gate: ${aesthetics.reasoning ?? aesthetics.failureClass}`] };
       aesthetics = null;
-    } else if (aesthetics.failureClass !== 'none' || aesthetics.confidence <= 0) {
+    } else if (aesthetics.failureClass !== 'none') {
       // A scorer that failed to score is not a verdict: surface it, never blend a placeholder.
       throw new JudgeStageReplyError('aesthetics', `scorer did not produce a verdict (${aesthetics.failureClass})`);
     }
   }
-  const verdict = combineVerdict({ audit, bugs, aesthetics: aesthetics ? aesthetics.score : null, alive });
+  // A gate's zero is the measured result. Reusing the missing-aesthetics
+  // fallback here would award points from the code audit to a blank piece.
+  const verdict = gate || !bugsStage.inspected
+    ? { score: gate ? Math.min(gate.score, DEFECT_SCORE_CAP) : 0, capped: true,
+        rule: gate ? 'render gate rejected the piece' : 'no rendered frame was captured' }
+    : combineVerdict({ audit, bugs, aesthetics: aesthetics ? aesthetics.score : null, alive });
   const stage = (name: StageReceipt['stage'], seat: JudgeSeat, ran: boolean, raw?: string): StageReceipt =>
     ({ stage: name, model: seatModel(seat), reasoning: seat.reasoning, strictness: seat.strictness, ran,
       ...(raw !== undefined ? { raw } : {}) });
   const receipt: TwoStageReceipt = {
     schema: 'sinter.two-stage-judge-receipt', schemaVersion: 1,
-    stages: [stage('audit', auditor, true, audit.raw), stage('visual-bugs', vision, true, bugs.raw),
+    stages: [stage('audit', auditor, true, audit.raw), stage('visual-bugs', vision, bugsStage.inspected, bugsStage.inspected ? bugs.raw : undefined),
       stage('aesthetics', vision, aesthetics !== null || gate !== null, (aesthetics ?? gate)?.reasoning)],
     rule: verdict.rule,
     audit: { score: audit.score, findings: audit.findings },
@@ -348,8 +366,9 @@ export async function judgeTwoStage(input: TwoStageInput, options: TwoStageOptio
   ];
   const evaluation: GenerationEvaluation = {
     score: verdict.score,
-    confidence: aesthetics ? aesthetics.confidence : 1,
+    confidence: aesthetics?.confidence ?? gate?.confidence ?? 1,
     failureClass: (bugs.pass || (alive && !gate)) && !audit.findings.some(f => f.severity === 'crash') ? 'none' : (gate?.failureClass ?? 'render'),
+    ...(aesthetics?.calibrationDigest ? { calibrationDigest: aesthetics.calibrationDigest } : {}),
     ...(gate?.repairAdvice ? { repairAdvice: gate.repairAdvice } : {}),
     reasoning: `two-stage judge (${verdict.rule}). ${aesthetics?.reasoning ?? 'Aesthetics not scored: visual-bug check failed.'}${reasons.length ? ` Findings: ${reasons.join(' | ')}` : ''}`,
     ...(aesthetics?.dimensionScores ? { dimensionScores: aesthetics.dimensionScores } : {}),

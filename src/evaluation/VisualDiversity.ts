@@ -64,21 +64,22 @@ function sampleLumaGrid(decoded: DecodedImagePixels, cols: number, rows: number)
   for (let gy = 0; gy < rows; gy++) {
     const y0 = Math.floor((gy * height) / rows);
     const y1 = Math.max(y0 + 1, Math.floor(((gy + 1) * height) / rows));
-    const yStep = Math.max(1, Math.floor((y1 - y0) / MAX_CELL_AXIS_SAMPLES));
+    const ny = Math.min(y1 - y0, MAX_CELL_AXIS_SAMPLES);
 
     for (let gx = 0; gx < cols; gx++) {
       const x0 = Math.floor((gx * width) / cols);
       const x1 = Math.max(x0 + 1, Math.floor(((gx + 1) * width) / cols));
-      const xStep = Math.max(1, Math.floor((x1 - x0) / MAX_CELL_AXIS_SAMPLES));
+      const nx = Math.min(x1 - x0, MAX_CELL_AXIS_SAMPLES);
 
       let sum = 0;
       let count = 0;
-      for (let y = y0; y < y1; y += yStep) {
-        const clampedY = Math.min(height - 1, y);
-        const rowOffset = clampedY * width;
-        for (let x = x0; x < x1; x += xStep) {
-          const clampedX = Math.min(width - 1, x);
-          const idx = (rowOffset + clampedX) * 4;
+      // Stagger samples within each stratum. A fixed integer stride reads only
+      // one phase of fine stripes when their period divides the stride.
+      for (let sy = 0; sy < ny; sy++) {
+        for (let sx = 0; sx < nx; sx++) {
+          const x = x0 + Math.floor((sx + ((sy + 0.5) / ny)) * (x1 - x0) / nx);
+          const y = y0 + Math.floor((sy + ((sx + 0.5) / nx)) * (y1 - y0) / ny);
+          const idx = (y * width + x) * 4;
           const alpha = (data[idx + 3] ?? 255) / 255;
           sum += luminanceFromRgb8(data[idx] ?? 0, data[idx + 1] ?? 0, data[idx + 2] ?? 0) * alpha;
           count++;
@@ -114,9 +115,13 @@ function computeColorHistogram(decoded: DecodedImagePixels): number[] {
   const { width, height, data } = decoded;
   const pixelCount = width * height;
   const bins = new Array<number>(HIST_TOTAL_BINS).fill(0);
-  const step = Math.max(1, Math.floor(pixelCount / MAX_HIST_SAMPLES));
+  const samples = Math.min(pixelCount, MAX_HIST_SAMPLES);
   let opaqueCount = 0;
-  for (let pixel = 0; pixel < pixelCount; pixel += step) {
+  // One deterministic sample per interval, with the golden ratio rotating
+  // the phase. Small images still visit every pixel exactly once.
+  for (let i = 0; i < samples; i++) {
+    const phase = (i * 0.6180339887498949) % 1;
+    const pixel = Math.floor((i + phase) * pixelCount / samples);
     const idx = pixel * 4;
     if ((data[idx + 3] ?? 255) <= 8) continue;
     const rb = Math.min(3, (data[idx] ?? 0) >> 6);
@@ -218,7 +223,7 @@ export function selectDiverseTakes<T extends DiverseTakeCandidate>(
   const penaltyWeight = Math.max(0, options.penaltyWeight ?? DEFAULT_PENALTY_WEIGHT);
   const similarityThreshold = Math.max(0, Math.min(0.999, options.similarityThreshold ?? DEFAULT_SIMILARITY_THRESHOLD));
 
-  const remaining = takes.map((take, index) => ({ take, index }));
+  const remaining = takes.map((take, index) => ({ take, index, maxSim: 0 }));
   const selected: Array<SelectedDiverseTake<T>> = [];
 
   while (selected.length < targetCount && remaining.length > 0) {
@@ -229,14 +234,17 @@ export function selectDiverseTakes<T extends DiverseTakeCandidate>(
     let bestRawScore = -Infinity;
     let bestOriginalIndex = Infinity;
 
+    // Previous winners are already represented by the running maximum.
+    // Each pair is compared once, even when ranking the full set.
+    const newest = selected.at(-1);
     for (let i = 0; i < remaining.length; i++) {
       const { take, index } = remaining[i];
       const rawScore = Number.isFinite(take.score) ? take.score : 0;
-      let maxSim = 0;
-      for (const chosen of selected) {
-        const sim = visualSimilarity(take.fingerprint, chosen.fingerprint);
-        if (sim > maxSim) maxSim = sim;
+      if (newest) {
+        const sim = visualSimilarity(take.fingerprint, newest.fingerprint);
+        if (sim > remaining[i].maxSim) remaining[i].maxSim = sim;
       }
+      const maxSim = remaining[i].maxSim;
       const excess = maxSim > similarityThreshold ? (maxSim - similarityThreshold) / (1 - similarityThreshold) : 0;
       const penalty = penaltyWeight * excess;
       const effective = rawScore - penalty;

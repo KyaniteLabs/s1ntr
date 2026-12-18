@@ -162,6 +162,8 @@ export interface SignalResponse {
   /** responsive: beat-held changes are distinguishably larger; deaf: calm layer, no response; not-measurable: churn hides it. */
   readonly status: 'responsive' | 'deaf' | 'not-measurable';
   readonly samples: { readonly beat: number; readonly same: number };
+  /** Raw intervals, including any first pass affected by transient motion. */
+  readonly acquisition?: readonly BeatBlock[];
   /** Human sentence for the judge output. */
   readonly note: string;
 }
@@ -177,7 +179,45 @@ function median(values: readonly number[]): number {
   return (sorted[middle - 1] + sorted[middle]) / 2;
 }
 
-/** Four of the five transitions must exceed every same-beat change and the median gap must be visible. */
+type BeatBlock = { readonly beat: readonly number[]; readonly same: readonly number[] };
+const REVERSED_HOLDS = [1, 0, 0, 1, 1, 0, 0, 1, 1, 0, 0, 1] as const;
+
+/** If background motion subsides between blocks, a single early spike can
+ * dominate the pooled peak while the median looks calm. Only a repeat that
+ * clears the original criterion in both orders and pooled can resolve that
+ * contradiction. Never retry a consistently quiet or consistently busy layer. */
+export async function measureBeatResponse(layer: number, domain: string,
+  sample: (holds: readonly number[], offset: number) => Promise<BeatBlock>): Promise<SignalResponse> {
+  const acquisition: BeatBlock[] = [];
+  const read = async (holds: readonly number[]) => {
+    const block = await sample(holds, acquisition.length * SIGNAL_SHOT_HOLDS.length);
+    acquisition.push(block);
+    return block;
+  };
+  const classify = (...blocks: BeatBlock[]) => classifySignalResponse(layer, domain,
+    blocks.flatMap(block => block.beat), blocks.flatMap(block => block.same));
+  const first = await read(SIGNAL_SHOT_HOLDS);
+  const initial = classify(first);
+  const baseline = median(first.same);
+  const contradictory = initial.status === 'deaf'
+    && median(first.beat) - baseline >= SIGNAL_RESPONSE_FLOOR;
+  if (baseline < SIGNAL_RESPONSE_FLOOR && !contradictory) return { ...initial, acquisition };
+  const second = await read(REVERSED_HOLDS);
+  const original = classify(first, second);
+  const gap = median([...first.beat, ...second.beat]) - median([...first.same, ...second.same]);
+  if (original.status === 'deaf' && gap >= SIGNAL_RESPONSE_FLOOR
+    && median(second.same) < SIGNAL_RESPONSE_FLOOR) {
+    const forward = await read(SIGNAL_SHOT_HOLDS);
+    const reverse = await read(REVERSED_HOLDS);
+    const repeat = classify(forward, reverse);
+    if (repeat.responsive && classify(forward).responsive && classify(reverse).responsive) {
+      return { ...repeat, acquisition, note: repeat.note + ' after transient motion subsided' };
+    }
+  }
+  return { ...original, acquisition };
+}
+
+/** At least 80% of transitions must exceed every same-beat change and the median gap must be visible. */
 export function classifySignalResponse(layer: number, domain: string, beat: readonly number[], same: readonly number[]): SignalResponse {
   const effect = median(beat);
   const noise = median(same);
@@ -291,15 +331,21 @@ export async function judgeHybrid(
   try {
     const { chromium } = await import('playwright');
     const { resolveChromiumExecutablePath } = await import('../../utils/browserAssetFallbacks.js');
-    const { createCompositionJudgePage } = await import('../CompositeRenderGate.js');
+    const { createCompositionJudgePage, checkedCompositionLayers } = await import('../CompositeRenderGate.js');
     const { launchPlaywrightChromium, sandboxOptOutArgs } = await import('../../security/SandboxConfig.js');
     browser = await launchPlaywrightChromium(chromium, { headless: true, executablePath: resolveChromiumExecutablePath(),
       args: [...sandboxOptOutArgs(), '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
     const page = await createCompositionJudgePage(browser, opts.width ?? 960, opts.height ?? 540);
     await page.setContent(html, { waitUntil: 'load', timeout: 30000 });
+    // A composition with sound starts behind a full-screen gesture prompt.
+    // Exercise that gesture before collecting evidence of the actual layers.
+    const start = page.locator('button#sinter-start');
+    if (await start.count()) await start.click({ timeout: 5_000 });
     await page.waitForTimeout(earlyMs);
+    await checkedCompositionLayers(page);
     const early = (await page.screenshot({ type: 'png' })) as Buffer;
     await page.waitForTimeout(Math.max(0, lateMs - earlyMs));
+    const handles = await checkedCompositionLayers(page);
     const late = (await page.screenshot({ type: 'png' })) as Buffer;
     const earlyPx = (await page.evaluate(`(${STATS_FN})('${early.toString('base64')}')`)) as number[];
     const latePx = (await page.evaluate(`(${STATS_FN})('${late.toString('base64')}')`)) as number[];
@@ -308,7 +354,6 @@ export async function judgeHybrid(
     const frameChange = delta / ((earlyPx.length / 4) * 3 * 255);
 
     const layers: LayerJudgement[] = [];
-    const handles = await page.$$('iframe.sinter-layer');
     for (const handle of handles) {
       const index = Number(await handle.getAttribute('data-layer-index'));
       const planned = plan.layers[index];
@@ -356,22 +401,51 @@ export async function judgeHybrid(
         if (!planned || planned.role === 'mask' || planned.role === 'sound') continue;
         let target: import('playwright').ElementHandle | undefined;
         for (const h of handles) if (Number(await h.getAttribute('data-layer-index')) === index) target = h;
-        if (!target) continue;
+        const frame = await target?.contentFrame();
+        if (!target || !frame) throw new Error(`layer ${index} unavailable for held beat measurement`);
         await hideOthers(index);
         const shoot = async (hold: number, n: number): Promise<number[]> => {
           await page.evaluate((v: number) => { (window as unknown as { sinterBeatHold?: number }).sinterBeatHold = v; }, hold);
-          // jittered wait so a layer that steps on a fixed clock cannot line up with the shot cadence and fake a pattern
+          // A clock tick and a cross-frame message separate the hold from
+          // delivery. Under load, sleeping alone can capture the prior beat.
+          try {
+            const received = await frame.waitForFunction((expected: number) =>
+              (window as unknown as { sinterSignal?: { beat: number } }).sinterSignal?.beat === expected,
+            hold, { timeout: 3_000 });
+            await received.dispose();
+          } catch (cause) {
+            throw new Error(`layer ${index} did not receive held beat ${hold}`, { cause });
+          }
+          // Delivery precedes the artwork's animation callback. Wait for a
+          // paint boundary in the layer itself before sampling its response.
+          await frame.evaluate(() => new Promise<void>((resolve, reject) => {
+            const deadline = setTimeout(() => reject(new Error('layer did not paint after held beat')), 5000);
+            requestAnimationFrame(() => requestAnimationFrame(() => {
+              clearTimeout(deadline);
+              resolve();
+            }));
+          }));
+          // Keep jitter after delivery so independent motion cannot align with the shot cadence.
           await page.waitForTimeout(160 + ((n * 53) % 97));
-          const png = (await target!.screenshot({ type: 'png' })) as Buffer;
+          // The stage is viewport-sized and the other layers are hidden. An
+          // element screenshot can scroll a scaled iframe between samples.
+          const png = await page.screenshot({ type: 'png' });
           return (await page.evaluate(`(${STATS_FN})('${png.toString('base64')}')`)) as number[];
         };
-        const shots: number[][] = [];
-        for (const [n, hold] of SIGNAL_SHOT_HOLDS.entries()) shots.push(await shoot(hold, n));
-        const beatDiffs: number[] = []; const sameDiffs: number[] = [];
-        for (let i = 1; i < shots.length; i += 1) {
-          (SIGNAL_SHOT_HOLDS[i] === SIGNAL_SHOT_HOLDS[i - 1] ? sameDiffs : beatDiffs).push(diff(shots[i - 1], shots[i]));
-        }
-        signals.push(classifySignalResponse(index, planned.domain, beatDiffs, sameDiffs));
+        const measure = async (holds: readonly number[], offset: number) => {
+          const beatDiffs: number[] = []; const sameDiffs: number[] = [];
+          let previous: number[] | undefined;
+          for (const [n, hold] of holds.entries()) {
+            const pixels = await shoot(hold, n + offset);
+            if (previous) {
+              const group = hold === holds[n - 1] ? sameDiffs : beatDiffs;
+              group.push(diff(previous, pixels));
+            }
+            previous = pixels;
+          }
+          return { beat: beatDiffs, same: sameDiffs };
+        };
+        signals.push(await measureBeatResponse(index, planned.domain, measure));
       }
     }
     await browser.close(); browser = null;

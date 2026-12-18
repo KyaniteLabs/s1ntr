@@ -18,6 +18,7 @@ import { randomBytes } from 'node:crypto';
 import path from 'node:path';
 import { CodeValidator } from '../core/CodeValidator.js';
 import { writeFileAtomic } from '../utils/atomicWrite.js';
+import { isEnoent } from '../utils/errors.js';
 import { Logger } from '../utils/Logger.js';
 import { VotingEngine } from './VotingEngine.js';
 import type { RoundResult, SwarmResult, VoteSource } from './types.js';
@@ -312,7 +313,8 @@ export async function loadSwarmSession(sessionDir: string, sessionId: string): P
   let text: string;
   try {
     text = await readFile(source, 'utf-8');
-  } catch {
+  } catch (error) {
+    if (!isEnoent(error)) throw error;
     throw new Error(`Session ${sessionId} not found at ${source}`);
   }
   let parsed: unknown;
@@ -329,7 +331,8 @@ export async function listSwarmSessions(sessionDir: string): Promise<SwarmSessio
   let entries: string[];
   try {
     entries = await readdir(path.resolve(sessionDir));
-  } catch {
+  } catch (error) {
+    if (!isEnoent(error)) throw error;
     return [];
   }
   const records: SwarmSessionRecord[] = [];
@@ -337,9 +340,12 @@ export async function listSwarmSessions(sessionDir: string): Promise<SwarmSessio
     if (!name.endsWith('.json')) continue;
     try {
       const text = await readFile(path.join(path.resolve(sessionDir), name), 'utf-8');
-      records.push(parseSwarmSession(JSON.parse(text), name));
-    } catch {
-      // A foreign or half-written file must not hide the readable sessions.
+      const raw: unknown = JSON.parse(text);
+      // A legacy evolution file can legitimately share the directory.
+      if (typeof raw !== 'object' || !raw || !('schema' in raw) || raw.schema !== SWARM_SESSION_SCHEMA) continue;
+      records.push(parseSwarmSession(raw, name));
+    } catch (error) {
+      if (!isEnoent(error)) Logger.warn('SwarmSession', 'Skipped unreadable session ' + name, error);
     }
   }
   return records.sort((a, b) => (a.createdAt < b.createdAt ? 1 : a.createdAt > b.createdAt ? -1 : 0));

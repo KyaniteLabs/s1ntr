@@ -11,6 +11,7 @@
 
 import type { TaskLedger } from './TaskLedger.js';
 import type { TaskManifest, TaskClass, FailureClass, ConveyorTaskResult, ConveyorBatchResult } from './types.js';
+import { Logger } from '../utils/Logger.js';
 import { TaskRunner } from './TaskRunner.js';
 import { TaskVerifier } from './TaskVerifier.js';
 
@@ -47,6 +48,12 @@ export class ConveyorRunner {
   /** Run a batch of pending tasks through the conveyor. */
   async runBatch(options?: ConveyorRunnerOptions): Promise<ConveyorBatchResult> {
     const maxRetries = options?.maxRetries ?? 3;
+    if (!Number.isSafeInteger(maxRetries) || maxRetries <= 0) {
+      throw new RangeError('maxRetries must be a positive integer');
+    }
+    if (options?.maxTasks !== undefined && (!Number.isSafeInteger(options.maxTasks) || options.maxTasks < 0)) {
+      throw new RangeError('maxTasks must be a non-negative integer');
+    }
     const startedAt = new Date().toISOString();
 
     // Get and sort pending tasks
@@ -59,7 +66,7 @@ export class ConveyorRunner {
         return a.lane - b.lane;
       });
 
-    if (options?.maxTasks) {
+    if (options?.maxTasks !== undefined) {
       tasks = tasks.slice(0, options.maxTasks);
     }
 
@@ -73,7 +80,11 @@ export class ConveyorRunner {
     };
 
     for (const task of tasks) {
-      const result = await this.processTask(task, maxRetries);
+      if (![task.maxAttempts, task.attemptCount].every(n => Number.isSafeInteger(n) && n >= 0)) {
+        throw new RangeError(`Invalid attempt limit or count for task ${task.id}`);
+      }
+      const remaining = Math.max(0, task.maxAttempts - task.attemptCount);
+      const result = await this.processTask(task, Math.min(maxRetries, remaining));
       results.push(result);
 
       if (result.failureClass) {
@@ -112,6 +123,8 @@ export class ConveyorRunner {
 
     for (let attempt = 0; attempt < maxRetries; attempt++) {
       attempts++;
+      lastScore = 0;
+      lastTestPassed = false;
       try {
         const attemptResult = await this.runner.runTask(task);
         lastReason = attemptResult.reason;
@@ -149,13 +162,8 @@ export class ConveyorRunner {
           }
         }
       } catch (err) {
-        const message = (err as Error).message;
-        lastReason = message;
-        const failureClass = this.classifyFromError(message);
-        if (failureClass === 'provider-issue') {
-          // Provider issues get one immediate retry
-          continue;
-        }
+        lastReason = err instanceof Error ? err.message : String(err);
+        Logger.warn('ConveyorRunner', `Task ${task.id} attempt ${attempts} failed`, lastReason);
       }
     }
 
@@ -179,22 +187,11 @@ export class ConveyorRunner {
 
   /** Classify failure based on observed signals. */
   private classifyFailure(reason: string, score: number, testPassed: boolean, attempt: number): FailureClass {
-    if (reason.includes('timeout') || reason.includes('rate')) return 'provider-issue';
+    if (/timeout|timed out|rate[- ]?limit|\b(?:429|503)\b/i.test(reason)) return 'provider-issue';
+    if (/harness|verify/i.test(reason)) return 'harness-issue';
     if (score < 0.2 && attempt > 1) return 'generator-weakness';
     if (score >= 0.5 && !testPassed) return 'task-spec-issue';
-    if (reason.includes('harness') || reason.includes('verify')) return 'harness-issue';
     if (score < 0.4) return 'verifier-opacity';
-    return 'generator-weakness';
-  }
-
-  /** Classify from error message alone. */
-  private classifyFromError(message: string): FailureClass {
-    if (message.includes('timeout') || message.includes('rate') || message.includes('429') || message.includes('503')) {
-      return 'provider-issue';
-    }
-    if (message.includes('harness') || message.includes('verify')) {
-      return 'harness-issue';
-    }
     return 'generator-weakness';
   }
 }

@@ -15,6 +15,7 @@
  *   await git.endRun('quality achieved');        // commits final + restores branch
  */
 
+import { randomUUID } from 'node:crypto';
 import { Result, ok, err } from 'neverthrow';
 import { GitService } from './GitService.js';
 import { Logger } from '../utils/Logger.js';
@@ -28,7 +29,7 @@ export class GitIntegration {
   private config: GitConfig;
   private originalBranch: string | null = null;
   private runBranch: string | null = null;
-  private stashedBeforeRun = false;
+  private runStashMarker: string | null = null;
   private lock = new AsyncLock();
 
   constructor(config: Partial<GitConfig>) {
@@ -62,52 +63,43 @@ export class GitIntegration {
       return err(new GitError('Not a git repo', { retryable: false }));
     }
 
-    // Save current branch to restore later
-    this.originalBranch = await this.git.currentBranch();
-
-    // Stash dirty working tree if needed (namespaced by session)
+    if (this.runBranch) return err(new GitError('A git run is already active', { retryable: false }));
     const statusResult = await this.git.status();
     if (statusResult.isErr()) {
       return err(new GitError('Failed to get status before stash', { cause: statusResult.error, retryable: true }));
     }
     const status = statusResult.value;
-    if (!status.isClean()) {
-      const stashMsg = sessionId
-        ? `agent:${sessionId}:stash before run ${name}`
-        : `sinter: auto-stash before run ${name}`;
-      await this.git.stash(stashMsg);
-      this.stashedBeforeRun = true;
-      Logger.info('GitIntegration', 'Stashed uncommitted changes before run');
-    }
+    // Save current branch to restore later
+    this.originalBranch = status.current ?? await this.git.currentBranch();
 
-    // Create or reuse session branch
-    // Branch name format: liminal/<sessionId> (session-scoped, no timestamp-per-iteration)
-    let branchName: string;
-    if (sessionId) {
-      branchName = `${this.config.branchPrefix}${sessionId}`;
-      // Check if branch already exists — reuse it
-      const existingBranches = await this.git.branchList();
-      if (existingBranches.includes(branchName)) {
-        await this.git.checkout(branchName);
-        Logger.info('GitIntegration', `Reused existing session branch: ${branchName}`);
-      } else {
-        try {
-          await this.git.branch(branchName);
-          Logger.info('GitIntegration', `Created session branch: ${branchName}`);
-        } catch (e) {
-          return err(new GitError(`Failed to create branch: ${branchName}`, { cause: e instanceof Error ? e : undefined, retryable: false }));
+    const safeName = name.replace(/[^a-zA-Z0-9_-]/g, '-').slice(0, 40);
+    const branchName = this.config.branchPrefix + (sessionId || `${safeName}-${Date.now()}`);
+    try {
+      if (!status.isClean()) {
+        const marker = `sinter-run-${randomUUID()}`;
+        const label = sessionId ? `agent:${sessionId}:stash before run` : 'sinter: auto-stash before run';
+        await this.git.stash(`${marker} ${label} ${name}`);
+        this.runStashMarker = marker;
+        if (!(await this.git.stashListFull()).some(entry => entry.message?.includes(marker))) {
+          throw new Error('No stash was created for this run');
         }
       }
-    } else {
-      // Legacy fallback: timestamp-based branch name (for non-session calls)
-      const timestamp = Date.now();
-      const safeName = name.replace(/[^a-zA-Z0-9_-]/g, '-').slice(0, 40);
-      branchName = `${this.config.branchPrefix}${safeName}-${timestamp}`;
-      try {
+      if (sessionId && (await this.git.branchList()).includes(branchName)) {
+        await this.git.checkout(branchName);
+      } else {
         await this.git.branch(branchName);
-      } catch (e) {
-        return err(new GitError(`Failed to create branch: ${branchName}`, { cause: e instanceof Error ? e : undefined, retryable: false }));
       }
+    } catch (cause) {
+      try {
+        await this.restoreRunStash();
+      } catch (cleanup) {
+        return err(new GitError(`Branch setup failed and the run stash could not be restored: ${branchName}`, {
+          cause: new AggregateError([cause, cleanup]), retryable: false,
+        }));
+      }
+      return err(new GitError(`Failed to create branch: ${branchName}`, {
+        cause: cause instanceof Error ? cause : undefined, retryable: false,
+      }));
     }
     this.runBranch = branchName;
 
@@ -171,14 +163,19 @@ export class GitIntegration {
     });
   }
 
-  /**
-   * End a RalphLoop run:
-   * 1. Commit final state only if dirty
-   * 2. Clean up session-scoped stashes
-   * 3. Restore the original branch
-   * 4. Pop stash if we stashed earlier
-   */
-  async endRun(reason: string, sessionId?: string): Promise<void> {
+  /** A new stash can arrive during a run. Only pop the uniquely marked one.
+   * Never delete leftovers from an earlier run, even in the same session. */
+  private async restoreRunStash(): Promise<void> {
+    const marker = this.runStashMarker;
+    if (!marker) return;
+    this.runStashMarker = null;
+    const index = (await this.git.stashListFull()).findIndex(entry => entry.message?.includes(marker));
+    if (index === -1) throw new Error(`Run stash ${marker} missing, leaving other stashes untouched`);
+    await this.git.stashPop(`stash@{${index}}`);
+  }
+
+  /** Commit pending changes, restore the original branch and restore this run’s stash. */
+  async endRun(reason: string, _sessionId?: string): Promise<void> {
     if (!this.config.enabled || !this.runBranch) return;
 
     return this.lock.acquire(async () => {
@@ -198,42 +195,14 @@ export class GitIntegration {
         Logger.info('GitIntegration', `Restored branch: ${this.originalBranch}`);
       }
 
-      // Restore only the stash this run created. Never pop arbitrary existing
-      // stashes; old unrelated stashes can contain conflicts from other lanes.
-      if (this.stashedBeforeRun) {
-        try {
-          await this.git.stashPop();
-          Logger.info('GitIntegration', 'Restored stashed changes');
-        } catch (stashPopError) {
-          Logger.warn(
-            'GitIntegration',
-            `Failed to restore run stash: ${stashPopError instanceof Error ? stashPopError.message : String(stashPopError)}`,
-          );
-        }
-      }
-
-      // Clean up leftover session-scoped stashes for this agent session
-      if (sessionId) {
-        try {
-          const allStashes = await this.git.stashListFull();
-          for (const stash of allStashes) {
-            if (stash.message?.includes(`agent:${sessionId}:`)) {
-              await this.git.stashDrop(stash.hash);
-              Logger.info('GitIntegration', `Cleaned up session stash: ${stash.hash}`);
-            }
-          }
-        } catch {
-          // Stash cleanup failures are non-fatal
-        }
-      }
-
+      await this.restoreRunStash();
       Logger.info('GitIntegration', `Run ended: ${reason}`);
     } catch (error) {
       Logger.error('GitIntegration', `Failed to end run: ${error instanceof Error ? error.message : error}`);
     } finally {
       this.runBranch = null;
       this.originalBranch = null;
-      this.stashedBeforeRun = false;
+      this.runStashMarker = null;
     }
     });
   }

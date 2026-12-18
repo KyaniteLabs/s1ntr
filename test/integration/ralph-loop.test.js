@@ -19,6 +19,7 @@ import { P5Generator } from '../../src/generators/p5/P5Generator.js';
 import { Gallery } from '../../src/gallery/Gallery.js';
 import fs from 'fs/promises';
 import path from 'path';
+import { enterProofWorkspace } from './helpers/proof-workspace.js';
 import { installIntegrationProofLLMEnv } from './helpers/proof-llm-server.js';
 
 vi.setConfig({ testTimeout: 60_000 });
@@ -49,7 +50,10 @@ describe('RalphLoop Integration Tests', () => {
   let gallery;
   let proofLLMCleanup;
 
+  beforeEach(enterProofWorkspace);
   beforeEach(() => {
+    testGalleryDir = path.join(process.cwd(), 'gallery');
+    gallery = new Gallery(testGalleryDir);
     // test/setup.ts deletes every LLM env var in its own beforeEach, which
     // runs before this one. Without re-applying the fake provider here,
     // LLMClient.isConfigured() is false and the loop never reaches it.
@@ -64,9 +68,6 @@ describe('RalphLoop Integration Tests', () => {
     savedScoreTimeout = process.env.LIMINAL_RENDERED_SCORE_TIMEOUT_MS;
     process.env.LIMINAL_RENDERED_SCORE_TIMEOUT_MS = '30000';
     proofLLMCleanup = await installIntegrationProofLLMEnv();
-    // Create a test gallery directory
-    testGalleryDir = path.join(process.cwd(), 'test-gallery');
-    gallery = new Gallery(testGalleryDir);
   });
 
   afterAll(async () => {
@@ -75,14 +76,7 @@ describe('RalphLoop Integration Tests', () => {
     else process.env.LIMINAL_RENDERED_SCORE_TIMEOUT_MS = savedScoreTimeout;
   });
 
-  afterEach(async () => {
-    // Clean up test gallery directory after each test
-    try {
-      await fs.rm(testGalleryDir, { recursive: true, force: true });
-    } catch (error) {
-      // Ignore if directory doesn't exist
-    }
-    // Clear context accumulation between tests
+  afterEach(() => {
     ContextAccumulation.clear();
   });
 
@@ -230,6 +224,8 @@ describe('RalphLoop Integration Tests', () => {
 
       // Should not throw with null options
       const result = await RalphLoop.run(prompt, null);
+      const projects = await fs.readdir(testGalleryDir);
+      expect(projects.some(name => name.includes('--project-'))).toBe(true);
 
       expect(result.code).toContain('function draw()');
       // Default stagnationThreshold (7) with at most one reflection reset halts a

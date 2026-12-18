@@ -80,6 +80,26 @@ describe('HydraValidator argument types', () => {
     }
   });
 
+  it.each([
+    'osc(0.8, 0.4, 0).scale(()=>1.1+noise(time*0.1)*0.1).out()',
+    'osc(3).rotate(function () { return Math.sin(noise(2)); }).out()',
+    'const field = noise(3); osc(4).modulate(shape(3), () => field * 0.2).out()',
+    'osc(3).scrollY(() => noise(2).rotate(0.5)).out()',
+    'osc(3).scale([0.1, noise(4)]).out()',
+  ])('rejects a texture inside numeric arithmetic or a callback: %s', code => {
+    expect(HydraValidator.validate(code).errors.join(' ')).toMatch(/texture.*Math.sin/);
+  });
+
+  it.each([
+    'osc(0.8, 0.4, 0).scale(()=>1.1+Math.sin(time*0.1)*0.1).out()',
+    'osc(3).modulate(noise(2), () => Math.cos(time)).out()',
+    'const noise = (x) => Math.sin(x); osc(1).scale(() => noise(time)*0.1).out()',
+    'osc(3).scale(() => { const make = () => noise(3); return Math.sin(time); }).out()',
+    'osc(3).scale(() => time > 0 ? 1.2 : 0.9).out()',
+  ])('retains legitimate texture, numeric and local calls: %s', code => {
+    expect(HydraValidator.validate(code).errors).toEqual([]);
+  });
+
   it('rejects a blend with no source', () => {
     const errors = HydraValidator.validate(read('8574695f6af749e7.js')).errors;
     expect(errors).toContain('Hydra .add() needs a source as argument 1, like .add(osc(10)) or .add(o1): without one hydra cannot build the shader and the frame renders black');

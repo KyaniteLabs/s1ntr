@@ -341,6 +341,36 @@ describe('SVGGenerator', () => {
     expect(prompt).toContain('do not draw a full-canvas background rect');
   });
 
+  it('keeps validation mode local to concurrent requests', async () => {
+    const llm = new LLMClient({ model: 'svg-test-model', baseUrl: 'http://localhost:1234/v1' });
+    const complete = vi.spyOn(llm, 'complete').mockImplementation(async input => ({
+      success: true,
+      text: input.prompt.includes('previous model call')
+        ? '<svg viewBox="0 0 64 64"><circle cx="30" cy="30" r="20"/></svg>'
+        : '<svg viewBox="0 0 128 64"><circle cx="30" cy="30" r="20"/></svg>',
+    }));
+    const gen = new SVGGenerator(llm);
+    const [icon, logo] = await Promise.all([
+      gen.generate('small icon', { mode: 'icon' }),
+      gen.generate('wide logo', { mode: 'logo' }),
+    ]);
+    expect(icon).toContain('viewBox="0 0 64 64"');
+    expect(logo).toContain('viewBox="0 0 128 64"');
+    expect(complete).toHaveBeenCalledTimes(3);
+  });
+
+  it('propagates cancellation even when a provider ignores the signal and returns valid output', async () => {
+    const llm = new LLMClient({ model: 'svg-test-model', baseUrl: 'http://localhost:1234/v1' });
+    const abort = new AbortController();
+    const reason = new Error('cancelled by operator');
+    const complete = vi.spyOn(llm, 'complete').mockImplementation(async () => {
+      abort.abort(reason);
+      return { success: true, text: '<svg viewBox="0 0 64 64"><circle cx="30" cy="30" r="20"/></svg>' };
+    });
+    await expect(new SVGGenerator(llm).generate('icon', { signal: abort.signal })).rejects.toBe(reason);
+    expect(complete).toHaveBeenCalledTimes(1);
+  });
+
   it('bypasses the generic code tool loop for raw SVG generation', async () => {
     process.env.LIMINAL_LLM_BASE_URL = 'http://localhost:1234/v1';
     const llm = new LLMClient({ baseUrl: 'http://localhost:1234/v1', model: 'svg-test-model' });

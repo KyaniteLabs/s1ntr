@@ -254,8 +254,12 @@ export class MapElites {
         throw error;
       }
       const quarantined = `${filePath}.corrupt.${Date.now()}`;
-      await fs.rename(filePath, quarantined).catch(() => undefined);
       this.loadState = 'corrupt';
+      try {
+        await fs.rename(filePath, quarantined);
+      } catch (renameError) {
+        throw new Error(`MAP_ELITES_CORRUPT: could not quarantine ${filePath}`, { cause: renameError });
+      }
       const message = error instanceof Error ? error.message : String(error);
       throw new Error(`MAP_ELITES_CORRUPT: ${filePath} (${message}); moved to ${quarantined}`);
     }

@@ -1,3 +1,4 @@
+import { Logger } from '../utils/Logger.js';
 import type { CortexSnapshot, CortexGoal, CortexConfig, ActiveLease, StuckWorker, UnobservableWorker } from './types.js';
 import { BudgetTracker } from './BudgetTracker.js';
 import { PriorityAllocator } from './PriorityAllocator.js';
@@ -63,8 +64,13 @@ export class SinterCortex {
   start(): void {
     if (this.running) return;
     this.running = true;
-    this.abortController = new AbortController();
-    this.loop(this.abortController.signal).catch(() => {});
+    this.consecutiveFailures = 0;
+    const controller = new AbortController();
+    this.abortController = controller;
+    void this.loop(controller.signal).catch(error => {
+      if (this.abortController === controller) this.stop();
+      Logger.error('SinterCortex', 'Background loop terminated unexpectedly', error);
+    });
   }
 
   stop(): void {
@@ -83,6 +89,8 @@ export class SinterCortex {
     proposals: ActionProposal[];
     supervision: SupervisionResult;
   } {
+    this.tickNumber++;
+    this.budget.reset();
     const snapshot = this.deps.perceptionBus.getSnapshot();
     const goals = this.deps.goalStore.getActiveGoals();
     const ranked = this.allocator.rank(snapshot, goals);
@@ -101,6 +109,8 @@ export class SinterCortex {
     // Check supervision
     const supervision = this.supervise(snapshot);
 
+    this.latestDecisions = proposals;
+    this.latestStuckWorkers = supervision.stuckWorkers;
     return { snapshot, goals, proposals, supervision };
   }
 
@@ -166,63 +176,67 @@ export class SinterCortex {
   }
 
   private async loop(signal: AbortSignal): Promise<void> {
+    const emit = (type: CortexEvent['type'], data: Record<string, unknown>) => {
+      if (!signal.aborted) this.emit(type, data);
+    };
     while (!signal.aborted) {
       try {
-        this.tickNumber++;
-        this.budget.reset();
-
         const result = this.tick();
 
-        this.emit('cortex.loop_tick', {
+        emit('cortex.loop_tick', {
           tickNumber: this.tickNumber,
           budgetUsage: this.budget.getUsage(),
         });
 
         // Emit supervision events — always emit stuck state so TUI clears when recovered
-        this.latestStuckWorkers = result.supervision.stuckWorkers;
-        this.emit('cortex.stuck_detected', {
+        emit('cortex.stuck_detected', {
           stuckWorkers: result.supervision.stuckWorkers,
           unobservableWorkers: result.supervision.unobservableWorkers,
         });
         if (result.supervision.expiredLeases.length > 0) {
-          this.emit('cortex.lease_expired', {
+          emit('cortex.lease_expired', {
             expiredLeases: result.supervision.expiredLeases,
           });
         }
 
         // Emit decision events for proposals
-        this.latestDecisions = result.proposals;
         for (const p of result.proposals) {
-          this.emit('cortex.decision', {
+          emit('cortex.decision', {
             actionType: p.actionType,
             score: p.score,
             reasoning: p.reasoning,
             goalIds: p.goalIds,
             reviewRequired: p.reviewRequired,
           });
-          this.emit('cortex.action_proposed', { proposal: p });
+          emit('cortex.action_proposed', { proposal: p });
         }
 
-        this.consecutiveFailures = 0;
-      } catch {
+        if (!signal.aborted) this.consecutiveFailures = 0;
+      } catch (error) {
+        Logger.warn('SinterCortex', `Tick ${this.tickNumber} failed`, error);
+        if (signal.aborted) return;
         this.consecutiveFailures++;
         if (this.consecutiveFailures >= this.deps.config.maxConsecutiveFailures) {
-          this.emit('cortex.loop_tick', {
+          emit('cortex.loop_tick', {
             tickNumber: this.tickNumber,
             circuitBreakerTripped: true,
             consecutiveFailures: this.consecutiveFailures,
           });
-          this.running = false;
+          if (!signal.aborted) this.stop();
           return;
         }
       }
 
-      await new Promise<void>((resolve) => {
-        const t = setTimeout(resolve, this.deps.config.loopIntervalMs);
-        signal.addEventListener('abort', () => {
-          clearTimeout(t);
+      // A callback can stop the loop synchronously, before we attach the listener.
+      if (signal.aborted) return;
+      await new Promise<void>(resolve => {
+        const finish = () => {
+          clearTimeout(timer);
+          signal.removeEventListener('abort', finish);
           resolve();
-        }, { once: true });
+        };
+        const timer = setTimeout(finish, this.deps.config.loopIntervalMs);
+        signal.addEventListener('abort', finish, { once: true });
       });
     }
   }

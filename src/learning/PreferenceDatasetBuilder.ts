@@ -8,7 +8,7 @@
  * Outputs structured preference pairs suitable for taste model training.
  */
 
-import type { ArchiveEntry, PreferenceAction } from '../emergence/types.js';
+import type { ArchiveEntry, PreferenceAction, PreferenceRecord } from '../emergence/types.js';
 
 export interface PreferencePair {
   /** The preferred artifact */
@@ -96,6 +96,11 @@ function unorderedKey(a: string, b: string): string {
   return a < b ? `${a}\u0000${b}` : `${b}\u0000${a}`;
 }
 
+function timestamp(date: string): number {
+  const parsed = Date.parse(date);
+  return Number.isFinite(parsed) ? parsed : -Infinity;
+}
+
 export class PreferenceDatasetBuilder {
   private readonly minConfidence: number;
   private readonly includeInferred: boolean;
@@ -114,22 +119,29 @@ export class PreferenceDatasetBuilder {
   /**
    * Build a preference dataset from archive entries and their preference records.
    */
-  build(entries: ArchiveEntry[]): PreferenceDataset {
+  build(entries: ArchiveEntry[], events: readonly PreferenceRecord[] = []): PreferenceDataset {
+    // Resolve both sides inside this partition. Never duplicate archive rows
+    // to carry comparison history, which would inflate inferred labels.
+    const byId = new Map(entries.map(entry => [entry.id, entry]));
+    const direct = new Map<string, PreferencePair>();
+    const consider = (vote: PreferenceRecord) => {
+      if (vote.action !== 'pairwise-a' && vote.action !== 'pairwise-b') return;
+      const a = byId.get(vote.artifactId);
+      const b = vote.comparedTo && byId.get(vote.comparedTo);
+      if (!a || !b || a.id === b.id) return;
+      const key = unorderedKey(a.id, b.id);
+      const previous = direct.get(key);
+      // Later records win timestamp ties. Undated votes cannot supersede dated ones.
+      if (previous && timestamp(previous.capturedAt) > timestamp(vote.capturedAt)) return;
+      const [winner, loser] = vote.action === 'pairwise-a' ? [a, b] : [b, a];
+      direct.set(key, this.makePair(winner, loser, vote.action, 1, vote.capturedAt, 'human'));
+    };
+    for (const entry of entries) if (entry.preference) consider(entry.preference);
+    for (const event of events) consider(event);
     const pairs: PreferencePair[] = [];
-
+    entries = [...byId.values()];
     for (const entry of entries) {
       if (!entry.preference) continue;
-
-      // Direct pairwise comparisons
-      if (entry.preference.action === 'pairwise-a' || entry.preference.action === 'pairwise-b') {
-        const other = entries.find(e => e.id === entry.preference!.comparedTo);
-        if (!other) continue;
-
-        const winner = entry.preference.action === 'pairwise-a' ? entry : other;
-        const loser = entry.preference.action === 'pairwise-a' ? other : entry;
-
-        pairs.push(this.makePair(winner, loser, entry.preference.action, 1.0, entry.preference.capturedAt, 'human'));
-      }
 
       // Pin/favorite → preferred over unpinned entries
       if (entry.preference.action === 'pin' || entry.preference.action === 'favorite') {
@@ -190,7 +202,10 @@ export class PreferenceDatasetBuilder {
     // training; once human pairs exist, total pseudo mass is capped at
     // `maxPseudoMassRatio` × human mass (largest gaps first) and pseudo pairs
     // never duplicate an artifact pair a human already labeled.
-    const humanPairs = pairs.filter(p => p.confidence >= this.minConfidence);
+    // An indirect signal such as a pin must not contradict or double-count
+    // the user's explicit decision between these two artifacts.
+    const inferred = pairs.filter(p => !direct.has(unorderedKey(p.winner.id, p.loser.id)));
+    const humanPairs = [...direct.values(), ...inferred].filter(p => p.confidence >= this.minConfidence);
     const pseudoPairs: PreferencePair[] = [];
     if (this.includeInferred && this.includeScoreGapPairs) {
       const humanKeys = new Set(humanPairs.map(p => unorderedKey(p.winner.id, p.loser.id)));

@@ -10,7 +10,7 @@ export interface ChatReflectOptions {
 }
 
 /** Runs the reflection and returns the process exit code (0 ok, 1 on any failed session or error). */
-export async function runChatReflect(options: ChatReflectOptions = {}): Promise<number> {
+export async function runChatReflect(options: ChatReflectOptions = {}, output: Pick<Console, 'log' | 'error'> = console): Promise<number> {
   const { SinterFS } = await import('../../fs/index.js');
   const { LLMClient } = await import('../../llm/LLMClient.js');
   const { reflectUnreflectedSessions } = await import('../../learning/StudioReflection.js');
@@ -35,23 +35,23 @@ export async function runChatReflect(options: ChatReflectOptions = {}): Promise<
       }),
     };
     const limit = Math.max(1, options.limit ?? 10);
-    console.log('');
-    console.log('=== Chat Reflect (studio model distills persisted sessions → taste signal) ===');
+    output.log('');
+    output.log('=== Chat Reflect (studio model distills persisted sessions → taste signal) ===');
     const res = await reflectUnreflectedSessions(sinterFs, governed, { limit });
-    console.log(`  reflected ${res.reflected} session(s), skipped ${res.skipped}, failed ${res.failed}`);
+    output.log(`  reflected ${res.reflected} session(s), skipped ${res.skipped}, failed ${res.failed}`);
     for (const s of res.signals) {
-      console.log(`  [${s.sessionId.slice(0, 8)}] intent="${s.intentSummary.slice(0, 48)}" likes=${JSON.stringify(s.likes.slice(0, 3))} satisfaction=${s.satisfaction.toFixed(2)}`);
+      output.log(`  [${s.sessionId.slice(0, 8)}] intent="${s.intentSummary.slice(0, 48)}" likes=${JSON.stringify(s.likes.slice(0, 3))} satisfaction=${s.satisfaction.toFixed(2)}`);
     }
-    for (const e of res.errors) console.error(`  ✗ ${e.slice(0, 300)}`);
+    for (const e of res.errors) output.error(`  ✗ ${e.slice(0, 300)}`);
     if (res.reflected > 0) {
-      console.log('  → recorded to HarnessMemory (GuidanceEngine reads these forward into future generations)');
+      output.log('  → recorded to HarnessMemory (GuidanceEngine reads these forward into future generations)');
     }
     if (res.failed > 0) {
-      console.log('  failed sessions stay un-reflected and are retried on the next run');
+      output.log('  failed sessions stay un-reflected and are retried on the next run');
       exitCode = 1;
     }
   } catch (err) {
-    console.error('Chat reflect failed:', err instanceof Error ? err.message : String(err));
+    output.error('Chat reflect failed:', err instanceof Error ? err.message : String(err));
     exitCode = 1;
   } finally {
     sinterFs.close();

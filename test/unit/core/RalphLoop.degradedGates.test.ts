@@ -915,6 +915,7 @@ describe('RalphLoop — degraded-evaluation gates (W1.2)', () => {
         maxIterations: 1,
         autoCompost: true,
         project: 'degraded-compost-test',
+        galleryDir: process.env.SINTER_PROJECT_ROOT!,
         _disableIterationExtension: true,
       });
 
@@ -934,10 +935,12 @@ describe('RalphLoop — degraded-evaluation gates (W1.2)', () => {
         maxIterations: 1,
         autoCompost: true,
         project: 'honest-compost-test',
+        galleryDir: process.env.SINTER_PROJECT_ROOT!,
         _disableIterationExtension: true,
       });
 
       expect(mockCompostHeapAddFile).toHaveBeenCalledTimes(1);
+      expect(mockCompostHeapAddFile).toHaveBeenCalledWith(expect.stringContaining(process.env.SINTER_PROJECT_ROOT!));
       // Path includes project + iteration artifact name.
       expect(mockCompostHeapAddFile).toHaveBeenCalledWith(
         expect.stringMatching(/honest-compost-test[/\\]v1\.js$/),

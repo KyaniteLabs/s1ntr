@@ -16,6 +16,7 @@ import {
 import { canonicalizeHost, hostsMatch, classifyEndpoint } from './host-identity.mjs';
 import { writeHitlFailureReceipt } from './wave3-spend-gate.mjs';
 import { checkSolAdversarialReceipt } from './wave3-sol-adversarial-gate.mjs';
+import { buildWave2Plan, loadWaveSeatMap } from './wave2-run.mjs';
 import { collectCompoundHealth } from './wave3-compound-health.mjs';
 
 const PROBES = [];
@@ -132,13 +133,17 @@ export function runComorbidityBattery(repoRoot) {
     return 'adaptation id inject surface present';
   });
 
-  // C8: freeze wave3 evaluator is GeminiPro after A/B
+  // C8: verify the configured role and resolvable plan, never authorize a live run.
   probe('C8_wave3_evaluator_gemini_pro', 'hard', () => {
     const freezePath = path.join(repoRoot, 'docs/agents/waves/tour-seat-live-freeze.json');
-    const freeze = JSON.parse(fs.readFileSync(freezePath, 'utf8'));
+    const { freeze, seats, waveBlock } = loadWaveSeatMap(freezePath, 3);
+    if (freeze.offlineOnly) throw new Error('offline-only plan cannot establish live readiness');
     if (freeze.wave3?.evaluator !== 'GeminiPro') {
       throw new Error(`expected GeminiPro got ${freeze.wave3?.evaluator}`);
     }
+    buildWave2Plan({
+      seats, brains: freeze.brains, rateSubs: waveBlock.rateSubs, root: repoRoot, wave: '3',
+    });
     return 'wave3.evaluator=GeminiPro';
   });
 

@@ -52,6 +52,8 @@ export function assertGovernedCliCompatibility(input: GovernedCliCompatibility):
 }
 
 export interface ProductionCliGenerateInput extends LoopReplayOptions {
+  /** Explicit audio duration subject to reverse fit. */
+  readonly fitDurationSec?: number;
   readonly prompt: string;
   readonly domain: string;
   readonly outputRoot: string;
@@ -128,7 +130,7 @@ export function replayNoticeLines(governed: Pick<ProductionCliGenerateResult, 'a
 const locationFile = (stateRoot: string, operationDirectory: string): string =>
   path.join(stateRoot, 'artifact-locations', `${operationDirectory}.txt`);
 
-type RuntimeFactory = (options: { root: string; artifactRoot: string; knowledgeRoot?: string }) => Promise<ProductionLiminalRuntime>;
+type RuntimeFactory = (options: { fitDurationSec?: number; root: string; artifactRoot: string; knowledgeRoot?: string }) => Promise<ProductionLiminalRuntime>;
 
 async function assertProductionEntrypointAuthority(): Promise<void> {
   const packageRoot = fileURLToPath(new URL('../..', import.meta.url));
@@ -137,7 +139,8 @@ async function assertProductionEntrypointAuthority(): Promise<void> {
 }
 
 export async function runProductionCliGenerate(input: ProductionCliGenerateInput,
-  runtimeFactory: RuntimeFactory = createProductionLiminalRuntime):
+  runtimeFactory: RuntimeFactory = createProductionLiminalRuntime,
+  output: Pick<Console, 'log' | 'warn'> = console):
   Promise<ProductionCliGenerateResult> {
   if (!path.isAbsolute(input.outputRoot)) {
     throw new Error('GOVERNED_GENERATE_OUTPUT_ROOT_NOT_ABSOLUTE');
@@ -166,6 +169,7 @@ export async function runProductionCliGenerate(input: ProductionCliGenerateInput
   const runtime = await runtimeFactory({
     root: stateRoot,
     artifactRoot: input.outputRoot,
+    ...(input.fitDurationSec !== undefined ? { fitDurationSec: input.fitDurationSec } : {}),
     ...(knowledgeRoot ? { knowledgeRoot } : {}),
   });
   try {
@@ -176,7 +180,7 @@ export async function runProductionCliGenerate(input: ProductionCliGenerateInput
       if (!snapshot && process.env.SINTER_TEACH_STRICT === '1') {
         throw new Error(`TEACHING_SNAPSHOT_MISSING:${input.teachScope}`);
       }
-      console.log(snapshot
+      output.log(snapshot
         ? `Teaching: activated knowledge ${snapshot.snapshotDigest.slice(0, 12)} (${input.teachScope})`
         : `UNTAUGHT: no active knowledge for scope "${input.teachScope}" in ${runtime.activatedKnowledge.path ?? 'the knowledge root'}; run \`sinter dream activate\`; generating without it`);
     }
@@ -227,7 +231,11 @@ export async function runProductionCliGenerate(input: ProductionCliGenerateInput
       try {
         const recorded = (await readFile(locationFile(stateRoot, operationDirectory), 'utf8')).trim();
         if (recorded && existsSync(path.join(recorded, 'source.txt'))) originalArtifactDirectory = recorded;
-      } catch { /* no pointer: first run predates it or lives elsewhere */ }
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+          output.warn(`Artifact location lookup failed: ${error instanceof Error ? error.message : String(error)}`);
+        }
+      }
     }
     if (input.adoptReplayedArtifacts) {
       try {
@@ -247,14 +255,16 @@ export async function runProductionCliGenerate(input: ProductionCliGenerateInput
       try {
         await mkdir(path.join(stateRoot, 'artifact-locations'), { recursive: true });
         await writeFileAtomic(locationFile(stateRoot, operationDirectory), artifactDirectory);
-      } catch { /* the pointer is a convenience; the artifact itself is already durable */ }
+      } catch (error) {
+        output.warn(`Artifact location could not be saved for replay: ${error instanceof Error ? error.message : String(error)}`);
+      }
     }
     if (stateRoot !== input.outputRoot) {
       if (artifactsPresent) {
         await new FileLiminalProductCommandStore(path.join(input.outputRoot, 'product-projections.json'))
           .write(command.idempotencyKey, projection);
       } else {
-        console.warn(`REPLAYED Create ${command.idempotencyKey}: artifacts are not in ${input.outputRoot}; `
+        output.warn(`REPLAYED Create ${command.idempotencyKey}: artifacts are not in ${input.outputRoot}; `
           + 'the shared runtime root already holds this key (same prompt and source head)');
       }
     }
@@ -303,32 +313,34 @@ export async function runProductionCliGenerate(input: ProductionCliGenerateInput
         const tasteAdmission = isGovernedAccepted(result.evaluation)
           && classifyJudgeScore(result.evaluation.score) === 'accepted'
           ? await runtime.port.readBoundTasteAdmission(command.idempotencyKey).catch(error => {
-            console.warn(`Taste admission unavailable: ${error instanceof Error ? error.message : String(error)}`);
+            output.warn(`Taste admission unavailable: ${error instanceof Error ? error.message : String(error)}`);
             return undefined;
           }) : undefined;
         const recorded = await recordGovernedOutcome({ projectRoot: resolveSinterProjectRoot(), prompt: input.prompt,
           promptId: process.env.SINTER_PROMPT_ID, domain: input.domain, artifactDirectory, result,
           verifiedSource: artifact.source, tasteAdmission });
-        for (const failure of recorded.failed) console.warn(`Project record skipped: ${failure}`);
+        for (const failure of recorded.failed) output.warn(`Project record skipped: ${failure}`);
       } catch (error) {
-        console.warn(`Project record skipped: ${error instanceof Error ? error.message : String(error)}`);
+        output.warn(`Project record skipped: ${error instanceof Error ? error.message : String(error)}`);
       }
     }
     // Say what the system ended up doing. Best-effort: the artifact is the deliverable.
     let mediumLine: string | undefined;
     let mediumPath: string | undefined;
-    try {
-      const record = describeMedium({
-        domain: input.domain,
-        source: await readFile(sourcePath, 'utf8'),
-        decision: input.mediumDecision ?? { source: 'forced',
-          reason: `the caller requested ${input.domain}` },
-      });
-      mediumPath = path.join(artifactDirectory, MEDIUM_FILENAME);
-      await writeFileAtomic(mediumPath, `${JSON.stringify(record, null, 2)}\n`);
-      mediumLine = record.made_with ?? record.medium_line;
-    } catch (error) {
-      console.warn(`MEDIUM_LINE_UNAVAILABLE: ${error instanceof Error ? error.message : String(error)}`);
+    if (artifactsPresent) {
+      try {
+        const record = describeMedium({
+          domain: input.domain,
+          source: await readFile(sourcePath, 'utf8'),
+          decision: input.mediumDecision ?? { source: 'forced',
+            reason: `the caller requested ${input.domain}` },
+        });
+        mediumPath = path.join(artifactDirectory, MEDIUM_FILENAME);
+        await writeFileAtomic(mediumPath, `${JSON.stringify(record, null, 2)}\n`);
+        mediumLine = record.made_with ?? record.medium_line;
+      } catch (error) {
+        output.warn(`MEDIUM_LINE_UNAVAILABLE: ${error instanceof Error ? error.message : String(error)}`);
+      }
     }
     return Object.freeze({ result: projection.result, sourcePath,
       playablePath: path.join(artifactDirectory, 'playable.html'),

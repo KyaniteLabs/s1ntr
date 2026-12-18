@@ -274,3 +274,15 @@ describe('HybridJudge', () => {
     });
   });
 });
+
+it('uses the configured LLM critic with the actual domain and brief', async () => {
+  const critic = mockAestheticCritic(0.2);
+  critic.critiqueWithLLM = vi.fn(async () => ({
+    score: 0.8, passed: true, usedLLM: true, violations: [], timestamp: 0,
+  }));
+  const judge = new HybridJudge({ scoringEngine: mockScoringEngine(0.8), aestheticCritic: critic, useLLM: true });
+  const judgment = await judge.judge(defaultCandidate);
+  expect(critic.critiqueWithLLM).toHaveBeenCalledWith(defaultCandidate.code, 'p5', undefined, undefined, defaultCandidate.prompt);
+  expect(judgment.strategies).toContain('aesthetic-llm');
+  expect(judgment.score).toBe(0.8);
+});

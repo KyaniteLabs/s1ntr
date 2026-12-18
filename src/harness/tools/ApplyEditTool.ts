@@ -6,6 +6,7 @@
  */
 
 import fs from 'node:fs/promises';
+import { isEnoent } from '../../utils/errors.js';
 import { Tool, type ToolResult, type ApplyEditParams, type ApplyEditResult } from './types.js';
 import { createBackup } from './backup.js';
 
@@ -65,7 +66,10 @@ export class ApplyEditTool extends Tool {
       }
       
       // Read current content
-      const content = await fs.readFile(filePath, 'utf-8').catch(() => null);
+      const content = await fs.readFile(filePath, 'utf-8').catch((error: unknown) => {
+        if (isEnoent(error)) return null;
+        throw error;
+      });
       if (content === null) {
         return {
           success: false,
@@ -96,9 +100,10 @@ export class ApplyEditTool extends Tool {
       let backupPath: string | undefined;
       if (shouldBackup) {
         const backup = await createBackup(filePath);
-        if (backup.success) {
-          backupPath = backup.backupPath;
+        if (!backup.success || !backup.backupPath) {
+          throw new Error(backup.error ?? 'Requested backup was not created');
         }
+        backupPath = backup.backupPath;
       }
       
       // Apply replacement

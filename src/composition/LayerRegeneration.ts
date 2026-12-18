@@ -50,7 +50,7 @@ function replaceLayer(
     throw new Error(`Composite is missing iframe for source index ${sourceIndex}`);
   }
   let iframe = match[0]
-    .replace(/\bsrc="[^"]*"/, `src="${dataUri}"`)
+    .replace(/\s(data-layer-src|src)="[^"]*"/, (_, attr) => ` ${attr}="${dataUri}"`)
     .replace(/data-opaque-background="[^"]*"/, `data-opaque-background="${layer.opaqueBackground === true}"`);
   if (!['tone', 'music', 'strudel'].includes(layer.domain)) {
     iframe = iframe

@@ -5,9 +5,12 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
+import { randomUUID } from 'node:crypto';
 import { Logger } from '../../utils/Logger.js';
 import { formatErrorWithFallback } from '../../utils/errors.js';
 
+// Legacy snapshots used only the timestamp.
+const BACKUP_SUFFIX = /\.\d+(?:\.[a-f0-9-]{36})?\.backup$/;
 const BACKUP_DIR = path.join(os.tmpdir(), 'sinter-harness-backups');
 
 export interface BackupResult {
@@ -28,7 +31,7 @@ export async function createBackup(filePath: string): Promise<BackupResult> {
     // Generate backup filename
     const timestamp = Date.now();
     const basename = path.basename(filePath);
-    const backupPath = path.join(BACKUP_DIR, `${basename}.${timestamp}.backup`);
+    const backupPath = path.join(BACKUP_DIR, `${basename}.${timestamp}.${randomUUID()}.backup`);
     
     // Copy file to backup location
     await fs.copyFile(filePath, backupPath);
@@ -52,17 +55,17 @@ export async function createBackup(filePath: string): Promise<BackupResult> {
 export async function restoreBackup(backupPath: string, originalPath?: string): Promise<BackupResult> {
   try {
     // Validate backup exists
-    const stats = await fs.stat(backupPath).catch(() => null);
-    if (!stats) {
-      throw new Error(`Backup '${backupPath}' does not exist`);
-    }
+    const stats = await fs.stat(backupPath).catch((error: NodeJS.ErrnoException) => {
+      if (error.code === 'ENOENT') throw new Error(`Backup '${backupPath}' does not exist`, { cause: error });
+      throw error;
+    });
+    if (!stats.isFile()) throw new Error(`Backup '${backupPath}' is not a file`);
     
     // If original path not provided, derive from backup name
     let targetPath = originalPath;
     if (!targetPath) {
       const basename = path.basename(backupPath);
-      // Remove .timestamp.backup suffix
-      targetPath = basename.replace(/\.\d+\.backup$/, '');
+      targetPath = basename.replace(BACKUP_SUFFIX, '');
     }
     
     // Restore file
@@ -121,12 +124,12 @@ export async function listBackups(filePath?: string): Promise<string[]> {
     
     if (filePath) {
       const basename = path.basename(filePath);
-      return files.filter(f => f.startsWith(basename));
+      return files.filter(f => f.replace(BACKUP_SUFFIX, '') === basename);
     }
     
     return files;
   } catch (err) {
-    Logger.debug('Backup', 'Failed to list backups:', err);
+    if (!isEnoent(err)) Logger.warn('Backup', 'Failed to list backups:', err);
     return [];
   }
 }

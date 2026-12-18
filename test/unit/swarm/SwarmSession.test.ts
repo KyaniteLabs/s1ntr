@@ -262,6 +262,25 @@ describe('SwarmSession record (#1295)', () => {
       expect(listed.map(r => r.sessionId)).toEqual([newer.sessionId, older.sessionId]);
     });
 
+    it('distinguishes empty storage from a failed directory read', async () => {
+      expect(await listSwarmSessions(join(dir, 'missing'))).toEqual([]);
+      const file = join(dir, 'file.txt');
+      writeFileSync(file, 'not a directory');
+      await expect(listSwarmSessions(file)).rejects.toThrow(/ENOTDIR/);
+      await expect(loadSwarmSession(file, 'missing')).rejects.toThrow(/ENOTDIR/);
+    });
+
+    it('warns when a broken session is skipped while listing', async () => {
+      const warn = vi.spyOn(Logger, 'warn').mockImplementation(() => {});
+      try {
+        writeFileSync(join(dir, 'broken.json'), '{bad');
+        expect(await listSwarmSessions(dir)).toEqual([]);
+        expect(warn).toHaveBeenCalledWith('SwarmSession', expect.stringContaining('broken.json'), expect.any(Error));
+      } finally {
+        warn.mockRestore();
+      }
+    });
+
     it('refuses a foreign session schema', async () => {
       writeFileSync(join(dir, 'x.json'), JSON.stringify({ schema: 'other', sessionId: 'x' }));
       await expect(loadSwarmSession(dir, 'x')).rejects.toThrow(/not a liminal\.swarm-session\.v1/);

@@ -10,7 +10,12 @@ import { homedir } from 'os';
 import { join } from 'path';
 import { failureLogger } from './FailureLogger.js';
 import { patternDetector } from './PatternDetector.js';
-import { harnessMemory } from './HarnessMemory.js';
+import { harnessMemory, type AdaptationRecord } from './HarnessMemory.js';
+import {
+  localizeBoundedSelfImprovement,
+  PRESERVED_CREATIVE_DOMAINS,
+  withoutLearnedAdaptations,
+} from '../runtime-core/RepoIndexLite.js';
 import type { LLMSession } from './agent/LLMModeAgent.js';
 import { Status } from '../types/status.js';
 import { Logger } from '../utils/Logger.js';
@@ -115,8 +120,17 @@ export function prependLearnedToDescription(description: string, learnedSection:
   return `${learnedSection.trim()}\n\n${description}`;
 }
 
-/** Load up to N recent adaptation guidance lines (with `[adaptation:<id>]` when id known). */
-export function loadLearnedGuidanceLines(limit: number = MAX_LEARNED_LINES): string[] {
+// Use the named medium when available: several generators share one repo profile.
+// Split identifiers such as SVGGenerator before matching the canonical names.
+function guidanceScopes(description: string, error = ''): string[] {
+  const text = `${withoutLearnedAdaptations(description)} ${error}`.replace(/([A-Z])([A-Z][a-z])/g, '$1 $2');
+  const words = new Set(text.toLowerCase().match(/[a-z0-9]+(?:\.js)?/g));
+  const media = PRESERVED_CREATIVE_DOMAINS.filter(name => words.has(name.toLowerCase()));
+  return media.length ? media : [localizeBoundedSelfImprovement(description).domain];
+}
+
+/** Load up to N recent guidance lines, scoped to the request when provided. */
+export function loadLearnedGuidanceLines(limit: number = MAX_LEARNED_LINES, request?: string): string[] {
   try {
     let adaptations = harnessMemory.getAdaptations();
     // Short-lived rotation/CLI may never call initialize(); fall back to on-disk memory.
@@ -126,15 +140,21 @@ export function loadLearnedGuidanceLines(limit: number = MAX_LEARNED_LINES): str
       const memoryFile = join(homedir(), '.sinter', 'memory', 'harness-memory.json');
       if (existsSync(memoryFile)) {
         const raw = JSON.parse(readFileSync(memoryFile, 'utf8')) as {
-          adaptations?: Array<{ id?: string; description?: string }>;
+          adaptations?: AdaptationRecord[];
         };
-        adaptations = Array.isArray(raw.adaptations) ? raw.adaptations as typeof adaptations : [];
+        adaptations = Array.isArray(raw.adaptations) ? raw.adaptations : [];
       }
     }
-    // Prefer recent first (array is append-ordered); over-fetch then dedupe in format step.
+    // Filter before the line limit so unrelated recent failures cannot bury a relevant lesson.
+    const scopes = request === undefined ? undefined : guidanceScopes(request);
     const seen = new Set<string>();
     const lines: string[] = [];
-    for (const a of adaptations.slice(-Math.max(limit * 6, 12)).reverse()) {
+    for (let i = adaptations.length - 1; i >= 0 && lines.length < limit; i--) {
+      const a = adaptations[i];
+      // Older failure records only carry the error in their description.
+      const applicable = a.taskScopes ?? (a.patternName === 'self-improve-failure'
+        ? guidanceScopes(a.description) : undefined);
+      if (scopes && applicable && !applicable.some(scope => scopes.includes(scope))) continue;
       const line = formatAdaptationGuidanceLine(
         { id: a.id, description: a.description },
         { provenance: 'harness-memory' },
@@ -144,7 +164,6 @@ export function loadLearnedGuidanceLines(limit: number = MAX_LEARNED_LINES): str
       if (seen.has(key)) continue;
       seen.add(key);
       lines.push(line);
-      if (lines.length >= limit) break;
     }
     return lines;
   } catch (err) {
@@ -176,7 +195,8 @@ export function identityOracleContainsAdaptationId(
 
 /** Apply learned guidance to a task description for the next self-improve/diagnose pass. */
 export function withLearnedGuidance(description: string): string {
-  return prependLearnedToDescription(description, formatLearnedGuidanceSection(loadLearnedGuidanceLines()));
+  const lines = loadLearnedGuidanceLines(MAX_LEARNED_LINES, description);
+  return prependLearnedToDescription(description, formatLearnedGuidanceSection(lines));
 }
 
 /**
@@ -253,6 +273,7 @@ export async function recordSelfImproveOutcome(
       : 'harness-self-improve';
     const failed = isFailureStatus(String(session.status));
 
+    const taskScopes = guidanceScopes(ctx.description, session.lastPlanError);
     if (failed) {
       const error = session.lastPlanError
         || `Self-improve failed (status=${session.status}, steps=${session.stepCount ?? '?'})`;
@@ -299,6 +320,7 @@ export async function recordSelfImproveOutcome(
         }
         harnessMemory.recordPatternOccurrence(pattern.name, domain);
         const id = harnessMemory.recordAdaptation({
+          taskScopes,
           patternName: pattern.name,
           patternSeverity: pattern.severity ?? 'medium',
           fixType: 'manual',
@@ -309,6 +331,7 @@ export async function recordSelfImproveOutcome(
       }
       if (patterns.length === 0) {
         const id = harnessMemory.recordAdaptation({
+          taskScopes,
           patternName: 'self-improve-failure',
           patternSeverity: 'medium',
           fixType: 'manual',
@@ -329,6 +352,7 @@ export async function recordSelfImproveOutcome(
       });
       if (typeof session.diagnosePlan === 'string' && session.diagnosePlan.length >= 200) {
         const id = harnessMemory.recordAdaptation({
+          taskScopes,
           patternName: 'diagnose-plan-delivered',
           patternSeverity: 'low',
           fixType: 'manual',

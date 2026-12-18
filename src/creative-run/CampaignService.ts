@@ -379,11 +379,6 @@ export class CampaignService {
       expiresAt: new Date((this.options.now?.() ?? new Date()).getTime()
         + (this.options.reservationLifetimeMs ?? 86_400_000)).toISOString() });
     const reservation = assertHostCampaignFundingAdmission(hostAdmission);
-    const releaseFreshReservation = async (): Promise<void> => {
-      if (!existing) {
-        await this.fundingAuthority?.releaseUnused(reservation).catch(() => undefined);
-      }
-    };
     try {
       this.authorityBoundary.assertReservation(reservation);
       const admittedStages = plan.stages.filter(stage => allowedStageIds.includes(stage.id));
@@ -397,7 +392,14 @@ export class CampaignService {
         { ...request, requestKey }, manifest, plan, feasibility, hostAdmission,
       );
     } catch (error) {
-      await releaseFreshReservation();
+      if (!existing) {
+        try {
+          await this.fundingAuthority.releaseUnused(reservation);
+        } catch (cleanup) {
+          throw new AggregateError([error, cleanup],
+            'Campaign start failed and unused funding could not be released', { cause: error });
+        }
+      }
       throw error;
     }
   }

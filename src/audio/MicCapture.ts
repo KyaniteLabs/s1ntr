@@ -77,12 +77,13 @@ export async function captureMicAudio(): Promise<Float32Array> {
 
   return new Promise<Float32Array>((resolve, reject) => {
     let stoppedByUser = false;
+    const alreadyFlowing = process.stdin.readableFlowing === true;
     let killTimer: NodeJS.Timeout | undefined;
     const cleanup = () => {
       clearTimeout(timeoutId);
       if (killTimer) clearTimeout(killTimer);
       process.stdin.removeListener('data', onEnter);
-      if (typeof process.stdin.pause === 'function') process.stdin.pause();
+      if (!alreadyFlowing && process.stdin.listenerCount('data') === 0) process.stdin.pause();
     };
 
     // 5-second grace period before SIGKILL
@@ -94,12 +95,16 @@ export async function captureMicAudio(): Promise<Float32Array> {
       }
     };
 
+    const stopRecorder = () => {
+      killTimer = setTimeout(killWithSigkill, GRACE_PERIOD_MS);
+      killTimer.unref?.();
+      ffmpegProcess.kill('SIGTERM');
+    };
+
     // 60-second recording timeout
     const timeoutId = setTimeout(() => {
       cleanup();
-      ffmpegProcess.kill('SIGTERM');
-      killTimer = setTimeout(killWithSigkill, GRACE_PERIOD_MS);
-      killTimer.unref?.();
+      stopRecorder();
       reject(new Error('Microphone recording timed out after 60 seconds'));
     }, 60_000);
 
@@ -109,18 +114,19 @@ export async function captureMicAudio(): Promise<Float32Array> {
       if (str.includes('\n') || str.includes('\r')) {
         stoppedByUser = true;
         process.stdin.removeListener('data', onEnter);
-        ffmpegProcess.kill('SIGTERM');
-        // SIGKILL fallback after 5s if ffmpeg doesn't exit cleanly
-        killTimer = setTimeout(killWithSigkill, GRACE_PERIOD_MS);
-        killTimer.unref?.();
+        stopRecorder();
       }
     };
 
     process.stdin.on('data', onEnter);
 
-    ffmpegProcess.on('close', (code: number | null) => {
+    ffmpegProcess.on('close', (code: number | null, signal: NodeJS.Signals | null) => {
       cleanup();
       try {
+        if (code === null && (!stoppedByUser || (signal && signal !== 'SIGTERM' && signal !== 'SIGKILL'))) {
+          reject(new Error(`ffmpeg terminated unexpectedly${signal ? ' (' + signal + ')' : ''}`));
+          return;
+        }
         if (code === null || code === 0 || (stoppedByUser && code === 255)) {
           const audio = pcmToFloat32(Buffer.concat(chunks));
           resolve(audio);

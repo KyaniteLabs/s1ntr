@@ -85,6 +85,30 @@ describe('GoldenSuiteRunner', () => {
       expect(result.caseResults[1].passed).toBe(true);
     });
 
+    it('applies the inclusive upper limit and reports overages to progress and aggregate', async () => {
+      const flags: boolean[] = [];
+      const runner = new GoldenSuiteRunner({ onCaseComplete: (_, passed) => flags.push(passed) });
+      (runner as any).fabric = createMockFabricRunner(0.8);
+      const suite = makeSuite([{ id: 'exact', minScore: 0.5 }, { id: 'over', minScore: 0.5 }]);
+      suite.cases[0].maxScore = 0.8;
+      suite.cases[1].maxScore = 0.7;
+      const result = await runner.run(suite, withCandidates(suite));
+      expect(result.aggregate).toMatchObject({ passed: 1, failed: 1, suitePassed: false });
+      expect(result.caseResults[1].margin).toBe(-0.1);
+      expect(flags).toEqual([true, false]);
+    });
+
+    it.each([[0.1, 'consensus'], [0.9, 'major-divergence']] as const)(
+      'refuses to certify untrusted scores (%s, %s)', async (confidence, agreement) => {
+        const runner = new GoldenSuiteRunner();
+        const mock = await createMockFabricRunner(0.8).evaluate();
+        Object.assign(mock.judgment.confidence, { confidence, agreement });
+        (runner as any).fabric = { evaluate: async () => mock };
+        const suite = makeSuite([{ id: 'low', minScore: 0.5 }]);
+        const result = await runner.run(suite, withCandidates(suite));
+        expect(result.aggregate.suitePassed).toBe(false);
+      });
+
     it('uses custom candidates when provided', async () => {
       const runner = new GoldenSuiteRunner();
       (runner as any).fabric = createMockFabricRunner(0.9);

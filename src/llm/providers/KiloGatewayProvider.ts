@@ -22,7 +22,7 @@ import { BaseProvider, mapNativeFinishReason, usesMaxCompletionTokens } from './
 import { CapabilityRegistry } from '../CapabilityRegistry.js';
 import { TIMEOUT_DEFAULT_MS } from '../../constants/limits.js';
 import { extractOpenRouterThinking } from '../ThinkingNormalizer.js';
-import { parseOpenAIStream } from '../StreamParser.js';
+import { parseOpenAIStream, streamLines } from '../StreamParser.js';
 import { createLLMHttpError, isTransientNetworkError, LLMError } from '../errors.js';
 
 function buildOpenAIUserContent(req: ProviderRequest): unknown {
@@ -71,47 +71,49 @@ function normalizeKiloContent(content: unknown): string {
 export async function collectKiloStream(response: Response): Promise<Record<string, unknown>> {
   const type = response.headers?.get?.('content-type') || '';
   if (!type.includes('text/event-stream') || !response.body) return await response.json() as Record<string, unknown>;
-  const decoder = new TextDecoder();
-  const reader = response.body.getReader();
-  let buffer = '';
+  let sawDone = false;
   let content = '';
   let reasoning = '';
   let finishReason: string | undefined;
   let usage: unknown;
   let model: unknown;
-  let error: unknown;
-  const take = (line: string): void => {
+  for await (const line of streamLines(response.body)) {
     const trimmed = line.trim();
-    if (!trimmed.startsWith('data:')) return;
+    if (!trimmed.startsWith('data:')) continue;
     const payload = trimmed.slice(5).trim();
-    if (!payload || payload === '[DONE]') return;
+    if (!payload) continue;
+    if (payload === '[DONE]') {
+      sawDone = true;
+      break;
+    }
     let chunk: Record<string, unknown>;
-    try { chunk = JSON.parse(payload) as Record<string, unknown>; } catch { return; }
-    if (chunk.error) error = chunk.error;
+    try {
+      chunk = JSON.parse(payload) as Record<string, unknown>;
+    } catch {
+      throw new Error('Kilo stream: malformed JSON frame');
+    }
+    if (chunk.error) {
+      const detail = chunk.error as { message?: string };
+      throw new Error(detail.message ?? 'Kilo gateway stream error');
+    }
     if (chunk.model) model = chunk.model;
     if (chunk.usage) usage = chunk.usage;
     const choice = (chunk.choices as Array<{ delta?: { content?: unknown; reasoning?: unknown; reasoning_content?: unknown }; finish_reason?: string | null }> | undefined)?.[0];
-    if (!choice) return;
+    if (!choice) continue;
     if (typeof choice.delta?.content === 'string') content += choice.delta.content;
     const r = choice.delta?.reasoning ?? choice.delta?.reasoning_content;
     if (typeof r === 'string') reasoning += r;
     if (choice.finish_reason) finishReason = choice.finish_reason;
-  };
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    buffer += decoder.decode(value, { stream: true });
-    const lines = buffer.split('\n');
-    buffer = lines.pop() ?? '';
-    for (const line of lines) take(line);
   }
-  take(buffer);
+  if (!sawDone && !finishReason) throw new Error('Kilo stream-truncated: upstream closed before completion');
+  if (finishReason === 'error' || finishReason === 'content_filter' || finishReason === 'refusal') {
+    throw new Error('Kilo stream halted: ' + finishReason);
+  }
   const message: Record<string, unknown> = { content };
   if (reasoning) message.reasoning = reasoning;
   const data: Record<string, unknown> = { choices: [{ message, finish_reason: finishReason }] };
   if (usage) data.usage = usage;
   if (model) data.model = model;
-  if (error) data.error = error;
   return data;
 }
 
@@ -125,7 +127,7 @@ function summarizeKiloResponse(data: unknown): string {
   const contentKind = Array.isArray(rawContent) ? 'array' : typeof rawContent;
   const finishReason = typeof choice?.finish_reason === 'string' ? choice.finish_reason : 'unknown';
   const error = typeof record.error === 'object' ? JSON.stringify(record.error).slice(0, 200) : '';
-  return `choices=${choices.length}, finish_reason=${finishReason}, content_kind=${contentKind}, error_field=${error || 'none'}, snippet=${JSON.stringify(rawContent).slice(0, 200)}`;
+  return `choices=${choices.length}, finish_reason=${finishReason}, content_kind=${contentKind}, error_field=${error || 'none'}, snippet=${(JSON.stringify(rawContent) ?? '').slice(0, 200)}`;
 }
 
 export class KiloGatewayProvider extends BaseProvider {

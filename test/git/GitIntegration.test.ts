@@ -136,6 +136,8 @@ describe('GitIntegration', () => {
       mockCurrentBranch.mockResolvedValue('main');
       mockStatus.mockResolvedValue(ok({ isClean: () => false }));
       mockStash.mockResolvedValue(undefined);
+      mockStashListFull.mockImplementation(async () =>
+        [{ hash: 'mine', message: mockStash.mock.calls.at(-1)?.[0] }]);
       mockCheckoutBranch.mockResolvedValue({ name: 'liminal/x' });
       mockLog.mockResolvedValue([]);
 
@@ -292,11 +294,42 @@ describe('GitIntegration', () => {
       expect(mockStashPop).not.toHaveBeenCalled();
     });
 
+    it('does not pop a newer unrelated stash and never drops a previous run’s work', async () => {
+      mockIsRepo.mockResolvedValue(true);
+      mockCurrentBranch.mockResolvedValue('main');
+      mockStatus.mockResolvedValue(ok({ isClean: () => false }));
+      mockStashListFull.mockImplementation(async () =>
+        [{ hash: 'mine', message: mockStash.mock.calls.at(-1)?.[0] }]);
+      await integration.startRun('dirty-run');
+      mockStashListFull.mockResolvedValue([
+        { hash: 'someone-else', message: 'unrelated' },
+        { hash: 'mine', message: mockStash.mock.calls.at(-1)?.[0] },
+        { hash: 'historical', message: 'agent:abc:stash before run earlier' },
+      ]);
+      mockStatus.mockResolvedValue(ok({ isClean: () => true }));
+      await integration.endRun('done', 'abc');
+      expect(mockStashPop).toHaveBeenCalledWith('stash@{1}');
+      expect(mockStashDrop).not.toHaveBeenCalled();
+    });
+
+    it('restores this run’s stash if branch creation fails', async () => {
+      mockIsRepo.mockResolvedValue(true);
+      mockCurrentBranch.mockResolvedValue('main');
+      mockStatus.mockResolvedValue(ok({ isClean: () => false }));
+      mockStashListFull.mockImplementation(async () =>
+        [{ hash: 'mine', message: mockStash.mock.calls.at(-1)?.[0] }]);
+      mockCheckoutBranch.mockRejectedValueOnce(new Error('branch failed'));
+      expect((await integration.startRun('failed-start')).isErr()).toBe(true);
+      expect(mockStashPop).toHaveBeenCalledWith('stash@{0}');
+    });
+
     it('pops a stash only when startRun created one for this run', async () => {
       mockIsRepo.mockResolvedValue(true);
       mockCurrentBranch.mockResolvedValue('main');
       mockStatus.mockResolvedValue(ok({ isClean: () => false }));
       mockStash.mockResolvedValue(undefined);
+      mockStashListFull.mockImplementation(async () =>
+        [{ hash: 'mine', message: mockStash.mock.calls.at(-1)?.[0] }]);
       mockCheckoutBranch.mockResolvedValue({ name: 'liminal/test' });
       mockLog.mockResolvedValue([]);
       await integration.startRun('dirty-run');

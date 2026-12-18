@@ -14,6 +14,7 @@ vi.mock('node:fs', () => ({
     writeFile: vi.fn().mockResolvedValue(undefined),
     readdir: vi.fn().mockResolvedValue([]),
     unlink: vi.fn().mockResolvedValue(undefined),
+    stat: vi.fn().mockResolvedValue({mtimeMs: 0}),
   },
 }));
 
@@ -272,6 +273,41 @@ describe('HarnessMemory', () => {
   });
 
   describe('save and error handling', () => {
+    it.each(['{broken', '[]', '{"episodes":42}', '{"stats":null}', '{"version":999}'])(
+      'preserves a store that cannot be safely loaded %s', async raw => {
+        const { promises: fs } = await import('node:fs');
+        const { writeFileAtomic } = await import('../../../src/utils/atomicWrite.js');
+        vi.mocked(writeFileAtomic).mockClear();
+        vi.mocked(fs).readFile.mockResolvedValueOnce(raw as never);
+        const mem = new HarnessMemory();
+        await mem.initialize();
+        mem.recordEpisode({ type: 'generation', prompt: 'new' });
+        expect((await mem.save()).isErr()).toBe(true);
+        expect(mem.hasSaveError).toBe(true);
+        await mem.shutdown();
+        expect(writeFileAtomic).not.toHaveBeenCalled();
+      });
+
+    it('flushes changes that arrive during the previous write', async () => {
+      const { writeFileAtomic } = await import('../../../src/utils/atomicWrite.js');
+      let release!: () => void;
+      let started!: () => void;
+      const ready = new Promise<void>(resolve => { started = resolve; });
+      vi.mocked(writeFileAtomic).mockImplementationOnce(() => new Promise(resolve => {
+        release = resolve;
+        started();
+      }));
+      memory.recordEpisode({ type: 'generation', prompt: 'before' });
+      const writing = memory.save();
+      await ready;
+      memory.recordEpisode({ type: 'generation', prompt: 'during' });
+      release();
+      await writing;
+      await memory.shutdown();
+      const persisted = JSON.parse(vi.mocked(writeFileAtomic).mock.calls.at(-1)![1] as string);
+      expect(persisted.episodes.map((e: {prompt: string}) => e.prompt)).toEqual(['before', 'during']);
+    });
+
     it('returns ok on successful save', async () => {
       const result = await memory.save();
       expect(result.isOk()).toBe(true);
@@ -336,6 +372,16 @@ describe('HarnessMemory', () => {
 
       expect(fs.unlink).toHaveBeenCalledTimes(1);
       expect(fs.unlink).toHaveBeenCalledWith(expect.stringMatching(/harness-memory\.json\.tmp-orphan$/));
+    });
+
+    it('leaves fresh atomic-write files alone while cleaning up abandoned writes', async () => {
+      const { promises: fs } = await import('node:fs');
+      vi.mocked(fs).readdir.mockResolvedValueOnce(['harness-memory.json.tmp-in-flight'] as never);
+      vi.mocked(fs).stat.mockResolvedValueOnce({ mtimeMs: Date.now() } as never);
+      const mem = new HarnessMemory();
+      await mem.initialize();
+      await mem.shutdown();
+      expect(fs.unlink).not.toHaveBeenCalled();
     });
 
     it('warns on cleanup failure and still loads the canonical store', async () => {

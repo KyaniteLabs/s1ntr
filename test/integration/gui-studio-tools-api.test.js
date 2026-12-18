@@ -9,13 +9,13 @@ import os from 'os';
 import fs from 'fs/promises';
 import http from 'http';
 
-const { trainFromProject, getAllCells, measure, getHistory, detect, decide, collectMarket } = vi.hoisted(() => ({
+const { trainFromProject, getAllCells, measure, getHistory, detect, plan, collectMarket } = vi.hoisted(() => ({
   trainFromProject: vi.fn(),
   getAllCells: vi.fn(() => []),
   measure: vi.fn(() => ({ healthScore: 0.62, healthLevel: 'fair', archiveSize: 41, nicheOccupancy: 0.55 })),
   getHistory: vi.fn(() => []),
   detect: vi.fn(() => ({ isStagnant: false, severity: 0 })),
-  decide: vi.fn(() => []),
+  plan: vi.fn(() => []),
   collectMarket: vi.fn(() => ({
     ownerReleaseReady: false,
     conjuncts: [{ id: 'quality-gates', passed: false, failures: ['missing CI'] }],
@@ -31,13 +31,13 @@ vi.mock('../../dist/fs/index.js', () => ({
 }));
 vi.mock('../../dist/fs/projectRoot.js', () => ({ resolveSinterProjectRoot: () => '/tmp/sinter-proj' }));
 vi.mock('../../dist/autonomy/GardenPolicy.js', () => ({
-  GardenPolicy: class { decide = decide; getHealthMonitor() { return { measure, getHistory }; } },
+  GardenPolicy: class { plan = plan; recordCycle = measure; getHealthMonitor() { return { measure, getHistory }; } },
 }));
 vi.mock('../../dist/autonomy/StagnationDetector.js', () => ({
   StagnationDetector: class { detect = detect; },
 }));
 vi.mock('../../dist/emergence/index.js', () => ({
-  EmergenceHooks: class { getArchive() { return { getAllCells }; } },
+  EmergenceHooks: class { hydrateArchive = getAllCells; getArchive() { return { getAllCells }; } },
 }));
 vi.mock('../../dist/runtime-core/Wave7RepositoryReleaseTruth.js', () => ({
   collectWave7RepositoryReleaseTruth: collectMarket,
@@ -103,7 +103,8 @@ describe('GUI studio tools API', () => {
   });
 
   it('lets the background gardener evaluate its policy', async () => {
-    await vi.waitFor(() => expect(decide).toHaveBeenCalledWith(expect.any(Array), expect.any(Array)), { timeout: 3_000 });
+    await vi.waitFor(() => expect(plan).toHaveBeenCalledWith(expect.any(Array), expect.any(Array)), { timeout: 3_000 });
+    expect(measure).toHaveBeenCalledTimes(1);
   });
 
   describe('GET /api/garden', () => {

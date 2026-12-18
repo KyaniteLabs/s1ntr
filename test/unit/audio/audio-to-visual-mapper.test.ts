@@ -84,3 +84,10 @@ describe('AudioToVisualMapper', () => {
     expect(['smooth', 'pulsing', 'chaotic']).toContain(result.motion.rhythm);
   });
 });
+
+it('preserves supported tempo evidence and omits it on silence', () => {
+  const rms = Array.from({ length: 500 }, (_, i) => i % 40 === 0 ? 1 : 0);
+  const result = mapToVisualParams(makeFeatures(), null, makeTimbre(), rms);
+  expect(result.composition.tempo).toMatchObject({ bpm: 150, confidence: 1 });
+  expect(mapToVisualParams(makeFeatures(), null, makeTimbre(), rms.map(() => 0)).composition.tempo).toBeUndefined();
+});

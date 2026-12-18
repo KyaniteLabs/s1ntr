@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import { describe, expect, it } from 'vitest';
 import { JSDOM, VirtualConsole } from 'jsdom';
 import { GenericWrapper } from '../../../src/core/wrappers/GenericWrapper';
@@ -82,3 +83,14 @@ describe('one music runtime for viewer and judge (#1732)', () => {
     dom.window.close();
   });
 });
+
+it('ships both audio scripts without private tsx helpers in the browser', () => {
+  const serialized = execFileSync(process.execPath, ['--import', 'tsx', '-e', `
+    Promise.all([import('./src/core/wrappers/musicRuntime.ts'), import('./src/render/HeadlessRenderer.ts')])
+      .then(([runtime, renderer]) => process.stdout.write(JSON.stringify([
+        runtime.musicRuntimeScript(), renderer.audioCapturePageInit.toString(),
+      ])));
+  `], { encoding: 'utf8', timeout: 60_000 });
+  const scripts = JSON.parse(serialized) as string[];
+  expect(scripts.map(text => text.includes('__name('))).toEqual([false, false]);
+}, 70_000);

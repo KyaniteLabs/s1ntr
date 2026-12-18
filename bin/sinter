@@ -2999,6 +2999,7 @@ if (cmd === 'generate' || cmd === 'gen' || cmd === 'g' || (flags.prompt && (!cmd
         log: (l) => console.log('♻️  ' + l), verifyResumedCreates: true,
         generateOne: async ({ prompt: loopPrompt, outputRoot: loopRoot, attemptId, providerCallsMaximum, replayOnly, onRetryUnknown }) => {
           const g = await runProductionCliGenerate({ prompt: loopPrompt, domain: detectedDomain || 'p5', outputRoot: loopRoot,
+            fitDurationSec: reverseBrief?.provenance.durationSec ?? undefined,
             mediumDecision: decideGenerateMedium({ domain: detectedDomain || 'p5', forced: Boolean(flags.domain), detected: flags.domain ? undefined : detectedDomain }),
             fragmentSpec: svgFragmentSpec, maxTransportAttempts: providerCallsMaximum, adoptReplayedArtifacts: true, replayOnly, onRetryUnknown,
             attemptId,
@@ -3027,6 +3028,7 @@ if (cmd === 'generate' || cmd === 'gen' || cmd === 'g' || (flags.prompt && (!cmd
       console.log(`⭐ Best loop: r${run.bestLoop}`);
     } else {
     governed = await runProductionCliGenerate({ prompt: generationPrompt,
+      fitDurationSec: reverseBrief?.provenance.durationSec ?? undefined,
       domain: detectedDomain || 'p5', outputRoot: path.resolve(outDir),
       mediumDecision: decideGenerateMedium({ domain: detectedDomain || 'p5',
         forced: Boolean(flags.domain), detected: flags.domain ? undefined : detectedDomain }),
@@ -3085,6 +3087,7 @@ if (cmd === 'generate' || cmd === 'gen' || cmd === 'g' || (flags.prompt && (!cmd
             }
             console.log('🔁 Fit check missed; revising once with the measured critique...');
             return runProductionCliGenerate({ prompt: generationPrompt + '\n\n' + critique,
+              fitDurationSec: reverseBrief?.provenance.durationSec ?? undefined,
               domain: detectedDomain, outputRoot: path.resolve(outDir), fragmentSpec: null,
               maxTransportAttempts: cap, retryUnknownOutcome: false,
               ...(flags.teach ? { teachScope: flags.teach } : {}) });
@@ -5492,6 +5495,8 @@ else if (cmd === 'preferences' || (cmd === 'taste' && cmdArgs[0] === 'train')) {
         console.log(`  Pair count: ${summary.weights.pairCount}`);
         console.log(`  Training agreement: ${(summary.weights.trainingAgreement * 100).toFixed(1)}%`);
         console.log(`  Held-out evaluation: ${summary.heldOutStatus ?? 'unavailable'} (${summary.weights.heldOutPairCount ?? 0} pairs)`);
+        console.log(`  Held-out human preferences: ${summary.weights.heldOutHuman?.pairCount ?? 0} pairs`);
+        console.log(`  Held-out score gaps: ${summary.weights.heldOutPseudo?.pairCount ?? 0} pairs`);
         console.log(`  Quality weight: ${summary.weights.qualityWeight.toFixed(3)}`);
         console.log(`  Axis weights: ${summary.weights.axisWeights.map((w, i) => `[${i}]${w.toFixed(3)}`).join(' ')}`);
         console.log('');
@@ -6325,7 +6330,7 @@ else if (cmd === 'garden' && cmdArgs[0] === 'start') {
   try {
     const { TasteLearningService } = await import('../dist/learning/TasteLearningService.js');
     const weights = new TasteLearningService(sinterFs).loadLatestModel();
-    if (weights) { gardener.loadTasteModel(weights); console.log('  taste model: loaded — replay bias ACTIVE'); }
+    if (weights && gardener.loadTasteModel(weights)) console.log('  taste model: loaded — replay bias ACTIVE');
     else { console.log('  taste model: none persisted yet — replay bias inactive'); }
   } catch (err) {
     console.log(`  taste model: hydration unavailable (${err?.message ?? err})`);
@@ -6432,7 +6437,7 @@ else if (cmd === 'garden' && cmdArgs[0] === 'tend') {
     try {
       const { TasteLearningService } = await import('../dist/learning/TasteLearningService.js');
       const weights = new TasteLearningService(sinterFs).loadLatestModel();
-      if (weights) { gardener.loadTasteModel(weights); console.log('  taste model: loaded — replay bias ACTIVE'); }
+      if (weights && gardener.loadTasteModel(weights)) console.log('  taste model: loaded — replay bias ACTIVE');
       else { console.log('  taste model: none persisted yet — replay bias inactive'); }
     } catch (err) {
       console.log(`  taste model: hydration unavailable (${err?.message ?? err})`);

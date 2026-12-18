@@ -185,3 +185,18 @@ describe('TasteModelTrainer', () => {
     expect(weights.axisWeights.every(Number.isFinite)).toBe(true);
   });
 });
+
+it('uses the first usable width and rejects holes on either side before an update', () => {
+  const good = makePair([0.9, 0.1], 0.9, [0.1, 0.9], 0.1);
+  const invalid = [
+    makePair([], 1, [], 0),
+    makePair([0.8], 1, [0.1, 0.9], 0),
+    makePair(Array(2), 1, [0.1, 0.9], 0),
+    makePair([0.9, 0.1], 1, Array(2), 0),
+  ];
+  const trainer = new TasteModelTrainer();
+  for (const pairs of [[...invalid, good], [good, ...invalid]]) {
+    const result = trainer.train(pairs);
+    expect(result).toMatchObject({ pairCount: 1, rejectedPairCount: 4, axisWeights: trainer.train([good]).axisWeights });
+  }
+});

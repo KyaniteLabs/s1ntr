@@ -42,6 +42,8 @@ export const CREATIVE_DOMAIN_GAUNTLET_DOMAINS: readonly CreativeDomainGauntletDo
   { id: 'html', label: 'HTML', prompt: 'create an interactive HTML web page', implementationFiles: ['src/generators/html/HTMLWebGenerator.ts'], verification: 'HTMLWebGenerator|html' },
   { id: 'dataviz', label: 'DataViz', prompt: 'create a D3 data visualization', implementationFiles: ['src/generators/dataviz/DataVizGenerator.ts'], verification: 'DataVizGenerator|dataviz' },
   { id: 'nbe', label: 'NBE', prompt: 'create a neural bloom engine render', implementationFiles: ['src/generators/nbe/NbeGenerator.ts'], verification: 'NbeGenerator|nbe' },
+  { id: 'blender', label: 'Blender', prompt: 'create a Blender still with bpy', implementationFiles: ['src/generators/blender/BlenderGenerator.ts'], verification: 'BlenderGenerator|blender' },
+  { id: 'custom', label: 'Custom', prompt: 'invent a medium for immersive light', implementationFiles: ['src/generators/custom/CustomGenerator.ts'], verification: 'CustomGenerator|custom' },
 ] as const;
 
 export function runCreativeDomainGauntlet(repoRoot = process.cwd()): CreativeDomainGauntletResult {

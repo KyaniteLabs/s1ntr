@@ -161,6 +161,22 @@ describe('PromptHistory', () => {
   // Error paths / edge cases
   // ---------------------------------------------------------------------------
   describe('error paths', () => {
+    it.each(['{bad', '{"recent":[],"favorites":false}'])('preserves an unreadable file on mutation %s', async input => {
+      await fs.writeFile(HISTORY_FILE, input);
+      await expect(history.add('new')).rejects.toThrow('Failed to save prompt history');
+      await expect(history.addFavorite('new')).rejects.toThrow('Failed to save prompt history');
+      await expect(history.removeFavorite('new')).rejects.toThrow('Failed to save prompt history');
+      expect(await fs.readFile(HISTORY_FILE, 'utf8')).toEqual(input);
+    });
+
+    it('preserves concurrent recents and favorites across instances', async () => {
+      const other = new PromptHistory(HISTORY_FILE);
+      const prompts = Array.from({ length: 8 }, (_, i) => 'prompt ' + i);
+      await Promise.all(prompts.flatMap(prompt => [history.add(prompt), other.addFavorite(prompt)]));
+      expect((await history.getRecent()).sort()).toEqual(prompts);
+      expect((await other.getFavorites()).sort()).toEqual(prompts);
+    });
+
     it('handles corrupted JSON file gracefully (returns defaults)', async () => {
       await fs.writeFile(HISTORY_FILE, '{ bad json');
 

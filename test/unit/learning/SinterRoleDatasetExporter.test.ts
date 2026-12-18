@@ -81,7 +81,7 @@ describe('SinterRoleDatasetExporter', () => {
     expect(evaluatorRows).toContain('quality_score');
     expect(evaluatorRows).toContain('routing_quality_score');
     expect(evaluatorRows).toContain('rescore_quality_score');
-    expect(evaluatorRows).toContain('draw a field again');
+    expect(evaluatorRows).not.toContain('draw a field again');
     expect(evaluatorRows).toContain('score_band');
     expect(evaluatorRows).not.toContain('function setup');
   });
@@ -123,4 +123,55 @@ describe('SinterRoleDatasetExporter', () => {
     const evaluatorRows = readFileSync(join(out, 'bundles', 'evaluator_system_quality_v0.jsonl'), 'utf8');
     expect(evaluatorRows).toContain('<svg></svg>');
   });
+});
+
+it('reports only emitted examples and never treats empty bundles, sessions or inferred scores as human training evidence', async () => {
+  const root = makeTempDir();
+  const repoRoot = join(root, 'repo');
+  const sinterHome = join(root, 'home');
+  const outputDir = join(root, 'out');
+  const ref = (name: string) => writeJson(join(repoRoot, '.sinter/refs/preference', name + '.json'),
+    { kind: 'preference-event', hash: 'a'.repeat(64), uri: 'sinter://artifact/hash' });
+  ref('session/first');
+  ref('sample/score-gap');
+  ref('art/pin');
+  writeJsonl(join(sinterHome, 'preferences', 'events.jsonl'), Array.from({ length: 101 }, () => ({ action: 'pin' })));
+  for (let index = 0; index < 3; index++) writeJson(join(sinterHome, 'failures', index + '.json'), { id: index, errorType: 'timeout' });
+  const manifest = await exportSinterRoleDatasets({ repoRoot, sinterHome, outputDir, maxDiagnosticRows: 1 });
+  for (const bundle of manifest.bundles.filter(b => b.outputJsonl)) {
+    const actualRows = readFileSync(join(outputDir, bundle.outputJsonl!), 'utf8').split('\n').filter(Boolean);
+    expect(bundle.rowCountEstimate).toBe(actualRows.length);
+    if (!actualRows.length) expect(bundle.trainability).toBe('capture_first');
+  }
+  expect(manifest.bundles.find(b => b.id === 'simon_preference_v0')).toMatchObject({ rowCountEstimate: 1, trainability: 'capture_first' });
+  expect(manifest.sourceSummaries.preferences.records).toBe(101);
+  expect(manifest.sourceSummaries.failures.records).toBe(3);
+});
+
+it('preserves rescore evidence through preparation with prompt text explicitly enabled', async () => {
+  const { createCreativeLabelAdmission } = await import('../../../src/learning/CreativeLabelAdmission.js');
+  const { prepareEvaluatorDataset } = await import('../../../src/learning/SinterEvaluatorDatasetPreparer.js');
+  const repoRoot = makeTempDir();
+  const outputDir = join(repoRoot, 'out');
+  const artifactDigest = 'a'.repeat(64);
+  const creativeLabel = createCreativeLabelAdmission({
+    trustKind: 'universal-criterion', allowedUses: ['evaluator-training'],
+    artifactDigest, evidenceDigest: 'b'.repeat(64), decisionDigest: 'c'.repeat(64),
+    rendered: true, identityValid: true, digestMatched: true, degraded: false,
+  });
+  writeJsonl(join(repoRoot, 'docs/validation/rescore/rows.jsonl'), [
+    { id: 'one', domain: 'svg', prompt: 'dots', fresh: 0.8, artifactDigest, creativeLabel },
+    { id: 'two', domain: 'svg', fresh: 0.8, creativeLabel },
+  ]);
+  await exportSinterRoleDatasets({ repoRoot, sinterHome: join(repoRoot, 'home'), outputDir, includeArtifactText: true });
+  const prepared = await prepareEvaluatorDataset({ roleExportDir: outputDir, outputDir });
+  expect(prepared.counts.primaryIncluded).toBe(1);
+  expect(prepared.quarantineReasons.creative_label_artifact_digest_mismatch).toBe(1);
+  expect(readFileSync(join(outputDir, 'primary-train.jsonl'), 'utf8')).toContain('dots');
+});
+
+it('surfaces a real I/O failure instead of silently reporting empty input', async () => {
+  const repoRoot = makeTempDir();
+  mkdirSync(join(repoRoot, 'archive/quality_archive.json'), { recursive: true });
+  await expect(exportSinterRoleDatasets({ repoRoot, sinterHome: repoRoot })).rejects.toMatchObject({ code: 'EISDIR' });
 });

@@ -135,6 +135,13 @@ export function buildSeatArgv(seat, brain, { wave = '2', outDir, maxTasks = null
   return { argv, model: t.model, brain, label: `${seat}-${brain.toLowerCase()}-${t.model.replace(/\//g, '_')}` };
 }
 
+/** The published planning configuration is never a live seat grant. */
+export function assertRunMode(freeze, dryResolve) {
+  if (freeze.offlineOnly && !dryResolve) {
+    throw new Error('This configuration is offline-only. Use --dry-resolve or supply an approved --freeze file.');
+  }
+}
+
 /** Hard kill-switch — any of 0/false/off/no (case-insensitive). */
 export function isWaveSpendKilled(env = process.env) {
   const raw = env.LIMINAL_WAVE_SPEND;
@@ -604,6 +611,7 @@ async function main() {
     args.freezePath,
     args.wave,
   );
+  assertRunMode(freeze, args.dryResolve);
   const tip = resolveGitTip();
   const freezeHash = hashFreezeFile(args.freezePath);
 

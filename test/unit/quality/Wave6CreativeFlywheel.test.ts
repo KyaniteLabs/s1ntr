@@ -436,5 +436,11 @@ describe('Wave 6 frozen contract', () => {
       lane: 'p5-tone',
       ledger,
     })).rejects.toThrow('artifact digest mismatch');
+    await fs.unlink(artifactPath);
+    await expect(resumeWave6Lineage({
+      lineageId: 'studio-1',
+      lane: 'p5-tone',
+      ledger,
+    })).rejects.toMatchObject({ message: expect.stringContaining('cannot read artifact'), cause: { code: 'ENOENT' } });
   });
 });

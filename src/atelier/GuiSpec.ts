@@ -50,7 +50,16 @@ export interface ElementCritique {
   readonly vendor: string;
 }
 
+export interface EnsembleFailure {
+  readonly eye: string;
+  readonly stage: 'critique' | 'probe' | 'pairwise';
+  readonly attempts: number;
+  readonly control?: string;
+}
+
 export interface EnsembleVerdict {
+  /** Exhausted calls are distinct from actual negative answers. */
+  readonly failures?: readonly EnsembleFailure[];
   readonly critiques: readonly ElementCritique[];
   readonly pairwiseWinsIncumbent: boolean | null;
   readonly probesPassed: number;

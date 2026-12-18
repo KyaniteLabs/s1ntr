@@ -28,6 +28,7 @@ export class HydraGenerator extends TierBasedGenerator {
       'Use hydra-synth 1.3 runtime-safe method names: saturate(), brightness(), kaleid().',
       'Never use saturation(), feedback(), kaleidoscope(), colorShift(), post(), screen(), output(), s0 chains, s0.osc()/s0.noise(), initFBOTriangle(), chained source methods like .osc(), or chained math methods like .sin(), .cos(), .tan() (use Math.sin(time), Math.cos(time), or Math.tan(time) inside numeric callbacks only).',
       'For image-proof visibility, include explicit .color(...) or .colorama(...) on the rendered chain.',
+      'Hydra noise() returns a texture. Use .modulate(noise(3), 0.1) for spatial motion and .scale(() => 1 + Math.sin(time) * 0.1) for numeric motion.',
       'Use numeric color values like .color(0.95, 0.61, 0.62); do not pass osc(), noise(), or other sources into color().',
       'Target a MID-range overall exposure with a FULL tonal range: include both bright highlights and clear dark/shadow regions. Do NOT force every channel bright (that washes the frame white) and do NOT let the whole frame go black — aim for balanced mid-tones with real darks and lights.',
       'Use numeric transform values like .brightness(0.38); include .brightness(0.35-0.50) as a visible lift — hydra brightness() is ADDITIVE (it adds the value to every pixel), so values above ~0.55 wash the whole frame to fog. Do not pass osc(), noise(), or other sources into brightness(), saturate(), scale(), rotate(), or kaleid().',
@@ -163,6 +164,8 @@ export class HydraGenerator extends TierBasedGenerator {
         error: `Hydra image proof must keep brightness() at or below 1.0 to avoid solid overexposed renders; found brightness(${overbright})`,
       };
     }
+    const [callError] = HydraValidator.validateCalls(code);
+    if (callError) return { valid: false, error: callError };
     return { valid: true };
   }
 
@@ -547,6 +550,7 @@ export class HydraGenerator extends TierBasedGenerator {
         'Use one complete chain that combines at least two generated sources.',
         'Return a substantial 150+ character patch with at least 8 chained operations, not a tiny one-liner.',
         'Safe shape: solid(...).add(osc(...), 0.3).blend(voronoi(...), 0.35).modulate(noise(...), 0.2).color(...).contrast(...).kaleid(...).rotate(...).scale(...).brightness(0.38).out(o0); render(o0);',
+        'Use Math.sin(time) for numeric animation. Hydra noise() returns a texture and cannot enter numeric arithmetic.',
         'Use numeric arguments only inside color(), brightness(), saturate(), scale(), rotate(), and kaleid().',
         'Keep color() channels between 0.0 and 1.0 and include brightness(0.35-0.50) — brightness() is additive, higher values wash the frame to fog.',
         'No camera/screen input, no prose, no markdown, no separate unfinished source chains.',

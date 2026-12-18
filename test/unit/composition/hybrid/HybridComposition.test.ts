@@ -107,6 +107,32 @@ it('blocks outbound browser requests before judging the composition', async () =
   }
 }, 45_000);
 
+it('does not attribute missing beat delivery to an unresponsive artist layer', async () => {
+  const plan = parseHybridPlan(planJson({
+    bpm: 100, layers: [layer('kinetic', 'background')],
+    signals: [{ kind: 'beat', from: 'clock', to: 0, param: 'scale', depth: 0.5 }],
+  }));
+  // This frame paints normally, but the stage never delivers the held beat.
+  const html = '<iframe class="sinter-layer" data-layer-index="0" srcdoc="<p>Still here</p>"></iframe>';
+  const dir = path.join(outRoot, 'missing-beat');
+  const result = await judgeHybrid(html, plan, dir, { width: 320, height: 180, earlyMs: 100, lateMs: 200 });
+  expect(result.verdict).toBe('unjudged');
+  expect(result.reason).toMatch(/layer 0.*held beat/);
+  expect(result.stills).toBeUndefined();
+}, 45_000);
+
+it('reports a blocked layer as unjudged instead of scoring the browser error page', async () => {
+  const plan = parseHybridPlan(planJson({ layers: [layer('glsl', 'background')] }));
+  // The offline judge intercepts and aborts this navigation in every environment.
+  const html = '<iframe class="sinter-layer" data-layer-index="0" src="https://blocked.invalid/layer"></iframe>';
+  const dir = path.join(outRoot, 'blocked-layer');
+  const result = await judgeHybrid(html, plan, dir, { width: 320, height: 180, earlyMs: 100, lateMs: 200 });
+  expect(result.verdict).toBe('unjudged');
+  expect(result.reason).toMatch(/layer 0.*browser error page/);
+  expect(result.stills).toBeUndefined();
+  expect(existsSync(path.join(dir, 'hybrid-early.png'))).toBe(false);
+}, 45_000);
+
 describe('judge criterion: seam/coherence between layers', () => {
   it('scores a palette-clashing pair lower than a coherent pair, and names the criterion', async () => {
     const mk = (codes: string[]) => withCode(parseHybridPlan(planJson({
@@ -335,6 +361,7 @@ describe('a beat-wired layer must answer the beat in its own pixels', () => {
     const ok = await build('signal-glitch', wired(blocks(60, 60)));
     const [sig] = ok.artifacts.judgement.signals!;
     expect(sig.noise).toBeGreaterThanOrEqual(0.03);
+    expect(sig.samples).toEqual({ beat: 11, same: 11 });
     expect(sig).toMatchObject({ layer: 1, status: 'not-measurable' });
     expect(ok.artifacts.judgement.verdict).toBe('pass');
     expect(ok.artifacts.judgement.notes!.join(' ')).toContain('response not measurable');
@@ -403,5 +430,55 @@ describe('classifySignalResponse', () => {
     for (const [beat, same] of [[0.2418, 0.2416], [0.2039, 0.2021]]) {
       expect(classifySignalResponse(0, 'kinetic', around(beat).slice(0, 5), around(same)).status).toBe('not-measurable');
     }
+  });
+});
+
+it('restores a zero-sized WebGL drawing surface without a window resize event', async () => {
+  const { chromium } = await import('playwright');
+  const { launchPlaywrightChromium, sandboxOptOutArgs, SOFTWARE_WEBGL_ARGS } = await import('../../../../src/security/SandboxConfig.js');
+  const { resolveChromiumExecutablePath } = await import('../../../../src/utils/browserAssetFallbacks.js');
+  const { createCompositionJudgePage } = await import('../../../../src/composition/CompositeRenderGate.js');
+  const { GenericWrapper } = await import('../../../../src/core/wrappers/GenericWrapper.js');
+  const browser = await launchPlaywrightChromium(chromium, {
+    headless: true, executablePath: resolveChromiumExecutablePath(), args: [...sandboxOptOutArgs(), ...SOFTWARE_WEBGL_ARGS],
+  });
+  try {
+    const page = await createCompositionJudgePage(browser, 320, 180);
+    await page.setContent(GenericWrapper.wrap(RESP_GLSL, { domain: 'shader' }));
+    const dimensions = await page.evaluate(async () => {
+      const canvas = document.querySelector('canvas')!;
+      const gl = canvas.getContext('webgl')!;
+      // Reproduce an iframe initialized before the browser laid out the stage.
+      canvas.width = 0;
+      canvas.height = 0;
+      await new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+      return [canvas.width, canvas.height, ...gl.getParameter(gl.VIEWPORT)];
+    });
+    expect(dimensions).toEqual([320, 180, 0, 0, 320, 180]);
+  } finally { await browser.close(); }
+}, 30_000);
+
+describe('counterbalanced beat acquisition', () => {
+  it('requires two consistent fresh blocks after an initial transient and retains all samples', async () => {
+    const { measureBeatResponse } = await import('../../../../src/composition/hybrid/HybridComposition.js');
+    const transient = { beat: Array(5).fill(0.0634), same: [0.1, 0.1, 0.08, 0.06, 0.001, 0.002] };
+    const calm = { beat: Array(6).fill(0.0634), same: Array(5).fill(0.0028) };
+    const still = { ...calm, beat: Array(6).fill(0.002) };
+    const stable = { beat: Array(5).fill(0.0634), same: Array(6).fill(0.0028) };
+    for (const [last, status] of [[calm, 'responsive'], [still, 'deaf']] as const) {
+      const blocks = [transient, calm, stable, last];
+      const result = await measureBeatResponse(1, 'kinetic', async () => blocks.shift()!);
+      expect(result.status).toBe(status);
+      expect(result.acquisition?.length).toBe(4);
+      expect(result.acquisition?.[0].same).toEqual(transient.same);
+    }
+    const spike = { ...stable, same: [0.1, 0.0028, 0.0028, 0.0028, 0.0028, 0.0028] };
+    const retry = [spike, calm, stable, calm];
+    const recovered = await measureBeatResponse(1, 'kinetic', async () => retry.shift()!);
+    expect(recovered.status).toBe('responsive');
+    expect(recovered.acquisition).toHaveLength(4);
+    const result = await measureBeatResponse(1, 'kinetic', async () => still);
+    expect(result.status).toBe('deaf');
+    expect(result.acquisition).toHaveLength(1);
   });
 });
