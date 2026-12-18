@@ -42,7 +42,7 @@ env:
   ANTHROPIC_BASE_URL: ''
   MINIMAX_API_KEY: ''
   OLLAMA_API_KEY: ''
-  # ubuntu-latest ships Google Chrome; use it instead of downloading one.
+  # Non-render jobs use system Chrome. The test jobs select the browser paired with Playwright.
   PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH: /usr/bin/google-chrome
   PUPPETEER_EXECUTABLE_PATH: /usr/bin/google-chrome
   PUPPETEER_SKIP_DOWNLOAD: 'true'
@@ -133,6 +133,17 @@ jobs:
       - name: Build project
         timeout-minutes: 10
         run: pnpm build
+
+      # Keep the browser and the automation protocol in sync across runner upgrades.
+      - name: Install lockfile-matched Chromium
+        timeout-minutes: 5
+        run: |
+          pnpm exec playwright install --no-shell chromium
+          browser=$(node -p 'require("playwright").chromium.executablePath()')
+          test -x "$browser"
+          "$browser" --version
+          echo "PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH=$browser" >> "$GITHUB_ENV"
+          echo "PUPPETEER_EXECUTABLE_PATH=$browser" >> "$GITHUB_ENV"
 
       # GSAP is not in this tree: fetch it (sha256-pinned) into vendor/ so tests read it from disk.
       - name: Fast tests
@@ -233,6 +244,17 @@ jobs:
       - name: Build project
         timeout-minutes: 10
         run: pnpm build
+
+      # Keep the browser and the automation protocol in sync across runner upgrades.
+      - name: Install lockfile-matched Chromium
+        timeout-minutes: 5
+        run: |
+          pnpm exec playwright install --no-shell chromium
+          browser=$(node -p 'require("playwright").chromium.executablePath()')
+          test -x "$browser"
+          "$browser" --version
+          echo "PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH=$browser" >> "$GITHUB_ENV"
+          echo "PUPPETEER_EXECUTABLE_PATH=$browser" >> "$GITHUB_ENV"
 
       # Everything in vitest.config.ts SLOW_TEST_PATTERNS (organs, e2e, render,
       # browser integration, Dream pilot), split by vitest --shard.
