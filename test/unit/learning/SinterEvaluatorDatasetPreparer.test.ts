@@ -1,8 +1,8 @@
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import os, { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { prepareEvaluatorDataset } from '../../../src/learning/SinterEvaluatorDatasetPreparer.js';
 import { createHash } from 'node:crypto';
@@ -178,4 +178,92 @@ describe('SinterEvaluatorDatasetPreparer', () => {
     expect(summary.quarantineReasons.creative_label_admission_missing_or_invalid).toBe(1);
     expect(readFileSync(join(out, 'primary-train.jsonl'), 'utf8')).toBe('');
   });
+});
+
+it('rejects inconsistent sources, bucket drift, changed artifact text and changed signed scores', async () => {
+  const outputDir = makeTempDir();
+  const inputJsonl = join(outputDir, 'data.jsonl');
+  const evidence = admitted('source');
+  const signed = createCreativeLabelAdmission({
+    trustKind: 'judge-scoring', allowedUses: ['evaluator-training'],
+    artifactDigest: evidence.artifactDigest, evidenceDigest: 'b'.repeat(64), decisionDigest: 'c'.repeat(64),
+    rendered: true, identityValid: true, digestMatched: true, degraded: false,
+    trainingEvidence: { operationDigest: 'd'.repeat(64), quality: 0.4 },
+  });
+  const input = { artifact_sha256: evidence.artifactDigest };
+  const label = { kind: 'quality_score', score: 0.9, creative_label: evidence.creativeLabel };
+  writeJsonl(inputJsonl, [
+    { source: 'unknown', label: { kind: 'quality_score', score: 0.8 } },
+    { source: 'routing', label: { kind: 'rescore_quality_score', score: 0.8 } },
+    { source: 'quality_archive', input, label: { ...label, bucket: 'poor' } },
+    { source: 'quality_archive', input: { ...input, artifact_text: 'other' }, label },
+    { source: 'quality_archive', input, label: { ...label, creative_label: signed } },
+  ]);
+  const result = await prepareEvaluatorDataset({ inputJsonl, outputDir });
+  expect(result.counts.quarantined).toBe(5);
+  expect(result.quarantineReasons).toMatchObject({
+    inconsistent_label_source: 2, score_bucket_mismatch: 1, artifact_text_digest_mismatch: 1,
+    signed_training_score_mismatch: 1,
+  });
+});
+
+it('keeps one admitted record per artifact even if ids and content hashes overlap transitively', async () => {
+  const outputDir = makeTempDir();
+  const inputJsonl = join(outputDir, 'data.jsonl');
+  const rows = [['a', 'x'], ['b', 'x'], ['b', 'y'], ['c', 'y']].map(([id, content]) => {
+    const e = admitted(content);
+    return { artifact_id: id, source: 'quality_archive', input: { artifact_sha256: e.artifactDigest },
+      label: { kind: 'quality_score', score: 0.9, creative_label: e.creativeLabel } };
+  });
+  for (const order of [rows, rows.slice().reverse()]) {
+    writeJsonl(inputJsonl, order);
+    const summary = await prepareEvaluatorDataset({ outputDir, inputJsonl });
+    expect(summary.counts.primaryIncluded).toBe(1);
+    expect(JSON.parse(readFileSync(join(outputDir, 'train.jsonl'), 'utf8')).id).toBe('a');
+  }
+});
+
+it('honors zero-weight splits and rejects invalid ratios', async () => {
+  const outputDir = makeTempDir();
+  const inputJsonl = join(outputDir, 'data.jsonl');
+  writeJsonl(inputJsonl, Array.from({ length: 5 }, (_, i) => ({
+    source: 'routing', event_id: String(i), label: { kind: 'routing_quality_score', score: 0.9 },
+  })));
+  const options = { inputJsonl, outputDir };
+  const result = await prepareEvaluatorDataset({ ...options, splitRatios: { train: 1, val: 1, test: 0 } });
+  expect(result.counts.test).toBe(0);
+  const evalOnly = await prepareEvaluatorDataset({ ...options, splitRatios: { train: 0, val: 0, test: 1 } });
+  expect(evalOnly.counts.test).toBe(5);
+  for (const train of [-1, Number.NaN, Number.POSITIVE_INFINITY, 0]) {
+    await expect(prepareEvaluatorDataset({ ...options, splitRatios: { train, val: 0, test: 0 } })).rejects.toThrow(/split ratios/i);
+  }
+});
+
+it('validates a production admission in a fresh process with its own canonical host key', async () => {
+  const root = makeTempDir();
+  const key = join(root, '.sinter/authority/liminal-command-receipt.key');
+  mkdirSync(dirname(key), { recursive: true });
+  writeFileSync(key, 'e'.repeat(64));
+  const home = vi.spyOn(os, 'homedir').mockReturnValue(root);
+  try {
+    const { bootstrapProductionCreativeAdmissionSigner } = await import('../../../src/runtime-core/CreativeAdmissionAuthority.js');
+    const signer = await bootstrapProductionCreativeAdmissionSigner(key);
+    const artifactDigest = 'a'.repeat(64);
+    const signed = createCreativeLabelAdmission({
+      trustKind: 'judge-scoring', allowedUses: ['evaluator-training'],
+      artifactDigest, evidenceDigest: 'b'.repeat(64), decisionDigest: 'c'.repeat(64),
+      rendered: true, identityValid: true, digestMatched: true, degraded: false,
+      trainingEvidence: { operationDigest: 'd'.repeat(64), quality: 0.4 },
+    }, signer);
+    const inputJsonl = join(root, 'data.jsonl');
+    writeJsonl(inputJsonl, [{
+      artifact_id: 'a', source: 'quality_archive', input: { artifact_sha256: artifactDigest },
+      label: { kind: 'quality_score', score: 0.4, creative_label: signed },
+    }]);
+    vi.resetModules();
+    const fresh = await import('../../../src/learning/SinterEvaluatorDatasetPreparer.js');
+    expect((await fresh.prepareEvaluatorDataset({ inputJsonl, outputDir: root })).counts.primaryIncluded).toBe(1);
+  } finally {
+    home.mockRestore();
+  }
 });

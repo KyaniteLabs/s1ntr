@@ -159,7 +159,7 @@ describe('Liminal production effects', () => {
         rendererIdentity: 'fake/renderer',
       });
       const observation = await effects.render({ playable, domain });
-      expect(observation.audio).toMatchObject({ relevant: true, captureVersion: 2,
+      expect(observation.audio).toMatchObject({ relevant: true, captureVersion: 3,
         peakAmplitude: samples.length && samples.some(Boolean) ? 0.5 : 0,
         rmsAmplitude: samples.length && samples.some(Boolean) ? 0.395285 : 0 });
       const result = await effects.evaluate({ identity: 'fake/evaluator', domain,
@@ -185,7 +185,7 @@ describe('Liminal production effects', () => {
         render, close: vi.fn(async () => {}),
       } };
     };
-    const run = async (renderResults: Array<{ success: boolean; errors: string[] }>, replies: string[]) => {
+    const run = async (renderResults: Array<{ success: boolean; errors: string[]; audio?: unknown }>, replies: string[], domain: 'p5' | 'tone' = 'p5') => {
       const generate = vi.fn();
       for (const code of replies) generate.mockResolvedValueOnce({ success: true, code });
       const { render, renderer } = smokeRenderer(renderResults);
@@ -195,11 +195,26 @@ describe('Liminal production effects', () => {
         generatorIdentity: 'fake/generator', evaluatorIdentity: 'fake/evaluator',
         rendererIdentity: 'fake/renderer',
       });
-      const artifact = await effects.generate({ identity: 'fake/generator', domain: 'p5',
-        prompt: 'A pulsing circle', startTransport: vi.fn(async () => 1),
+      const artifact = await effects.generate({ identity: 'fake/generator', domain,
+        prompt: domain === 'tone' ? 'A pulsing note' : 'A pulsing circle', startTransport: vi.fn(async () => 1),
         failTransport: vi.fn(async () => {}) });
       return { artifact, generate, render };
     };
+
+    it.each(['clean', 'silent', 'missing', 'overloaded'])('rechecks measured audio after one repair (%s)', async state => {
+      const take = (gain: number) => ({
+        success: true, errors: [], audio: { success: true, duration: 1, sampleRate: 48000,
+          samples: Float32Array.from({ length: 48000 }, (_, i) => gain * Math.sin(i * 0.04)) },
+      });
+      const code = (level: number) => `const synth = new Tone.Synth().toDestination();\nsynth.volume.value = ${level};\nsynth.triggerAttackRelease("C4", "4n", Tone.now());`;
+      const second = state === 'missing' ? { success: true, errors: [] } :
+        take(state === 'clean' ? 0.25 : state === 'silent' ? 0 : 2);
+      const { artifact, generate } = await run([take(3.65), second], [code(9), code(-12)], 'tone');
+      expect(generate).toHaveBeenCalledTimes(2);
+      expect(generate.mock.calls[1][1]).toContain('3.65');
+      expect(artifact.source).toBe(code(state === 'clean' ? -12 : 9));
+      expect(JSON.parse(artifact.provenance).acceptedFrom).toBe(state === 'clean' ? 'runtime-repair' : 'primary');
+    });
 
     it('feeds browser errors to one repair turn and ships the clean repair', async () => {
       const { artifact, generate, render } = await run(
@@ -780,7 +795,7 @@ function draw() {
           earlyFrameSize: { width: 800, height: 600 }, lateFrameSize: { width: 800, height: 600 },
           audio } as never });
       const call = generate.mock.calls[0] as unknown[] | undefined;
-      return { result, prompt: call ? String(call[1]) : null };
+      return { result, prompt: call ? String(call[1]) : null, system: call ? String(call[0]) : null };
     }
 
     it('judges a music piece from its source and measured audio, not its dark player frames', async () => {
@@ -791,6 +806,25 @@ function draw() {
       expect(prompt).toContain('never penalise static, dark or identical frames');
       expect(prompt).toContain('note("c3 e3 g3").s("sawtooth")');
       expect(prompt).toContain('Measured audio: audible; peak 1.2; rms 0.5 (peak above 1.0: clipping)');
+    });
+
+    it('gives the textgen judge the actual artwork, including blank lines and indents', async () => {
+      const source = '    low tide\n\n  one print\n    then two';
+      const { prompt, system } = await judge('textgen', { relevant: false, state: 'not-applicable' }, source);
+      expect(prompt).toContain('Text artwork');
+      expect(prompt).toContain(JSON.stringify(source.split('\n')));
+      expect(prompt).toContain('Leading spaces per line: [4,0,2,4]');
+      expect(prompt).toContain('MEASURED FRAME DESCRIPTOR');
+      expect(prompt).not.toContain('visible temporal artwork');
+      expect(system).toContain('line breaks');
+      expect(system).not.toContain('image attached');
+      expect(system).not.toContain('foreshortening');
+    });
+
+    it('keeps program source out of visual-only evaluation', async () => {
+      const { prompt } = await judge('p5', { relevant: false, state: 'not-applicable' }, 'const privateDetail = 42');
+      expect(prompt).not.toContain('privateDetail');
+      expect(prompt).not.toContain('Text artwork');
     });
 
     it('judges ASCII as a still piece from the exact text on screen', async () => {
@@ -1368,4 +1402,23 @@ let t = 0;
     expect(repairUserPrompt).not.toContain('OUTPUT CONTRACT (strict retry');
     expect(artifact.source).toContain('void main()');
   });
+});
+
+it('rejects an empty datamosh library before starting the model transport', async () => {
+  const root = mkdtempSync(path.join(tmpdir(), 'empty-footage-'));
+  try {
+    vi.stubEnv('SINTER_FOOTAGE_ROOT', root);
+    vi.stubEnv('SINTER_NEXT_DOMAINS', 'datamosh');
+    const startTransport = vi.fn(async () => 1);
+    const effects = createLiminalProductionEffects({
+      generator: {} as never, evaluator: {} as never, renderer: {} as never,
+      generatorIdentity: 'local', evaluatorIdentity: 'local', rendererIdentity: 'codec',
+    });
+    await expect(effects.generate({ identity: 'local', domain: 'datamosh', prompt: 'Blend two clips',
+      startTransport, failTransport: vi.fn(async () => {}) })).rejects.toThrow('DATAMOSH_FOOTAGE_UNAVAILABLE');
+    expect(startTransport).not.toHaveBeenCalled();
+  } finally {
+    vi.unstubAllEnvs();
+    rmSync(root, { recursive: true, force: true });
+  }
 });

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { aestheticDirective, promptForCreativeDomain, scoreContentAdherence } from '../../../src/tui-bridge/CreativeIntentHelpers.js';
+import { aestheticDirective, buildCreativeIntentBrief, promptForCreativeDomain, scoreContentAdherence } from '../../../src/tui-bridge/CreativeIntentHelpers.js';
 import { Domain } from '../../../src/types/domains.js';
 
 describe('scoreContentAdherence', () => {
@@ -63,6 +63,58 @@ describe('aestheticDirective', () => {
 });
 
 describe('promptForCreativeDomain aesthetic integration', () => {
+  it('respects sparse, still ASCII without mistaking it for unspecified motion', () => {
+    const request = 'Create a sparse, still ASCII picture without animation.';
+    const prompt = promptForCreativeDomain(request, Domain.ASCII, false, buildCreativeIntentBrief(request));
+    expect(prompt).toContain(request);
+    expect(prompt).not.toMatch(/never sparse|continuous motion|No explicit motion|No explicit style/i);
+    expect(prompt).toContain('Return raw ascii artifact code only.');
+  });
+
+  it('preserves an explicit ASCII motion request on retry', () => {
+    const request = 'Create an ASCII waterfall with continuous motion.';
+    const prompt = promptForCreativeDomain(request, Domain.ASCII, true, buildCreativeIntentBrief(request));
+    expect(prompt).toContain(request);
+    expect(prompt).not.toContain('No explicit motion');
+    expect(prompt).toContain('Preserve explicit motion or behavior cues.');
+    expect(prompt).toContain('Return raw ascii artifact code only.');
+  });
+
+  it('keeps visual defaults out of technical instructions for sparse visuals', () => {
+    for (const domain of [Domain.P5, Domain.THREE]) {
+      const request = 'A sparse, static point field on white.';
+      const prompt = promptForCreativeDomain(request, domain, false);
+      const technical = prompt.split('Target creative domain:').at(-1)!;
+      expect(prompt).toContain(request);
+      expect(prompt).not.toMatch(/never sparse|continuous fluid motion|≥120 elements|deep mid-tone background/i);
+      expect(technical).toContain('Return raw');
+      expect(technical).not.toMatch(/≥120 elements|deep mid-tone background/);
+    }
+  });
+
+  it('uses explicit motion and density answers instead of inferring motion from a slow river', () => {
+    const request = 'A slow river';
+    const options = {
+      creativePreferences: { motion: 'animated', density: 'sparse' },
+      guidanceAnswers: { motion: 'still', color: 'low contrast' },
+    };
+    const brief = buildCreativeIntentBrief(request, options);
+    const prompt = promptForCreativeDomain(request, Domain.ASCII, false, brief, options);
+    expect(prompt).toContain('still');
+    expect(prompt).toContain('sparse');
+    expect(prompt).toContain('low contrast');
+    expect(prompt).not.toMatch(/animated|motion pacing|easing|No explicit motion|No explicit style/i);
+    expect(brief.missingDetails).not.toContain('motion');
+  });
+
+  it('keeps motion inference off for a still prompt with unrelated answers', () => {
+    const prompt = promptForCreativeDomain('A slow river without animation', Domain.P5, false, undefined, {
+      creativePreferences: { color: 'muted' },
+    });
+    expect(prompt).toContain('Favor muted saturation.');
+    expect(prompt).not.toMatch(/motion pacing|easing/i);
+  });
+
   it('adds the aesthetic bar while keeping the raw-code contract and the user text', () => {
     const prompt = promptForCreativeDomain('a glowing plasma shader, magenta and gold', Domain.GLSL, false);
     expect(prompt).toContain('a glowing plasma shader, magenta and gold');

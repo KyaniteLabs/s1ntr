@@ -163,3 +163,31 @@ describe('SinterEvaluatorGrowthQueue', () => {
     expect(rows.filter((r) => r.kind === 'owner_downvote').map((r) => r.payload.id)).toEqual(['ds0731-81a2ddfb62']);   // the voted uid, not the seat-scoped alias
   });
 });
+
+it('reports zero-example domains and merges named aliases into one training need', async () => {
+  const root = makeTempDir();
+  writeJsonl(join(root, 'primary-train.jsonl'), [
+    { input: { domain: 'three' } }, { input: { domain: 'shader' } }, { input: { domain: 'glsl' } },
+  ]);
+  await buildEvaluatorGrowthQueue({ cleanedDatasetDir: root, baselineDir: root, outputDir: root });
+  const rows = readFileSync(join(root, 'growth-queue.jsonl'), 'utf8').trim().split('\n').map(l => JSON.parse(l));
+  const gaps = Object.fromEntries(rows.filter(r => r.kind === 'domain_gap').map(r => [r.payload.domain, r.payload.current]));
+  expect(gaps).toMatchObject({ blender: 0, custom: 0, p5: 0, tone: 0, strudel: 0, three: 1, glsl: 2 });
+  expect(gaps).not.toHaveProperty('shader');
+});
+
+it('keeps distinct owner votes for the same slug across seats and caps only actionable errors', async () => {
+  const root = makeTempDir();
+  writeJsonl(join(root, 'owner-downvotes.jsonl'), [
+    { id: 'piece', uid: 'one', vote: 'down' }, { id: 'piece', uid: 'two', vote: 'down' },
+    { id: 'piece', uid: 'one', vote: 'down' },
+  ]);
+  writeJsonl(join(root, 'primary/errors.jsonl'), [
+    ...Array.from({length: 100}, (_, id) => ({ id, model: 'majority' })),
+    { id: 'critical', source: 'quality_archive', actual: 'poor', predicted: 'excellent', model: 'domainSourceLookup' },
+  ]);
+  const report = await buildEvaluatorGrowthQueue({ cleanedDatasetDir: root, baselineDir: root, outputDir: root });
+  const rows = readFileSync(join(root, 'growth-queue.jsonl'), 'utf8').trim().split('\n').map(l => JSON.parse(l));
+  expect(rows.filter(r => r.kind === 'owner_downvote').map(r => r.payload.id).sort()).toEqual(['one', 'two']);
+  expect(report.counts.baselineErrors).toBe(1);
+});

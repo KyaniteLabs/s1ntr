@@ -141,6 +141,9 @@ export function resolveProductionDreamKeys(knowledgeSigningKey: string,
 }
 
 export interface ProductionLiminalRuntimeOptions {
+  /** Explicit audio duration subject to reverse fit. */
+  readonly preservation?: import('../editions/Preservation.js').Preservation;
+  readonly fitDurationSec?: number;
   readonly root?: string;
   /** Artifact custody may be separate from the journal and product-store root. */
   readonly artifactRoot?: string;
@@ -301,6 +304,10 @@ export function resolveProductionSourceRefs(
     const event = forgejoActionsSourceRefs(sourceHeadSha);
     if (event) return event;
     // A packed install has no checkout: use the refs recorded from the tree it was packed from.
+    if (sourceHeadSha && !canonicalMainSha) {
+      throw new Error('LIMINAL_PRODUCTION_SOURCE_REFS_UNRESOLVED: missing refs/remotes/origin/main. '
+        + 'Fetch the canonical branch with git fetch origin refs/heads/main:refs/remotes/origin/main.');
+    }
     if (sourceHeadSha || existsSync(path.join(repo, 'src'))) return null;
     const stamp = readProductionAuthorityStamp(repo);
     return stamp ? Object.freeze({ sourceHeadSha: stamp.sourceHeadSha,
@@ -449,6 +456,8 @@ const generator = options.generator ?? spineExplicitClient('generator');
   const artGenerationSeconds = Number(process.env.SINTER_ART_GENERATION_WALL_SECONDS);
   const createAuthority = new LiminalCommandService({
     effects: createLiminalProductionEffects({ generator, evaluator, renderer,
+      fitDurationSec: options.fitDurationSec,
+      preservation: options.preservation,
       stableLibraryPrompt: options.stableLibraryPrompt, twoStageJudge,
       generatorIdentity: identities.generator, evaluatorIdentity: identities.evaluator,
       rendererIdentity: identities.renderer,

@@ -88,3 +88,28 @@ describe('VisualDiversity (#1855)', () => {
     expect(directives[4]).toContain('Take 5');
   });
 });
+
+it('recognizes both phases of a fine stripe pattern at normal render sizes', () => {
+  for (const width of [256, 512, 1024]) {
+    const fingerprints = [0, 1].map(phase => computeVisualFingerprint(
+      makePattern(width, 256, x => (x + phase) % 2 ? [255, 255, 255] : [0, 0, 0]),
+    ));
+    for (const fp of fingerprints) {
+      expect(fp.colorHistogram[0]).toBeCloseTo(0.5, 1);
+      expect(fp.colorHistogram[63]).toBeCloseTo(0.5, 1);
+      expect(fp.lumaGrid.every(value => Math.abs(value - 0.5) < 0.1)).toBe(true);
+    }
+  }
+});
+
+it('compares each pair at most once and preserves stable ordering for exact ties', () => {
+  let reads = 0;
+  const fp = computeVisualFingerprint(makePattern(32, 32, () => [255, 0, 0]));
+  const takes = Array.from({ length: 24 }, (_, i) => ({
+    id: String(i), score: 0.7, fingerprint: { ...fp, get lumaGrid() { reads++; return fp.lumaGrid; } },
+  }));
+  const ranked = selectDiverseTakes(takes, takes.length);
+  expect(ranked.map(t => t.id)).toEqual(takes.map(t => t.id));
+  expect(ranked.slice(1).every(t => t.maxSimilarityToSelected === 1)).toBe(true);
+  expect(reads).toBeLessThanOrEqual(takes.length * (takes.length - 1));
+});

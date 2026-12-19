@@ -14,6 +14,7 @@ import { AmbiguityDetector } from '../core/AmbiguityDetector.js';
 import {
   buildCreativePreferencePromptHints,
   createCreativePreferenceSuggestion,
+  densityCue, motionCue, paletteCue, relevantTaste,
 } from '../chat/CreativePreferenceGuide.js';
 import { validateGeneratedDomainForRequest } from './CreativeDomainRouting.js';
 import { buildLearnedTasteLine } from '../harness/learnedTaste.js';
@@ -76,22 +77,26 @@ export function domainCorrectionPrompt(originalPrompt: string, requestedDomain: 
   ].join('\n');
 }
 
-export function buildCreativePreferenceLines(
-  userText: string,
-  domain: Domain | string,
-  options: Pick<TuiInputRequest, 'creativePreferences' | 'guidanceAnswers'>,
-): string[] {
-  const answers = {
+type PreferenceOptions = Pick<TuiInputRequest, 'creativePreferences' | 'guidanceAnswers'>;
+
+function preferenceAnswers(options: PreferenceOptions): Record<string, unknown> {
+  return {
     ...cleanPreferenceAnswers(options.creativePreferences),
     ...cleanPreferenceAnswers(options.guidanceAnswers),
   };
+}
 
-  // Palette is honored LITERALLY. The inference path maps recognized colour
-  // *words* to canned hints and never echoes the user's exact palette string,
-  // so a chosen palette (e.g. "teal/rust") would otherwise be silently dropped.
-  const paletteRaw = answers.palette;
-  const palette = typeof paletteRaw === 'string' ? paletteRaw.trim() : '';
-  const literalLines = palette ? [`Preferred palette: ${palette}`] : [];
+export function buildCreativePreferenceLines(
+  userText: string,
+  domain: Domain | string,
+  options: PreferenceOptions,
+): string[] {
+  const answers = preferenceAnswers(options);
+  // Preserve direct choices even when the vocabulary has no matching hint.
+  const literalLines = ['palette', 'motion', 'style', 'density'].flatMap(key => {
+    const value = answers[key];
+    return typeof value === 'string' && value.trim() ? [`Preferred ${key}: ${value.trim()}`] : [];
+  });
 
   const inferenceAnswers = { ...answers };
   delete inferenceAnswers.palette;
@@ -108,20 +113,22 @@ export function buildCreativePreferenceLines(
 
   return [
     '',
-    'Creative preferences (user-confirmed, optional):',
+    'Creative preferences (user-confirmed):',
     ...allHints.map(hint => `- ${hint}`),
   ];
 }
 
-export function buildCreativeIntentBrief(userText: string): CreativeIntentBrief {
+export function buildCreativeIntentBrief(userText: string, options: PreferenceOptions = {}): CreativeIntentBrief {
+  const answers = preferenceAnswers(options);
   const userRequest = extractUserPrompt(userText);
   const detector = new AmbiguityDetector();
   const issues = detector.detect(userRequest);
   const words = userRequest.split(/\s+/).filter(Boolean);
   const lower = userRequest.toLowerCase();
-  const hasColor = /\b(red|orange|yellow|green|blue|purple|violet|pink|white|black|gold|silver|cyan|magenta|monochrome|neon|pastel)\b/.test(lower);
-  const hasMotion = /\b(dance|dancing|move|moving|rotate|spinning|pulse|breath|breathes|breathing|flow|grow|morph|animate|animated|kinetic)\b/.test(lower);
-  const hasStyle = /\b(glass|metal|organic|alien|soft|hard|minimal|detailed|surreal|realistic|abstract|luminous|dark|bright|noir|retro|cyberpunk)\b/.test(lower);
+  const hasColor = Boolean(answers.palette || answers.color) || paletteCue.test(lower);
+  const hasMotion = Boolean(answers.motion) || motionCue.test(lower);
+  const hasStyle = Boolean(answers.style || answers.density) || densityCue.test(lower)
+    || /\b(glass|metal|organic|alien|soft|hard|flat|detailed|surreal|realistic|abstract|luminous|dark|bright|noir|retro|cyberpunk)\b/.test(lower);
   const subjectStopWords = new Set([
     'a', 'an', 'and', 'are', 'as', 'at', 'be', 'by', 'create', 'draw', 'for', 'from', 'generate',
     'in', 'into', 'make', 'of', 'on', 'or', 'sketch', 'the', 'to', 'with',
@@ -177,18 +184,24 @@ export function buildCreativeIntentBrief(userText: string): CreativeIntentBrief 
  * bloating the prompt. Audio domains get a musical bar instead of a visual one;
  * unknown domains get none (the technical instruction stands alone).
  */
-export function aestheticDirective(domain: Domain): string {
+export function aestheticDirective(domain: Domain, request = ''): string {
   const RICH_VISUAL = new Set<Domain>([Domain.THREE, Domain.P5, Domain.GLSL, Domain.SHADER, Domain.WEBGL, Domain.HYDRA]);
   const TEXT_VISUAL = new Set<Domain>([Domain.KINETIC, Domain.ASCII]);
   const AUDIO = new Set<Domain>([Domain.TONE, Domain.STRUDEL, Domain.MUSIC]);
+  const priority = 'Honor every concrete detail named in the request. Use these defaults only for unspecified choices.';
   if (RICH_VISUAL.has(domain)) {
-    return 'Quality bar: make it genuinely striking, not a placeholder — a strong focal composition, a deliberate palette with real contrast (never washed-out, muddy, or near-empty), a sense of depth, and continuous fluid motion. Honor every concrete detail named in the request.';
+    const style = domain === Domain.P5 && !densityCue.test(request)
+      ? ' For dense luminous particle fields, try ≥120 elements, sizes up to at least 12px, high alpha and soft halos.'
+      : domain === Domain.THREE && !paletteCue.test(request)
+        ? ' Consider a deep mid-tone background and dark to mid-tone floor.'
+        : '';
+    return `Quality bar: aim for a strong focal composition, deliberate palette, contrast and depth. Match motion to the request.${style} ${priority}`;
   }
   if (TEXT_VISUAL.has(domain)) {
-    return 'Quality bar: make it genuinely striking — strong composition, bold contrast, and lively continuous motion; never sparse, flat, or static. Honor every concrete detail named in the request.';
+    return `Quality bar: aim for clear composition and deliberate contrast. Match spacing, density and motion to the request. ${priority}`;
   }
   if (AUDIO.has(domain)) {
-    return 'Quality bar: make it genuinely musical — a clear groove or evolving texture with intentional rhythm, dynamics, and movement; never a single static tone. Honor every concrete detail named in the request.';
+    return `Quality bar: aim for a musical groove or evolving texture with intentional rhythm and dynamics. ${priority}`;
   }
   return '';
 }
@@ -207,9 +220,9 @@ export function promptForCreativeDomain(
     ? `Previous generation route failed. Retry the original request as ${domain}.`
     : `Target creative domain: ${domain}.`;
   const domainInstruction = domain === Domain.THREE
-    ? 'Return raw Three.js scene code only. Do not return SVG, p5, prose, or markdown. Set renderer.toneMapping = THREE.ACESFilmicToneMapping and toneMappingExposure ~1.0; keep AmbientLight 0.25-0.6 and key lights 0.8-2.0 (never Math.PI ambient or intensity ≥ 3); use a deep mid-tone background and dark/mid floor — never a blown white frame. Expose an audio-reactive object by reading window.__liminalAudio each animation frame; map rms/energy to scale/brightness and centroid/brightness to hue/material intensity.'
+    ? 'Return raw Three.js scene code only. Do not return SVG, p5, prose, or markdown. Set renderer.toneMapping = THREE.ACESFilmicToneMapping and toneMappingExposure ~1.0; keep AmbientLight 0.25-0.6 and key lights 0.8-2.0 (never Math.PI ambient or intensity ≥ 3). For animated scenes, expose an audio-reactive object by reading window.__liminalAudio each animation frame; map rms/energy to scale/brightness and centroid/brightness to hue/material intensity.'
     : domain === Domain.P5
-      ? 'Return raw p5.js sketch code only. Do not return any other framework, markup, prose, or markdown. Full-canvas composition with intentional focal structure — never sparse dim points letterboxed into empty near-black. Particle/point fields need ≥120 elements, size upper bound ≥12px, high subject alpha (~140–255) and soft glow/halos on dark grounds so the frame reads luminous. Read window.__liminalAudio inside draw(); map rms/energy to scale/brightness and centroid/brightness to hue/motion.'
+      ? 'Return raw p5.js sketch code only. Do not return any other framework, markup, prose, or markdown. For animated sketches, read window.__liminalAudio inside draw(); map rms/energy to scale/brightness and centroid/brightness to hue/motion.'
       : domain === Domain.GLSL || domain === Domain.SHADER || domain === Domain.WEBGL
         ? 'Return raw GLSL fragment shader code only. Do not return SVG, p5, prose, or markdown.'
         : domain === Domain.HYDRA
@@ -251,19 +264,20 @@ export function promptForCreativeDomain(
   // memory). Both Studio paths build their prompt here, so wiring it once feeds
   // the taste flywheel into the default Generate AND Polish. Cheap in-memory
   // read; never throws (degrades to no line).
-  const tasteLine = buildLearnedTasteLine();
+  const request = [extractUserPrompt(userText), ...preferenceHints].join('\n');
+  const tasteLine = buildLearnedTasteLine(5, relevantTaste(request));
   // A concise aesthetic bar. The technical domainInstruction tells the model
   // WHAT to return; this tells it to make that thing genuinely good instead of
   // a bland placeholder — and to honor what the user actually asked for. Kept
   // to one line so it never crowds out the "return raw code" contract.
-  const aesthetic = aestheticDirective(domain);
+  const aesthetic = aestheticDirective(domain, request);
   return [
     userText,
     '',
     ...briefLines,
     ...preferenceHints,
     ...priorArtifactLines,
-    ...(tasteLine ? ['', tasteLine] : []),
+    ...(tasteLine ? ['', 'Apply past preferences only where compatible with the current request.', tasteLine] : []),
     ...(aesthetic ? ['', aesthetic] : []),
     '',
     prefix,

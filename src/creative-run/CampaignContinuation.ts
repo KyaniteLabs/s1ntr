@@ -715,8 +715,12 @@ export class CampaignContinuation {
         const persisted = await this.host.persistence.read(key);
         const latest = persisted ? parseRecord(persisted) : record;
         if (!latest.treatmentHtml && !latest.controlHtml) {
-          await this.host.learningAuthority.abortLearningAuthorizationExecution(evidence.id, execution)
-            .catch(() => undefined);
+          try {
+            await this.host.learningAuthority.abortLearningAuthorizationExecution(evidence.id, execution);
+          } catch (cleanup) {
+            throw new AggregateError([error, cleanup],
+              'Campaign transfer failed and learning authorization could not be rolled back', { cause: error });
+          }
         }
       }
       throw error;

@@ -43,6 +43,7 @@ vi.mock('node:child_process', async (importOriginal) => {
   };
 });
 
+import { RalphLoop } from '../../../src/core/RalphLoop.js';
 import { ConveyorRunner } from '../../../src/ledger/ConveyorRunner.js';
 
 describe('ConveyorRunner', () => {
@@ -67,6 +68,41 @@ describe('ConveyorRunner', () => {
       expect(result.results).toHaveLength(0);
       expect(result.acceptanceRate).toBe(0);
     });
+
+    function pending() {
+      return ledger.createTask({
+        id: 'one', title: 'Test', description: 'Checking the attempt limit', taskClass: 'leaf',
+        files: { allowlist: [], denylist: [] }, verifyCommand: 'true', scoringCriteria: [], lane: 1, maxAttempts: 1,
+      });
+    }
+
+    it('treats a zero task limit as no work and leaves the task pending', async () => {
+      pending();
+      const result = await new ConveyorRunner(ledger).runBatch({ maxTasks: 0 });
+      expect(result.tasksAttempted).toBe(0);
+      expect(ledger.loadTask('one')?.status).toBe('pending');
+    });
+
+    it('honors the per-task limit even with a larger batch allowance', async () => {
+      pending();
+      const result = await new ConveyorRunner(ledger).runBatch({ maxRetries: 3 });
+      expect(result.results[0].attempts).toBe(1);
+      expect(ledger.loadTask('one')?.attemptCount).toBe(1);
+    });
+
+    it('retains a non-Error provider rejection as a provider failure', async () => {
+      pending();
+      vi.mocked(RalphLoop.run).mockRejectedValueOnce('HTTP 429');
+      const result = await new ConveyorRunner(ledger).runBatch({ maxRetries: 1 });
+      expect(result.results[0].failureClass).toBe('provider-issue');
+    });
+
+    it.each([{ maxTasks: -1 }, { maxTasks: 1.5 }, { maxRetries: 0 }, { maxRetries: Number.NaN }])(
+      'rejects invalid limits before work (%j)', async options => {
+        pending();
+        await expect(new ConveyorRunner(ledger).runBatch(options)).rejects.toThrow(/limit|attempt|retr|task/i);
+        expect(ledger.loadTask('one')?.status).toBe('pending');
+      });
 
     it('respects maxTasks limit', async () => {
       for (let i = 0; i < 3; i++) {

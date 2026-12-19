@@ -418,7 +418,11 @@ export class RalphLoop {
     // Git integration — auto-on, agent manages version control behind the scenes
     const gitIntegration = new GitIntegration(normalizedOptions.git ?? {});
     const gitStartRunStartedAt = Date.now();
-    await gitIntegration.startRun(normalizedOptions.project ?? `run-${Date.now()}`, sessionId);
+    const gitStart = await gitIntegration.startRun(normalizedOptions.project ?? `run-${Date.now()}`, sessionId);
+    if (gitStart.isErr()) {
+      try { liminalFs.close(); } catch { /* do not mask the Git setup failure */ }
+      throw gitStart.error;
+    }
     logStageTiming('preloop:git-start-run', gitStartRunStartedAt);
 
     // Voice-driven visual mapping: analyze audio file if provided
@@ -2240,7 +2244,13 @@ export class RalphLoop {
     } finally {
       // Git: end run, restore original branch (always cleanup)
       const gitEndRunStartedAt = Date.now();
-      await gitIntegration.endRun(reason || 'loop ended', sessionId);
+      const gitEnd = await gitIntegration.endRun(reason || 'loop ended', sessionId);
+      if (gitEnd.isErr()) {
+        // Preserve any in-flight generation exception; otherwise surface cleanup
+        // failure in the public result and record this run as incomplete.
+        completed = false;
+        reason = [reason, gitEnd.error.message].filter(Boolean).join('; ');
+      }
       logStageTiming('postloop:git-end-run', gitEndRunStartedAt);
     }
 

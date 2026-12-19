@@ -17,9 +17,11 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { homedir } from 'node:os';
 import { Logger } from '../utils/Logger.js';
+import { isEnoent } from '../utils/errors.js';
+import { withFileLock } from '../utils/fileLock.js';
 import { writeFileAtomic } from '../utils/atomicWrite.js';
 import { generatorBanditRouter } from './GeneratorBanditRouter.js';
-import type { RoutingOutcomeAdmission } from './RoutingOutcomeAdmission.js';
+import { validateRoutingOutcomeAdmission, type RoutingOutcomeAdmission } from './RoutingOutcomeAdmission.js';
 
 /**
  * Record of a generation outcome for dynamic routing.
@@ -44,22 +46,54 @@ const PERFORMANCE_WINDOW = 50; // Keep last 50 records per domain
 const perfDir = (): string => process.env.SINTER_ROUTING_DIR || path.join(homedir(), '.sinter', 'routing');
 
 const hydrated = new Set<string>();
+const historyPath = (domain: DomainType) => path.join(perfDir(), domain + '.json');
 
-/**
- * Replay persisted, still-verifiable outcomes into the in-memory bandit (once per domain per process), so learning
- * survives a restart. Records whose signed admission no longer verifies are skipped, never trusted.
- */
+function parseHistory(raw: string): RoutingRecord[] {
+  const rows: unknown = JSON.parse(raw);
+  if (!Array.isArray(rows)) throw new Error('ROUTING_HISTORY_NOT_AN_ARRAY');
+  return rows;
+}
+
+function checkScope(record: RoutingRecord, domain: DomainType): void {
+  if (record.domain !== domain || record.admission?.domain !== domain
+    || record.admission.model !== record.model || record.admission.criterionScore !== record.qualityScore
+    || !['local', 'cloud', 'hybrid'].includes(record.model)) {
+    throw new Error('ROUTING_RECORD_ADMISSION_MISMATCH');
+  }
+}
+
+function verifyRecord(record: RoutingRecord, domain: DomainType): void {
+  checkScope(record, domain);
+  validateRoutingOutcomeAdmission(record.admission, { role: 'generator', domain, model: record.model });
+}
+
+/** Replay a readable snapshot once. A transient load error must not suppress future retries. */
 export function hydrateRoutingBandit(domain: DomainType): number {
-  if (hydrated.has(domain)) return 0;
-  hydrated.add(domain);
-  let n = 0;
+  const file = historyPath(domain);
+  if (hydrated.has(file)) return 0;
+  let records: RoutingRecord[];
   try {
-    const records = JSON.parse(readFileSync(path.join(perfDir(), `${domain}.json`), 'utf-8')) as RoutingRecord[];
-    for (const r of records) {
-      try { generatorBanditRouter.recordOutcome(r.admission); n++; } catch { /* unverifiable: skip */ }
+    records = parseHistory(readFileSync(file, 'utf-8'));
+  } catch (error) {
+    if (!isEnoent(error)) Logger.warn('RoutingData', 'Failed to hydrate ' + domain, error);
+    return 0;
+  }
+  return replayHistory(file, domain, records);
+}
+
+function replayHistory(file: string, domain: DomainType, records: RoutingRecord[]): number {
+  let count = 0;
+  for (const record of records) {
+    try {
+      checkScope(record, domain);
+      generatorBanditRouter.recordOutcome(record.admission); // verifies the signed admission
+      count++;
+    } catch (error) {
+      Logger.warn('RoutingData', 'Skipped unverified ' + domain + ' routing outcome', error);
     }
-  } catch { /* no history yet */ }
-  return n;
+  }
+  hydrated.add(file);
+  return count;
 }
 
 /** Test hook: forget which domains were hydrated. */
@@ -71,36 +105,29 @@ export function resetRoutingHydration(): void { hydrated.clear(); }
  * behind LIMINAL_ROUTING_BANDIT.
  */
 export async function recordRoutingOutcome(record: RoutingRecord): Promise<void> {
-  if (record.admission.domain !== record.domain || record.admission.model !== record.model
-    || record.admission.criterionScore !== record.qualityScore) {
-    throw new Error('ROUTING_RECORD_ADMISSION_MISMATCH');
-  }
-  hydrateRoutingBandit(record.domain);
-  const records = await loadRoutingRecords(record.domain);
-  records.push(record);
-  // Keep only the last PERFORMANCE_WINDOW records
-  if (records.length > PERFORMANCE_WINDOW) {
-    records.splice(0, records.length - PERFORMANCE_WINDOW);
-  }
-  const filePath = path.join(perfDir(), `${record.domain}.json`);
-  await fs.mkdir(perfDir(), { recursive: true });
-  await writeFileAtomic(filePath, JSON.stringify(records));
-
-  // Feed the online bandit
-  generatorBanditRouter.recordOutcome(record.admission);
+  // Snapshot before the first await so the caller cannot change a checked score.
+  const row = structuredClone(record);
+  verifyRecord(row, row.domain);
+  const file = historyPath(row.domain);
+  await fs.mkdir(path.dirname(file), { recursive: true });
+  // Atomic rename protects readers. Lock the complete read/modify/write to
+  // prevent another process or simultaneous review from losing this vote.
+  await withFileLock(file + '.lock', async () => {
+    const records = await loadRoutingRecords(file);
+    if (!hydrated.has(file)) replayHistory(file, row.domain, records);
+    records.push(row);
+    await writeFileAtomic(file, JSON.stringify(records.slice(-PERFORMANCE_WINDOW)));
+    generatorBanditRouter.recordOutcome(row.admission);
+  });
 }
 
-/**
- * Load routing records for a domain.
- */
-async function loadRoutingRecords(domain: DomainType): Promise<RoutingRecord[]> {
+/** Missing history is a first run. An unreadable store must never become an empty write. */
+async function loadRoutingRecords(file: string): Promise<RoutingRecord[]> {
   try {
-    const filePath = path.join(perfDir(), `${domain}.json`);
-    const raw = await fs.readFile(filePath, 'utf-8');
-    return JSON.parse(raw);
-  } catch (err) {
-    Logger.warn('RoutingData', 'Failed to load routing records:', err);
-    return [];
+    return parseHistory(await fs.readFile(file, 'utf-8'));
+  } catch (error) {
+    if (isEnoent(error)) return [];
+    throw error;
   }
 }
 
@@ -109,7 +136,22 @@ async function loadRoutingRecords(domain: DomainType): Promise<RoutingRecord[]> 
  * Falls back to static AB_TEST_RESULTS if no dynamic data exists.
  */
 export async function getRollingPerformance(domain: DomainType): Promise<RollingPerformance | null> {
-  const records = await loadRoutingRecords(domain);
+  let rows: RoutingRecord[];
+  try {
+    rows = await loadRoutingRecords(historyPath(domain));
+  } catch (error) {
+    Logger.warn('RoutingData', 'Failed to read ' + domain + ' performance', error);
+    return null;
+  }
+  const records = rows.filter(row => {
+    try {
+      verifyRecord(row, domain);
+      return true;
+    } catch (error) {
+      Logger.warn('RoutingData', 'Ignored unverified ' + domain + ' performance sample', error);
+      return false;
+    }
+  });
   if (records.length < 5) return null; // Not enough data
 
   const local: { total: number; count: number } = { total: 0, count: 0 };

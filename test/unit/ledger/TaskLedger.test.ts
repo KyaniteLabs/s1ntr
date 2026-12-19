@@ -255,6 +255,31 @@ describe('TaskLedger', () => {
 
   // ─── loadCandidates ─────────────────────────────────────────────
 
+  it('preserves verification diagnostics when reading a saved candidate', () => {
+    ledger.createTask(makeTaskDef());
+    const candidate = { id: 'cand-1', taskId: 'L001', attemptId: 'att-1', code: 'text',
+      testPassed: false, semanticScore: 0, evaluatedAt: new Date().toISOString(),
+      verifyStdout: 'one test', verifyStderr: 'expected 2, received 1' };
+    ledger.recordCandidate(candidate);
+    expect(ledger.loadCandidates('L001')).toEqual([candidate]);
+  });
+
+  it.each(['accepted', 'rejected'] as const)('prevents orphan %s decisions for missing tasks', decision => {
+    expect(() => ledger.recordDecision({ id: 'd', taskId: 'missing', candidateId: 'c', decision,
+      rationale: 'n/a', score: 0, decidedAt: new Date().toISOString() })).toThrow(/not found/i);
+    expect(ledger.loadLatestDecision('missing')).toBeNull();
+  });
+
+  it('does not double-count or overwrite a replayed attempt with the same id', () => {
+    ledger.createTask(makeTaskDef());
+    const attempt = { id: 'att-1', taskId: 'L001', startedAt: new Date().toISOString() } as TaskAttempt;
+    ledger.recordAttempt(attempt);
+    ledger.recordAttempt(attempt);
+    expect(() => ledger.recordAttempt({ ...attempt, reason: 'different' })).toThrow(/already/i);
+    expect(ledger.loadTask('L001')?.attemptCount).toBe(1);
+    expect(ledger.loadAttempts('L001')).toEqual([attempt]);
+  });
+
   it('loadCandidates — returns all candidates for a task', () => {
     ledger.createTask(makeTaskDef());
 

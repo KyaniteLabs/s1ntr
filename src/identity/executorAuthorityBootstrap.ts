@@ -341,7 +341,11 @@ function recordUnknownSurface(file: string, attestation: ExecutorAttestation): v
         issuedAt: attestation.subject.issuedAt,
       },
     }))
-    .catch(() => { /* telemetry must never break bootstrap */ });
+    .catch(() => {
+      // Bootstrap remains available, but the operator must know the event was lost.
+      // eslint-disable-next-line no-console -- never log the raw record or filesystem path
+      console.warn('[executor-authority] failed to persist unknown-surface history event');
+    });
 }
 
 /** Load the protected host key and durable replay/attempt ledgers. */

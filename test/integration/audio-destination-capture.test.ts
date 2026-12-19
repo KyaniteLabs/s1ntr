@@ -3,6 +3,7 @@ import { chromium, type Browser } from 'playwright';
 import { audioCapturePageInit } from '../../src/render/HeadlessRenderer.js';
 import { chromiumLaunchOptions } from '../../src/utils/browserPreflight.js';
 
+// Install the tap in the blank page before constructing any AudioContext.
 // Real-browser gate: the capture tap must follow what reaches the speakers.
 let browser: Browser;
 beforeAll(async () => {
@@ -13,8 +14,7 @@ afterAll(async () => { await browser?.close(); });
 
 it.each([0, 0.1])('captures final gain %s, preserving AudioParam overloads', async gain => {
   const page = await browser.newPage();
-  await page.addInitScript(audioCapturePageInit, 16384);
-  await page.goto('data:text/html,<title>Audio capture control</title>');
+  await page.evaluate(audioCapturePageInit, 16384);
   await page.evaluate(async value => {
     const ctx = new AudioContext({ sampleRate: 44100 });
     const oscillator = ctx.createOscillator(), output = ctx.createGain();
@@ -40,8 +40,7 @@ it.each([0, 0.1])('captures final gain %s, preserving AudioParam overloads', asy
 
 it('captures a chain that ends in a compressor, and stops after disconnect', async () => {
   const page = await browser.newPage();
-  await page.addInitScript(audioCapturePageInit, 1 << 20);
-  await page.goto('data:text/html,<title>Audio capture compressor</title>');
+  await page.evaluate(audioCapturePageInit, 1 << 20);
   const samples = () => page.evaluate(() =>
     (window as unknown as { __audioCaptureData: number[] }).__audioCaptureData.length);
   await page.evaluate(async () => {
@@ -71,8 +70,7 @@ it('captures a chain that ends in a compressor, and stops after disconnect', asy
 it.each([0, 0.1])('detects whether the extra context with gain %s made the take incomplete', async gain => {
   const page = await browser.newPage();
   try {
-    await page.addInitScript(audioCapturePageInit, 16384);
-    await page.goto('data:text/html,<title>Multiple audio contexts</title>');
+    await page.evaluate(audioCapturePageInit, 16384);
     await page.evaluate(async secondaryGain => {
       for (const amplitude of [0.1, secondaryGain]) {
         const ctx = new AudioContext();

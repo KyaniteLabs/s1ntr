@@ -91,7 +91,12 @@ describe('reverse fit that passes, through the spawned CLI (L3-17)', () => {
 
 // No preload at all: the REAL headless capture feeds the fit. Before the capture-owner fix a real take was ~2x
 // stretched and this could never report "fits".
-const ENDS_AT_THREE = `const syn = new Tone.PolySynth(Tone.Synth, { envelope: { attack: 0.005, decay: 0.1, sustain: 0.4, release: 0.15 } }).toDestination();
+// Six simultaneous notes at unity gain clip and rightly trigger a mix repair.
+// Leave headroom so this test isolates duration and final-note timing.
+// Give the transport time to schedule the first chord on loaded CI workers.
+// The fit is measured from the first audible sample, so this adds no musical time.
+const ENDS_AT_THREE = `Tone.getContext().lookAhead = 0.5;
+const syn = new Tone.PolySynth(Tone.Synth, { volume: -20, envelope: { attack: 0.005, decay: 0.1, sustain: 0.4, release: 0.15 } }).toDestination();
 Tone.Transport.bpm.value = 120;
 const notes = ['C4','E4','G4','B4'];
 for (let i = 0; i < 10; i++) Tone.Transport.schedule((t) => syn.triggerAttackRelease(notes[i % 4], '16n', t), i * 0.25);
@@ -109,7 +114,7 @@ describe('reverse fit with REAL capture, through the spawned CLI (no preload)', 
         '--duration', '3', '--arc', arcPath, 'a bright arpeggio'], env);
       expect(run.out, run.out.slice(0, 2500)).toMatch(/Fit: fits/);
       expect(run.out).not.toMatch(/does not fit the brief/);
-      expect(realFake.generated.length).toBe(1);
+      expect(realFake.generated.length, run.out.slice(0, 2500)).toBe(1);
       expect(run.status).toBe(0);
     } finally { await realFake.close(); }
   }, 600_000);

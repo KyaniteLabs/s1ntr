@@ -3,7 +3,7 @@
  * built inside runWithGeneratorOverride is redirected to the local endpoint;
  * everything else is untouched. These pin the bounded, opt-in safety properties.
  */
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { LLMClient } from '../../../src/llm/LLMClient.js';
 import { runWithGeneratorOverride, getActiveGeneratorOverride } from '../../../src/llm/generatorOverrideContext.js';
 
@@ -46,6 +46,21 @@ describe('generator endpoint override (hybrid dispatch)', () => {
       const c = new LLMClient({ role: 'evaluator', baseUrl: 'https://api.z.ai/api/anthropic', model: 'glm-5v-turbo' });
       expect(c.getConfig().baseUrl).toBe('https://api.z.ai/api/anthropic');
     });
+  });
+
+  it.each(['generator', 'evaluator'] as const)('locks the %s endpoint and disables fallbacks for an exact-model run', role => {
+    vi.stubEnv('SINTER_EXPLICIT_TRANSPORT_ONLY', 'true');
+    try {
+      runWithGeneratorOverride(LOCAL, () => {
+        const model = 'deepseek/deepseek-v4.1-flash-1214';
+        const baseUrl = 'https://api.kilo.ai/api/gateway';
+        const client = new LLMClient({ role, baseUrl, model });
+        expect(client.getConfig()).toMatchObject({ baseUrl, model });
+        expect(client['getFallbackProviders']()).toEqual([]);
+      });
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 
   it('treats a null override as a no-op', () => {

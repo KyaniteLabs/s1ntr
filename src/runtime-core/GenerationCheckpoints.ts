@@ -7,8 +7,12 @@
  */
 
 import { createHash } from 'node:crypto';
-import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rm } from 'node:fs/promises';
 import path from 'node:path';
+
+import { writeFileAtomic } from '../utils/atomicWrite.js';
+import { isEnoent } from '../utils/errors.js';
+import { Logger } from '../utils/Logger.js';
 
 export interface GenerationCheckpoint {
   readonly kind: string;
@@ -16,6 +20,8 @@ export interface GenerationCheckpoint {
   /** Fingerprint of the effective request settings (endpoint, sampling, thinking) the reply was made under. */
   readonly settings?: string;
   readonly code: string;
+  /** Carries library declarations that follow a closed code fence. */
+  readonly explanation?: string;
   readonly reasoning?: string;
   readonly provenance?: unknown;
   readonly usage?: unknown;
@@ -44,12 +50,22 @@ export function generationCheckpointKey(parts: {
 
 /** Normalised fingerprint of what shapes the wire request apart from the prompt text. */
 export function requestSettingsFingerprint(config: {
-  readonly baseUrl?: string; readonly model?: string; readonly temperature?: number; readonly maxTokens?: number;
+  readonly baseUrl?: string; readonly endpointPath?: string; readonly model?: string; readonly temperature?: number; readonly maxTokens?: number;
   readonly thinking?: unknown; readonly reasoningEffort?: unknown;
 }): string {
-  const url = (config.baseUrl ?? '').trim().toLowerCase().replace(/\/+$/, '');
-  return createHash('sha256').update(JSON.stringify([url, config.model ?? '', config.temperature ?? null,
-    config.maxTokens ?? null, config.thinking ?? null, config.reasoningEffort ?? null])).digest('hex').slice(0, 16);
+  // Only HTTP host names and schemes are case insensitive. A provider may
+  // route /Model and /model to different deployments, as may a CLI seat.
+  const base = (config.baseUrl ?? '').trim();
+  let url = base;
+  if (/^https?:\/\//i.test(base) && URL.canParse(base)) {
+    const parsed = new URL(base);
+    url = parsed.search || parsed.hash ? parsed.href : parsed.href.replace(/\/+$/, '');
+  }
+  const parts = [url, config.model ?? '', config.temperature ?? null, config.maxTokens ?? null,
+    config.thinking ?? null, config.reasoningEffort ?? null];
+  // Keep existing keys stable when no endpoint override is present.
+  if (config.endpointPath) parts.push(config.endpointPath);
+  return createHash('sha256').update(JSON.stringify(parts)).digest('hex').slice(0, 16);
 }
 
 export class FileGenerationCheckpointStore implements GenerationCheckpointStore {
@@ -62,21 +78,32 @@ export class FileGenerationCheckpointStore implements GenerationCheckpointStore 
 
   async load(key: string): Promise<GenerationCheckpoint | null> {
     let raw: string;
-    try { raw = await readFile(this.file(key), 'utf8'); } catch { return null; }
     try {
-      const parsed = JSON.parse(raw) as Partial<GenerationCheckpoint>;
-      if (typeof parsed.code !== 'string' || parsed.code.trim().length === 0
-        || typeof parsed.kind !== 'string' || typeof parsed.identity !== 'string') return null;
-      return parsed as GenerationCheckpoint;
-    } catch { return null; }
+      raw = await readFile(this.file(key), 'utf8');
+    } catch (error) {
+      // A read failure must not silently trigger another billable request.
+      if (isEnoent(error)) return null;
+      throw error;
+    }
+    try {
+      const parsed = JSON.parse(raw) as Partial<GenerationCheckpoint> | null;
+      if (parsed && typeof parsed.code === 'string' && parsed.code.trim()
+        && typeof parsed.kind === 'string' && typeof parsed.identity === 'string'
+        && (parsed.explanation === undefined || typeof parsed.explanation === 'string')
+        && (parsed.reasoning === undefined || typeof parsed.reasoning === 'string')) {
+        return parsed as GenerationCheckpoint;
+      }
+    } catch (error) {
+      if (!(error instanceof SyntaxError)) throw error;
+    }
+    Logger.warn('GenerationCheckpoints', 'Ignoring a corrupt generation checkpoint', key);
+    return null;
   }
 
   async save(key: string, checkpoint: GenerationCheckpoint): Promise<void> {
-    await mkdir(this.directory, { recursive: true, mode: 0o700 });
     const target = this.file(key);
-    const temp = `${target}.${process.pid}.tmp`;
-    await writeFile(temp, JSON.stringify(checkpoint), { mode: 0o600 });
-    await rename(temp, target);
+    await mkdir(this.directory, { recursive: true, mode: 0o700 });
+    await writeFileAtomic(target, JSON.stringify(checkpoint), { mode: 0o600 });
   }
 
   async remove(key: string): Promise<void> {

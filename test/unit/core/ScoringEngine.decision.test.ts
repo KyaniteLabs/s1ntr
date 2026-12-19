@@ -32,6 +32,23 @@ describe('scoreRenderedEvidenceWithDecisionModel', () => {
     expect(Object.keys(body.questions)).toEqual(['coherent', 'quality']);
   });
 
+  it('sends the decision judge textgen lines as data alongside the captured frame', async () => {
+    const png = await sharp({ create: { width: 120, height: 100, channels: 3, background: '#fcf6ed' } })
+      .composite([{ input: Buffer.from('<svg width="120" height="100"><rect x="20" y="40" width="75" height="35" fill="navy"/></svg>') }])
+      .png().toBuffer();
+    const evidence = { timingMs: 120, infraUnavailable: false, candidateFailure: false,
+      screenshot: { mimeType: 'image/png', width: 120, height: 100, dataBase64: png.toString('base64') } } as RenderEvidence;
+    const fetchImpl = vi.fn(async () => new Response(JSON.stringify({ answers: {
+      coherent: { noul: 0.8 }, quality: { score: 2, legend } } })));
+    const lines = ['  moon', '', '🌘'];
+    await scoreRenderedEvidenceWithDecisionModel(evidence, 'a moon', d1(fetchImpl), 'textgen', lines.join('\n'));
+    const body = JSON.parse(String((fetchImpl.mock.calls[0] as unknown as [string, RequestInit])[1].body));
+    expect(body.state).toContain(JSON.stringify(lines));
+    expect(body.state).toContain('Code points per line, including indentation: [6,0,1]');
+    expect(body.questions.quality.instructions).toContain('line breaks');
+    expect(body.images).toHaveLength(1);
+  });
+
   it.each([
     [{ ...audible, infraUnavailable: true }, { score: 0, confidence: 0, failureClass: 'infra' }],
     [{ ...audible, candidateFailure: true }, { score: 0, confidence: 1, failureClass: 'render' }],

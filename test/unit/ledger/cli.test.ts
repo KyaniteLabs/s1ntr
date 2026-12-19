@@ -105,6 +105,16 @@ describe('ledger parseArgs', () => {
     expect(result).toEqual({ command: 'intake', coveragePath: 'cov.json', outputPath: 'out.json', minTasks: 10 });
   });
 
+  it.each([['--max-tasks'], ['--max-tasks', '-2'], ['--max-tasks', '2.2'], ['--max-tasks=oops'],
+    ['--max-tasks', '2abc'], ['--max-tasks=1', '--max-tasks=2']])(
+    'rejects malformed limits instead of defaulting to all tasks', (...args) => {
+      expect(() => parseArgs(['batch', ...args])).toThrow(/max-tasks/);
+    });
+
+  it('parses an inline zero batch limit', () => {
+    expect(parseArgs(['batch', '--max-tasks=0'])).toMatchObject({ maxTasks: 0 });
+  });
+
   it('parses "batch" with no options', () => {
     const result = parseArgs(['batch']);
     expect(result).toEqual({ command: 'batch', maxTasks: undefined, dryRun: false });

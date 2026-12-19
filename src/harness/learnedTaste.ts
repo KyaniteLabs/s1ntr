@@ -1,39 +1,40 @@
 import { harnessMemory } from './HarnessMemory.js';
 
 /**
- * The artist's learned taste tags from past Studio sessions.
- *
- * StudioReflection distills a kept/revised session into `session-taste`
- * feedback episodes tagged with what the user favored (e.g. "restraint",
- * "calm slow motion", "dim highlights"). This reads those tags so the next
- * generation can lean toward them — closing the taste loop at the point of
- * generation. Single source of truth for both the GuidanceEngine suggestion
- * and the creative prompt's taste line.
- *
- * Reads the in-memory `harnessMemory` singleton (microseconds, no I/O) and
- * never throws — a memory read failure degrades to "no learned taste".
+ * StudioReflection marks an entire feedback episode with `dislike`. Read that
+ * marker before dropping metadata so both Studio and chat keep the polarity.
  */
-export function getLearnedTasteLikes(limit = 5): string[] {
+function getLearnedTaste(limit: number, include: (tag: string) => boolean = () => true): { likes: string[]; dislikes: string[] } {
   try {
-    const tasteEpisodes = harnessMemory
-      .getRecentEpisodes(50)
-      .filter(ep => ep.type === 'feedback' && (ep.tags?.includes('session-taste') ?? false));
-    if (tasteEpisodes.length === 0) return [];
-    return [
-      ...new Set(
-        tasteEpisodes.flatMap(ep =>
-          (ep.tags ?? []).filter(tag => tag !== 'session-taste' && tag !== 'studio-reflection'),
-        ),
-      ),
-    ].slice(0, Math.max(0, limit));
+    const likes = new Set<string>();
+    const dislikes = new Set<string>();
+    for (const { type, tags } of harnessMemory.getRecentEpisodes(50)) {
+      if (type !== 'feedback' || !tags?.includes('session-taste')) continue;
+      const traits = tags.includes('dislike') ? dislikes : likes;
+      for (const tag of tags) {
+        if (tag === 'session-taste' || tag === 'studio-reflection' || tag === 'dislike') continue;
+        if (include(tag)) traits.add(tag);
+      }
+    }
+
+    // Never recommend a rejected trait, even if another episode favored it.
+    for (const tag of dislikes) likes.delete(tag);
+    const cap = Math.max(0, limit);
+    return { likes: [...likes].slice(0, cap), dislikes: [...dislikes].slice(0, cap) };
   } catch {
-    return [];
+    return { likes: [], dislikes: [] };
   }
 }
 
-/** A single prompt line biasing generation toward learned taste, or '' if none. */
-export function buildLearnedTasteLine(limit = 5): string {
-  const likes = getLearnedTasteLikes(limit);
-  if (likes.length === 0) return '';
-  return `Lean toward the artist's learned taste from past sessions: ${likes.join(', ')}.`;
+export function getLearnedTasteLikes(limit = 5): string[] {
+  return getLearnedTaste(limit).likes;
+}
+
+/** A single prompt line for past preferences, or '' when none are available. */
+export function buildLearnedTasteLine(limit = 5, include?: (tag: string) => boolean): string {
+  const { likes, dislikes } = getLearnedTaste(limit, include);
+  return [
+    likes.length ? `Lean toward the artist's learned taste from past sessions: ${likes.join(', ')}.` : '',
+    dislikes.length ? `Avoid ${dislikes.join(', ')}.` : '',
+  ].filter(Boolean).join(' ');
 }

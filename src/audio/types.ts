@@ -107,6 +107,8 @@ export interface DynamicsParams {
 
 /** Visual mapping composition parameters. */
 export interface CompositionParams {
+  /** Available only when RMS history supports a tempo estimate. */
+  tempo?: import('./BPMKeyDetector.js').TempoResult;
   /** Focal point visual weight (0-1). */
   focalWeight: number;
   /** Left-right balance (0 = left, 0.5 = center, 1 = right). */

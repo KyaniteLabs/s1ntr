@@ -16,6 +16,13 @@ function runCycle(mode: string, count = 2) {
   const bin = join(root, 'bin');
   mkdirSync(home);
   mkdirSync(bin);
+  if (mode === 'archive') {
+    const seeds = join(root, '.sinter', 'seed-archive');
+    mkdirSync(seeds, { recursive: true });
+    writeFileSync(join(seeds, 'shader-0.json'), JSON.stringify({
+      kind: 'accepted-piece', score: 0.87, domain: 'shader', seed: 'shader-0', sourceSha256: 'a'.repeat(64),
+    }));
+  }
   const generations = join(root, 'generations.log');
   writeFileSync(join(bin, 'node'), '#!/bin/sh\nFAKE_PATH_NODE=1 exec "$FAKE_NODE_EXEC" "$@"\n', { mode: 0o755 });
   writeFileSync(join(bin, 'sinter'), String.raw`
@@ -33,6 +40,19 @@ const mode = process.env.FAKE_MODE;
 if (mode === 'missing-teaching' && args.includes('--teach') && process.env.SINTER_TEACH_STRICT === '1') {
   writeSync(2, 'TEACHING_SNAPSHOT_MISSING:' + args[args.indexOf('--teach') + 1] + '\n');
   process.exit(1);
+}
+if (mode === 'archive') {
+  require('node:fs').writeFileSync('.sinter/seed-archive/p5-1.json', JSON.stringify({
+    kind: 'accepted-piece', score: 0.8, domain: 'p5', seed: 'p5-1', sourceSha256: 'b'.repeat(64),
+  }));
+}
+if (mode === 'partial-unscored' && count === 2) {
+  writeSync(1, '⭐ Quality score: unscored (judge could not score) (failureClass=infra, confidence=0.00)\n');
+  process.exit(0);
+}
+if (mode === 'degraded') {
+  writeSync(1, '⭐ Quality score: 0.8 [degraded: offline] (failureClass=infra, confidence=0.00)\n');
+  process.exit(0);
 }
 if (mode === 'all-failed') {
   writeSync(2, 'EXECUTOR_AUTHORITY_UNAVAILABLE\n');
@@ -52,6 +72,7 @@ writeSync(1, mode === 'no-score' ? 'generation completed without a score\n' : '�
     env: {
       ...process.env,
       HOME: home,
+      SINTER_PROJECT_ROOT: root,
       PATH: bin + ':' + process.env.PATH,
       FAKE_NODE_EXEC: process.execPath,
       SINTER_DREAM_QUEUE_PATH: join(root, 'queue.json'),
@@ -72,12 +93,12 @@ afterEach(() => {
 
 describe('self-improve-cycle CLI exit status', () => {
   it('fails scoped generations without an active teaching snapshot', () => {
-    const { result, record } = runCycle('missing-teaching', 10);
+    const { result, record } = runCycle('missing-teaching', 15);
     expect(result.status).toBe(1);
-    expect(record).toMatchObject({ requested: 10, completed: 3, failRate: 0.7,
-      failureClasses: { teaching_snapshot_missing: 7 } });
+    expect(record).toMatchObject({ requested: 15, completed: 3, failRate: 0.8,
+      failureClasses: { teaching_snapshot_missing: 12 } });
     expect(record.failures.map(({ domain }: { domain: string }) => domain).sort())
-      .toEqual(['ascii', 'glsl', 'hydra', 'kinetic', 'p5', 'svg', 'three']);
+      .toEqual(['ascii', 'blender', 'custom', 'dataviz', 'glsl', 'html', 'hydra', 'kinetic', 'nbe', 'p5', 'svg', 'three']);
   });
 
   it('returns failure after logging an all-failed cycle', () => {
@@ -110,4 +131,24 @@ describe('self-improve-cycle CLI exit status', () => {
     expect(record).toMatchObject({ requested: 2, completed: 0, failRate: 0 });
     expect(generations).toHaveLength(2);
   });
+});
+
+it('measures accepted pieces in the actual governed project store', () => {
+  const { record } = runCycle('archive', 1);
+  expect(record.beforeDomains).toEqual({ glsl: 1 });
+  expect(record.afterDomains).toEqual({ glsl: 1, p5: 1 });
+  expect(record).toMatchObject({ archiveDelta: 1, admitted: 1, tops: { glsl: 0.87, p5: 0.8 } });
+});
+
+it('retains unscored evidence and fails a partially measured cycle', () => {
+  const { result, record } = runCycle('partial-unscored');
+  expect(result.status).toBe(1);
+  expect(record).toMatchObject({ unscored: 1, degradedCount: 1, realScores: [0.8], completed: 1 });
+  expect(record.evals[1]).toMatchObject({ score: null, evalFailureClass: 'infra' });
+});
+
+it('excludes legacy degraded values from progress and rejects the cycle', () => {
+  const { result, record } = runCycle('degraded', 4);
+  expect(record).toMatchObject({ degradedCount: 4, meanRealScore: null, realScores: [], intraCycleTrend: null });
+  expect(result.status).toBe(1);
 });

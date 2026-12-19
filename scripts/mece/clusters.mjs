@@ -27,6 +27,7 @@ export const CLUSTERS = {
   ],
   'C-gen': [
     'src/generators/',
+    'src/editions/',
     'src/render/',
     'src/composite/',
     'src/composition/',

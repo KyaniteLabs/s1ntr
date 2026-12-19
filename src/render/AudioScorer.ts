@@ -8,6 +8,8 @@
  * - Harmonic content
  */
 
+import { audioFloorFailure, measureAudioLevels } from './AudioFloor.js';
+
 export interface AudioScoreResult {
   /** Overall audio quality score (0-1) */
   score: number;
@@ -67,6 +69,11 @@ export class AudioScorer {
         return this.getEmptyResult('Audio scoring skipped: no samples provided');
       }
 
+      const levels = measureAudioLevels(samples);
+      if (levels.error) return this.getEmptyResult(levels.error);
+      // Keep descriptive metrics available for diagnosis of an overloaded mix.
+      const levelWarning = audioFloorFailure(null, levels.peakAmplitude);
+
       // Calculate metrics
       const frequencyVariety = this.calculateFrequencyVariety(samples, sampleRate);
       const dynamics = this.calculateDynamics(samples);
@@ -82,13 +89,14 @@ export class AudioScorer {
 
       return {
         score: Math.max(0, Math.min(1, score)),
+        ...(levelWarning ? { warnings: [levelWarning] } : {}),
         frequencyVariety,
         dynamics,
         rhythm,
         harmonic,
         metrics: {
           spectralEntropy: frequencyVariety,
-          dynamicRange: this.calculateDynamicRange(samples),
+          dynamicRange: this.calculateDynamicRange(samples, levels.peakAmplitude),
           onsetCount: this.detectOnsets(samples, sampleRate).length,
           zeroCrossingRate: this.calculateZeroCrossingRate(samples),
         },
@@ -220,19 +228,16 @@ export class AudioScorer {
   /**
    * Calculate dynamic range (ratio of max to min significant amplitude)
    */
-  private calculateDynamicRange(samples: Float32Array): number {
-    const max = Math.max(...samples.map(Math.abs));
-    
-    // Find minimum above noise floor
+  private calculateDynamicRange(samples: Float32Array, max: number): number {
+    // A ten-second recording exceeds the engine's argument limit for spread.
     const noiseFloor = 0.001;
-    const significantSamples = samples.filter(s => Math.abs(s) > noiseFloor);
-    
-    if (significantSamples.length === 0) return 0;
-    
-    const min = Math.min(...significantSamples.map(Math.abs));
-    
-    if (min === 0 || max === 0) return 0;
-    
+    let min = Infinity;
+    for (const sample of samples) {
+      const amplitude = Math.abs(sample);
+      if (amplitude > noiseFloor && amplitude < min) min = amplitude;
+    }
+    if (min === Infinity) return 0;
+
     // Calculate in dB
     const rangeDb = 20 * Math.log10(max / min);
     

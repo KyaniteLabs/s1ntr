@@ -19,7 +19,8 @@ export const LEARN_FROM_EXISTING_ART_USAGE = `Usage: sinter learn-from-existing-
   --dry-run               write nothing; print per-organ counts
   --json                  print the report as JSON`;
 
-export function parseDigestArgs(argv: readonly string[], cwd = process.cwd(), env = process.env): { opts: DigestOptions; json: boolean } {
+export function parseDigestArgs(argv: readonly string[], cwd = process.cwd(), env = process.env,
+  output: Pick<Console, 'error'> = console): { opts: DigestOptions; json: boolean } {
   const roots: string[] = []; const v: Record<string, string> = {}; const flag = new Set<string>();
   const withValue = new Set(['--root', '--project-root', '--home', '--learning-dir', '--likes', '--wall', '--crosswalk', '--state-root', '--holdout-prompts', '--holdout-files', '--freeze-holdout-percent', '--limit']);
   for (let i = 0; i < argv.length; i++) {
@@ -37,7 +38,7 @@ export function parseDigestArgs(argv: readonly string[], cwd = process.cwd(), en
     learningDir: rel('--learning-dir') ?? path.join(projectRoot, '.sinter', 'learning'), likesFile: v['--likes'] ? v['--likes'].split(',').map(f => path.resolve(cwd, f)).join(',') : undefined, wallDir: rel('--wall'), stateRoot: rel('--state-root'),
     holdoutPrompts: rel('--holdout-prompts'), holdoutFiles: rel('--holdout-files'), freezeHoldoutPercent: num('--freeze-holdout-percent'),
     dryRun: flag.has('--dry-run'), withModelCalls: flag.has('--with-model-calls'), skipPython: flag.has('--skip-python'), limit: num('--limit') || undefined,
-    log: (l: string) => console.error(l) } };
+    log: (l: string) => output.error(l) } };
 }
 
 export function formatDigestReport(r: DigestReport): string {
@@ -50,15 +51,15 @@ export function formatDigestReport(r: DigestReport): string {
   return out.join('\n');
 }
 
-export async function runLearnFromExistingArt(argv: readonly string[]): Promise<number> {
-  if (argv.includes('--help') || argv.includes('-h') || argv.length === 0) { console.log(LEARN_FROM_EXISTING_ART_USAGE); return argv.length === 0 ? 1 : 0; }
-  let parsed; try { parsed = parseDigestArgs(argv); } catch (e) { console.error(`${(e as Error).message}\n${LEARN_FROM_EXISTING_ART_USAGE}`); return 1; }
+export async function runLearnFromExistingArt(argv: readonly string[], output: Pick<Console, 'log' | 'error'> = console): Promise<number> {
+  if (argv.includes('--help') || argv.includes('-h') || argv.length === 0) { output.log(LEARN_FROM_EXISTING_ART_USAGE); return argv.length === 0 ? 1 : 0; }
+  let parsed; try { parsed = parseDigestArgs(argv, process.cwd(), process.env, output); } catch (e) { output.error(`${(e as Error).message}\n${LEARN_FROM_EXISTING_ART_USAGE}`); return 1; }
   let report: DigestReport;
   try { report = await runDigest(parsed.opts); }
   catch (error) {
-    console.error(`learn-from-existing-art: ${(error as Error).message}`);
+    output.error(`learn-from-existing-art: ${(error as Error).message}`);
     return 1;
   }
-  console.log(parsed.json ? JSON.stringify(report, null, 2) : formatDigestReport(report));
+  output.log(parsed.json ? JSON.stringify(report, null, 2) : formatDigestReport(report));
   return Object.values(report.organs).some(c => c.failed > 0) ? 2 : 0;
 }

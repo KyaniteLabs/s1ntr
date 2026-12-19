@@ -238,3 +238,16 @@ describe('ConfidenceSynthesizer', () => {
     });
   });
 });
+
+it('normalizes ratios, rejects invalid blends, and refuses invalid critic scores', () => {
+  const combine = (scoring: number, aesthetic: number) =>
+    synthesize(makeScoringResult(), makeAestheticReport(), { scoring, aesthetic });
+  expect(combine(2, 2).quality).toBe(0.75);
+  for (const [a, b] of [[0, 0], [-1, 2], [1, NaN], [Infinity, 0]]) {
+    expect(() => combine(a, b)).toThrow(/weight/i);
+  }
+  for (const score of [NaN, -0.01, 1.01, Infinity]) {
+    expect(() => synthesize(makeScoringResult({ score }), makeAestheticReport())).toThrow(/score/i);
+    expect(() => synthesize(makeScoringResult(), makeAestheticReport({ score }))).toThrow(/score/i);
+  }
+});

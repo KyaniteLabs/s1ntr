@@ -14,6 +14,7 @@
 
 import { existsSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 
 import type { SinterFS } from '../fs/SinterFS.js';
 import { IllegalTaskTransitionError, canTransitionTask } from './types.js';
@@ -118,9 +119,14 @@ export class TaskLedger {
 
   /** Record an attempt. Stores both a manifest and a ref. */
   recordAttempt(attempt: TaskAttempt): void {
-    // Write the attempt data as a manifest
+    const name = `${TASK_PREFIX}/${attempt.taskId}/attempt/${attempt.id}`;
+    const existing = this.fs.readManifest(name);
+    if (existing) {
+      if (isDeepStrictEqual(existing, JSON.parse(JSON.stringify(attempt)))) return;
+      throw new Error(`Attempt ${attempt.id} already exists for task ${attempt.taskId}`);
+    }
     this.fs.writeManifest(
-      `${TASK_PREFIX}/${attempt.taskId}/attempt/${attempt.id}`,
+      name,
       attempt as unknown as Record<string, unknown>,
     );
 
@@ -216,6 +222,8 @@ export class TaskLedger {
           semanticScore: (d.semanticScore as number) ?? 0,
           testPassed: (d.testPassed as boolean) ?? false,
           evaluatedAt: (d.evaluatedAt as string) ?? '',
+          ...(typeof d.verifyStdout === 'string' ? { verifyStdout: d.verifyStdout } : {}),
+          ...(typeof d.verifyStderr === 'string' ? { verifyStderr: d.verifyStderr } : {}),
         });
       }
     }
@@ -229,11 +237,10 @@ export class TaskLedger {
   recordDecision(decision: TaskDecision): void {
     // Refuse an acceptance the task cannot take BEFORE writing the decision,
     // so a refused move never leaves an orphan 'accepted' decision on disk.
-    if (decision.decision === 'accepted') {
-      const task = this.loadTask(decision.taskId);
-      if (task && !canTransitionTask(task.status, 'completed')) {
-        throw new IllegalTaskTransitionError(decision.taskId, task.status, 'completed');
-      }
+    const task = this.loadTask(decision.taskId);
+    if (!task) throw new Error(`Task not found: ${decision.taskId}`);
+    if (decision.decision === 'accepted' && !canTransitionTask(task.status, 'completed')) {
+      throw new IllegalTaskTransitionError(decision.taskId, task.status, 'completed');
     }
 
     this.fs.writeManifest(

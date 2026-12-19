@@ -252,7 +252,7 @@ describe('production Liminal runtime bootstrap', () => {
     delete process.env.FORGEJO_ACTIONS;
     try {
       expect(() => resolveProductionSourceRefs({ repoRoot: repo }))
-        .toThrow('LIMINAL_PRODUCTION_SOURCE_REFS_UNRESOLVED');
+        .toThrow('LIMINAL_PRODUCTION_SOURCE_REFS_UNRESOLVED: missing refs/remotes/origin/main');
     } finally {
       if (prior === undefined) delete process.env.FORGEJO_ACTIONS;
       else process.env.FORGEJO_ACTIONS = prior;

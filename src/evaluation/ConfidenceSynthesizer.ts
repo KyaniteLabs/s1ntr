@@ -37,11 +37,17 @@ export function synthesize(
   const scoringWeight = weights.scoring ?? 0.6;
   const aestheticWeight = weights.aesthetic ?? 0.4;
 
+  const total = scoringWeight + aestheticWeight;
+  if (!Number.isFinite(total) || scoringWeight < 0 || aestheticWeight < 0 || total <= 0) {
+    throw new RangeError('Critic weights must be non-negative with a positive finite total');
+  }
   const scoringScore = scoringResult.score;
   const aestheticScore = aestheticReport.score;
 
-  // Overall quality = weighted blend
-  const quality = (scoringScore * scoringWeight) + (aestheticScore * aestheticWeight);
+  if (![scoringScore, aestheticScore].every(score => Number.isFinite(score) && score >= 0 && score <= 1)) {
+    throw new RangeError('Critic scores must be finite and within [0, 1]');
+  }
+  const quality = scoringScore * (scoringWeight / total) + aestheticScore * (aestheticWeight / total);
 
   // Agreement: how close are the two critics?
   const delta = Math.abs(scoringScore - aestheticScore);

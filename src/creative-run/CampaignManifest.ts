@@ -499,6 +499,9 @@ export class CampaignCandidateLedger {
   }
 
   insert(insertion: CampaignCandidateInsertion): CampaignCandidateInsertion {
+    if (!['completed', 'failed', 'rejected'].includes(insertion.status)) {
+      throw new Error('Campaign candidate status is invalid');
+    }
     const key = `${insertion.briefId}:${insertion.candidateSlotId}`;
     const brief = this.#slots.get(key);
     if (!brief) throw new Error(`Campaign candidate slot ${key} is not frozen in this manifest`);

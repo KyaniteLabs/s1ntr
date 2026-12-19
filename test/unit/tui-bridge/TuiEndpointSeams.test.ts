@@ -1,3 +1,4 @@
+import { JSDOM } from 'jsdom';
 import { describe, expect, it, vi } from 'vitest';
 import { TuiControlEndpoints } from '../../../src/tui-bridge/endpoints/TuiControlEndpoints.js';
 import { TuiMicPreviewEndpoints } from '../../../src/tui-bridge/endpoints/TuiMicPreviewEndpoints.js';
@@ -49,5 +50,71 @@ describe('TUI bridge endpoint seams', () => {
       { type: 'preview.content', content: 'abc', previewType: 'image' },
       { type: 'preview.completed', content: 'RMS: 0.42', previewType: 'music' },
     ]);
+  });
+});
+
+describe('microphone page delivery', () => {
+  function fixture() {
+    const mic = new TuiMicPreviewEndpoints({
+      getStatus: vi.fn(() => ({ sessionId: 'demo' } as never)),
+      publishEvent: vi.fn(), emitCommandResponse: vi.fn(),
+    }, () => 'http://127.0.0.1:3333');
+    const dom = new JSDOM(mic.renderPage('demo'), {
+      url: 'http://127.0.0.1:3333/demo/mic-preview', runScripts: 'dangerously', pretendToBeVisual: true,
+      beforeParse(window) {
+        const brush = { addColorStop: vi.fn() };
+        const ctx = new Proxy({}, { get: () => () => brush });
+        Object.defineProperty(window.HTMLCanvasElement.prototype, 'getContext', { value: () => ctx });
+      },
+    });
+    return dom.window;
+  }
+
+  it('keeps failed bridge updates visible and clears the error only after successful delivery', async () => {
+    const window = fixture();
+    try {
+      const post = vi.fn().mockResolvedValueOnce(new Response(null, { status: 503 }))
+        .mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce(new Response());
+      window.fetch = post;
+      await window.send('frame');
+      expect(window.document.body.textContent).toContain('HTTP 503');
+      await window.send('frame');
+      expect(window.document.body.textContent).toContain('offline');
+      await window.send('complete', true);
+      expect(window.document.getElementById('delivery')?.textContent).toBe('');
+    } finally { window.close(); }
+  });
+
+  it('sends completion after an in-flight preview and drops superseded live frames', async () => {
+    const window = fixture();
+    try {
+      let finish!: (reply: Response) => void;
+      const pending = new Promise<Response>(resolve => { finish = resolve; });
+      const post = vi.fn().mockReturnValueOnce(pending).mockResolvedValue(new Response());
+      window.fetch = post;
+      const live = window.send('live');
+      const duplicate = window.send('duplicate');
+      const final = window.send('done', true);
+      expect(post).toHaveBeenCalledTimes(1);
+      finish(new Response());
+      await Promise.all([live, duplicate, final]);
+      expect(post).toHaveBeenCalledTimes(2);
+      expect(JSON.parse(post.mock.calls[1][1].body)).toMatchObject({ content: 'done', done: true });
+    } finally { window.close(); }
+  });
+
+  it('prevents double capture during permission prompts and releases the control on denial', async () => {
+    const window = fixture();
+    try {
+      window.fetch = vi.fn().mockResolvedValue(new Response());
+      const request = vi.fn().mockRejectedValue(new Error('permission denied'));
+      Object.defineProperty(window.navigator, 'mediaDevices', { value: { getUserMedia: request } });
+      const start = window.document.getElementById('start') as HTMLButtonElement;
+      start.click();
+      start.click();
+      expect(request).toHaveBeenCalledTimes(1);
+      await vi.waitFor(() => expect(start.disabled).toBe(false));
+      expect(window.document.getElementById('out')?.textContent).toContain('permission was denied');
+    } finally { window.close(); }
   });
 });

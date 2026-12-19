@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 
 import { isEvaluationDegraded, isHonestFitnessScore } from '../core/fitnessHonesty.js';
+import { withFileLock } from '../utils/fileLock.js';
 import type { LoopResult } from '../core/LoopConfig.js';
 
 export const FITNESS_OBSERVATION_SCHEMA_VERSION = 1;
@@ -178,37 +179,14 @@ export function createFitnessObservation(input: FitnessObservationInput): Fitnes
   };
 }
 
-function sleep(ms: number): Promise<void> {
-  return new Promise(resolve => setTimeout(resolve, ms));
+function ignoreMissing(error: unknown): void {
+  if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
 }
 
-async function acquireLock(
-  lockPath: string,
-  timeoutMs: number,
-): Promise<() => Promise<void>> {
-  const startedAt = Date.now();
-  for (;;) {
-    try {
-      const handle = await open(lockPath, 'wx');
-      await handle.writeFile(`${process.pid}\n`);
-      return async () => {
-        await handle.close();
-        await unlink(lockPath).catch(() => undefined);
-      };
-    } catch (error) {
-      const code = (error as NodeJS.ErrnoException).code;
-      if (code !== 'EEXIST') throw error;
-      const lockStat = await stat(lockPath).catch(() => null);
-      if (lockStat && Date.now() - lockStat.mtimeMs > LOCK_STALE_MS) {
-        await unlink(lockPath).catch(() => undefined);
-        continue;
-      }
-      if (Date.now() - startedAt >= timeoutMs) {
-        throw new Error(`Timed out waiting for fitness observation lock: ${lockPath}`);
-      }
-      await sleep(10);
-    }
-  }
+function archiveLimit(options: FitnessObservationStoreOptions): number {
+  const count = options.maxArchives ?? DEFAULT_MAX_ARCHIVES;
+  if (!Number.isSafeInteger(count) || count < 0) throw new RangeError('maxArchives must be a non-negative integer');
+  return count;
 }
 
 async function rotateIfNeeded(
@@ -217,17 +195,15 @@ async function rotateIfNeeded(
   maxBytes: number,
   maxArchives: number,
 ): Promise<void> {
-  const active = await stat(filePath).catch(() => null);
+  const active = await stat(filePath).catch(ignoreMissing);
   if (!active || active.size === 0 || active.size + incomingBytes <= maxBytes) return;
   if (maxArchives < 1) {
     await unlink(filePath);
     return;
   }
-  await unlink(`${filePath}.${maxArchives}`).catch(() => undefined);
+  await unlink(`${filePath}.${maxArchives}`).catch(ignoreMissing);
   for (let index = maxArchives - 1; index >= 1; index -= 1) {
-    await rename(`${filePath}.${index}`, `${filePath}.${index + 1}`).catch(error => {
-      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
-    });
+    await rename(`${filePath}.${index}`, `${filePath}.${index + 1}`).catch(ignoreMissing);
   }
   await rename(filePath, `${filePath}.1`);
 }
@@ -244,11 +220,12 @@ export async function appendFitnessObservation(
   const observation = createFitnessObservation(input);
   const line = `${JSON.stringify(observation)}\n`;
   const maxBytes = options.maxBytes ?? DEFAULT_MAX_BYTES;
-  if (maxBytes < 1 || Buffer.byteLength(line) > maxBytes) {
+  const maxArchives = archiveLimit(options);
+  if (!Number.isSafeInteger(maxBytes) || maxBytes < 1) throw new RangeError('maxBytes must be a positive integer');
+  if (Buffer.byteLength(line) > maxBytes) {
     throw new Error('Fitness observation exceeds the configured retention size');
   }
-  const release = await acquireLock(`${filePath}.lock`, options.lockTimeoutMs ?? 5_000);
-  try {
+  return withFileLock(`${filePath}.lock`, async () => {
     if (options.uniqueRunId) {
       const { observations } = await readFitnessObservations(options);
       const prior = observations.find(row => row.runId === observation.runId);
@@ -258,7 +235,7 @@ export async function appendFitnessObservation(
       filePath,
       Buffer.byteLength(line),
       maxBytes,
-      options.maxArchives ?? DEFAULT_MAX_ARCHIVES,
+      maxArchives,
     );
     const handle = await open(filePath, 'a');
     try {
@@ -267,10 +244,8 @@ export async function appendFitnessObservation(
     } finally {
       await handle.close();
     }
-  } finally {
-    await release();
-  }
-  return { filePath, observation };
+    return { filePath, observation };
+  }, { timeoutMs: options.lockTimeoutMs ?? 5_000, staleMs: LOCK_STALE_MS });
 }
 
 function isFitnessObservation(value: unknown): value is FitnessObservation {
@@ -286,7 +261,7 @@ function isFitnessObservation(value: unknown): value is FitnessObservation {
     && row.activeAdaptationIds.every(id => typeof id === 'string' && id.length > 0)
     && new Set(row.activeAdaptationIds).size === row.activeAdaptationIds.length;
   if (
-    typeof row.confidence !== 'number'
+    typeof row.confidence !== 'number' || !Number.isFinite(row.confidence)
     || !FITNESS_FAILURE_CLASSES.has(row.failureClass as FitnessFailureClass)
   ) return false;
   const honest = isHonestFitnessScore(row.confidence, row.failureClass as FitnessFailureClass);
@@ -298,10 +273,10 @@ function isFitnessObservation(value: unknown): value is FitnessObservation {
   return scoreStateValid
     && row.schemaVersion === FITNESS_OBSERVATION_SCHEMA_VERSION
     && typeof row.timestamp === 'string'
-    && typeof row.runId === 'string'
+    && typeof row.runId === 'string' && row.runId.trim().length > 0
     && typeof row.domain === 'string'
     && typeof row.sourceFingerprint === 'string'
-    && typeof row.score === 'number'
+    && typeof row.score === 'number' && Number.isFinite(row.score)
     && episodeValid
     && providerValid
     && modelValid
@@ -339,7 +314,7 @@ export async function readFitnessObservations(
   options: FitnessObservationStoreOptions = {},
 ): Promise<{ observations: FitnessObservation[]; malformedCount: number }> {
   const filePath = resolveFitnessObservationPath(options);
-  const maxArchives = options.maxArchives ?? DEFAULT_MAX_ARCHIVES;
+  const maxArchives = archiveLimit(options);
   const paths: string[] = [];
   for (let index = maxArchives; index >= 1; index -= 1) {
     paths.push(`${filePath}.${index}`);
@@ -385,6 +360,7 @@ export function aggregateFitnessObservations(
     byCohort: { control: EMPTY_GROUP(), treatment: EMPTY_GROUP() },
   };
   const durationCounts = new Map<FitnessSeatMediumStats, number>();
+  const attributed = new Set<FitnessSeatMediumStats>();
   for (const observation of observations) {
     addToGroup(report, observation);
     addToGroup(groupFor(report.byDomain, observation.domain), observation);
@@ -400,7 +376,9 @@ export function aggregateFitnessObservations(
       seat.meanDurationMs = ((seat.meanDurationMs ?? 0) * n + observation.durationMs) / (n + 1);
       durationCounts.set(seat, n + 1);
     }
-    if (observation.scoreState !== 'unscored') {
+    // Legacy rows have no explicit score state. Recover it from the evaluator evidence.
+    if ((observation.scoreState ?? scoreStateFor(observation.confidence, observation.failureClass)) === 'scored') {
+      if (observation.provider && observation.model) attributed.add(seat);
       seat.meanScore = ((seat.meanScore ?? 0) * seat.scoredCount + observation.score) / (seat.scoredCount + 1);
       seat.scoredCount += 1;
     }
@@ -408,7 +386,7 @@ export function aggregateFitnessObservations(
   for (const [medium, seats] of Object.entries(report.byMediumSeat)) {
     let best: string | null = null;
     for (const [lane, seat] of Object.entries(seats)) {
-      if (seat.scoredCount < MIN_SCORED_FOR_BEST || seat.meanScore === null) continue;
+      if (!attributed.has(seat) || seat.scoredCount < MIN_SCORED_FOR_BEST || seat.meanScore === null) continue;
       if (best === null || seat.meanScore > (seats[best]?.meanScore ?? -Infinity)) best = lane;
     }
     report.bestSeatByMedium[medium] = best;

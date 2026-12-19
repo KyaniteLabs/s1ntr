@@ -70,8 +70,8 @@ export class ArchivePlacement {
     const { artifactRef, descriptor, lineage, qualityScore, signals, dreamAdmission, creativeLabel } = params;
     const cellId = this.computeCellId(descriptor);
 
-    // Quality gate
-    if (qualityScore < this.minQuality) {
+    // A replayed artifact must not occupy a second slot or overwrite its ref.
+    if (qualityScore < this.minQuality || this.index.has(artifactRef.uri)) {
       return { accepted: false, cellId, outcome: 'rejected' };
     }
 
@@ -108,13 +108,13 @@ export class ArchivePlacement {
     // Existing cell — compare with current elite
     if (!cell.elite || qualityScore > cell.elite.qualityScore) {
       const displaced = cell.elite;
-      // Demote current elite to near-elite
+      // The old elite outranks all near-elites. Keep the weakest last even
+      // when demotion fills the final slot without overflowing it.
       if (displaced) {
-        cell.nearElites.push(displaced);
-        // Trim near-elites if over capacity
+        cell.nearElites.unshift(displaced);
         if (cell.nearElites.length > this.nearEliteCapacity) {
-          cell.nearElites.sort((a, b) => b.qualityScore - a.qualityScore);
-          cell.nearElites = cell.nearElites.slice(0, this.nearEliteCapacity);
+          const evicted = cell.nearElites.pop()!;
+          this.index.delete(evicted.id);
         }
       }
       cell.elite = entry;
@@ -125,6 +125,9 @@ export class ArchivePlacement {
     }
 
     // Not elite-worthy — try near-elite (open slot or beats the weakest on quality)
+    if (this.nearEliteCapacity === 0) {
+      return { accepted: false, cellId, outcome: 'rejected' };
+    }
     const hasOpenSlot = cell.nearElites.length < this.nearEliteCapacity;
     const weakest = cell.nearElites[cell.nearElites.length - 1];
     const beatsOnQuality = !hasOpenSlot && qualityScore > weakest.qualityScore;
@@ -141,6 +144,7 @@ export class ArchivePlacement {
 
     if (hasOpenSlot || beatsOnQuality || noveltyTieBreak) {
       const displaced = !hasOpenSlot ? cell.nearElites.pop()! : undefined;
+      if (displaced) this.index.delete(displaced.id);
 
       cell.nearElites.push(entry);
       cell.nearElites.sort((a, b) => b.qualityScore - a.qualityScore);

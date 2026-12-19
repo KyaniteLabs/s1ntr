@@ -1,3 +1,4 @@
+import { PUBLIC_MEDIUMS } from '../../../src/types/mediumNames.js';
 import { describe, expect, it } from 'vitest';
 import fs from 'fs';
 import os from 'os';
@@ -123,7 +124,7 @@ describe('buildDomainPrompt', () => {
 
 describe('domain template coverage', () => {
   it('defines a routing template for every target domain', () => {
-    expect(TARGET_DOMAINS.length).toBe(10);
+    expect([...TARGET_DOMAINS].sort()).toEqual(PUBLIC_MEDIUMS.map(d => d === 'shader' ? 'glsl' : d).sort());
     for (const domain of TARGET_DOMAINS) {
       expect(typeof DOMAIN_TEMPLATES[domain]).toBe('function');
     }
@@ -621,5 +622,14 @@ describe('parseScoreLine (degraded-vs-real fitness honesty)', () => {
       evalFailureClass: 'infra',
       evalConfidence: 0,
     });
+  });
+});
+
+describe('score line numeric boundaries', () => {
+  it.each(['1.4', '0.9x', '0.8.4', '.', '8e-1', '0/1'])('does not bank malformed score %s', token => {
+    expect(parseScoreLine('⭐ Quality score: ' + token).score).toBeNull();
+  });
+  it('does not treat a timestamp or a model id as an HTTP rate limit', () => {
+    expect(classifyFailure('prompt run-142 ninety 14298 failed validation')).not.toBe('rate_limited');
   });
 });

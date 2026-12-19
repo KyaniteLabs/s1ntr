@@ -25,7 +25,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import puppeteer, { type Browser, type Page } from 'puppeteer';
 import { isPuppeteerChromeCompatible, resolveChromiumExecutablePath } from '../../src/utils/browserAssetFallbacks.js';
-import { sandboxOptOutArgs } from '../../src/security/SandboxConfig.js';
+import { sandboxOptOutArgs, SOFTWARE_WEBGL_ARGS } from '../../src/security/SandboxConfig.js';
 
 const require = createRequire(import.meta.url);
 const root = fileURLToPath(new URL('../..', import.meta.url));
@@ -244,7 +244,8 @@ beforeAll(async () => {
     userDataDir: path.join(temporary, 'profile'),
     ...(executablePath && isPuppeteerChromeCompatible(executablePath) ? { executablePath } : {}),
     // Chrome refuses its sandbox as root (CI containers); the fixture is local and loads nothing remote.
-    args: process.getuid?.() === 0 ? ['--no-sandbox'] : sandboxOptOutArgs(),
+    args: [...(process.getuid?.() === 0 ? ['--no-sandbox'] : sandboxOptOutArgs()),
+      '--use-angle=swiftshader', ...SOFTWARE_WEBGL_ARGS],
   });
 }, 120_000);
 

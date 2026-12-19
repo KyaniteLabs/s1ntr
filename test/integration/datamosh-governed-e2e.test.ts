@@ -109,7 +109,8 @@ d('datamosh through the governed production entrypoint', () => {
   }, 180_000);
 
   it.skipIf(canIsolate)('fails closed when the container denies the required namespaces', async () => {
-    expect(probeSandbox?.stderr.toString()).toMatch(/(?:namespace|permission|operation not permitted)/i);
+    // A read-only /proc can deny namespace setup specifically at the UID/GID map.
+    expect(probeSandbox?.stderr.toString()).toMatch(/(?:namespace|permission|operation not permitted|bwrap: setting up [ug]id map: read-only file system)/i);
     const outputDir = tmp('e2e-isolation-unavailable-');
     const result = await renderDatamosh(PLAN, { outputDir, footageRoot: footage, isolated: true });
     expect(result).toMatchObject({ success: false, failureKind: 'render', error: expect.stringMatching(/bwrap:/) });

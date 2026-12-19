@@ -73,9 +73,19 @@ export class HydraValidator {
       return { valid: false, errors };
     }
 
+    errors.push(...this.validateCalls(trimmed));
+    errors.push(...this.validateStructure(trimmed));
+    errors.push(...this.validateQuality(trimmed));
+    errors.push(...this.validateSemantics(trimmed));
+
+    return { valid: errors.length === 0, errors };
+  }
+
+  /** Compile and check transform signatures before accepting a generator retry. */
+  static validateCalls(trimmed: string): string[] {
     // Syntax gate: compile without executing — malformed code must be rejected
     // at validation so the escalation seat can retry, never shipped to the player.
-    let program: Node | undefined;
+    let program: Node;
     try {
       // Static parse only; nothing is evaluated. The shell runs the piece in a
       // try block of a classic <script>, after its prelude on the same line:
@@ -83,28 +93,11 @@ export class HydraValidator {
       parse(`${HYDRA_PIECE_PRELUDE} ${trimmed}`, { sourceType: 'script' });
       program = parse(trimmed, { sourceType: 'script', allowReturnOutsideFunction: true }).program;
     } catch (error) {
-      errors.push(`Hydra code has a syntax error and cannot run: ${error instanceof Error ? error.message : String(error)}`);
+      return [`Hydra code has a syntax error and cannot run: ${error instanceof Error ? error.message : String(error)}`];
     }
-    if (program) errors.push(...this.validateArgumentTypes(program), ...this.validateChainShape(program));
-
-    // Basic structure validation
-    errors.push(...this.validateStructure(trimmed));
-
-    // Quality checks
-    errors.push(...this.validateQuality(trimmed));
-
-    // Semantic validation
-    errors.push(...this.validateSemantics(trimmed));
-
-    return {
-      valid: errors.length === 0,
-      errors
-    };
+    return [...this.validateArgumentTypes(program), ...this.validateChainShape(program)];
   }
 
-  /**
-   * Validate Hydra structure - must have source and output
-   */
   private static validateStructure(code: string): string[] {
     const errors: string[] = [];
 
@@ -186,6 +179,52 @@ export class HydraValidator {
         ? `${root.callee.name}(...)` : 'a value';
     };
 
+    // Hydra noise() produces a texture. Arithmetic on that object inside a
+    // uniform callback can yield NaN every frame without a JS exception.
+    // Follow only values reaching the slot, never arbitrary nested functions,
+    // predicates, or helpers that might legitimately consume a texture.
+    const textureInNumber = (node: Node | null | undefined): Node | undefined => {
+      if (!node) return;
+      if (isSource(node)) return node;
+      switch (node.type) {
+        case 'BinaryExpression':
+          if (['+', '-', '*', '/', '%', '**'].includes(node.operator)) {
+            return textureInNumber(node.left) ?? textureInNumber(node.right);
+          }
+          break;
+        case 'UnaryExpression':
+          if (node.operator === '+' || node.operator === '-') return textureInNumber(node.argument);
+          break;
+        case 'ConditionalExpression':
+          return textureInNumber(node.consequent) ?? textureInNumber(node.alternate);
+        case 'LogicalExpression':
+          return textureInNumber(node.right);
+        case 'ArrowFunctionExpression':
+        case 'FunctionExpression':
+          if (node.body.type !== 'BlockStatement') return textureInNumber(node.body);
+          for (const statement of node.body.body) {
+            if (statement.type === 'ReturnStatement') return textureInNumber(statement.argument);
+          }
+          break;
+        case 'ArrayExpression':
+          for (const element of node.elements) {
+            const texture = textureInNumber(element);
+            if (texture) return texture;
+          }
+          break;
+        case 'CallExpression':
+          if (node.callee.type === 'MemberExpression' && node.callee.object.type === 'Identifier'
+            && node.callee.object.name === 'Math') {
+            for (const arg of node.arguments) {
+              const texture = textureInNumber(arg);
+              if (texture) return texture;
+            }
+          }
+          break;
+      }
+      return;
+    };
+
     const found: { at: number; message: string }[] = [];
     walk(program, (node) => {
       if (node.type !== 'CallExpression' && node.type !== 'OptionalCallExpression') return;
@@ -215,7 +254,11 @@ export class HydraValidator {
         }
       }
       args.slice(firstNumberSlot).forEach((arg, index) => {
-        if (!mayBeSource(arg)) return;
+        if (!mayBeSource(arg)) {
+          const texture = textureInNumber(arg);
+          if (texture) found.push({ at, message: `Hydra ${label} argument ${firstNumberSlot + index + 1} uses a texture (${describe(texture)}) in a numeric expression. Use Math.sin(time) for numeric motion or .modulate(noise(3), 0.1) for spatial motion.` });
+          return;
+        }
         found.push({ at, message: `Hydra ${label} argument ${firstNumberSlot + index + 1} is a source (${describe(arg)}), but ${label} takes numbers: hydra compiles it into a float slot and the frame renders black. Use a number, an array, or () => ...` });
       });
     });

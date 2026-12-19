@@ -130,6 +130,17 @@ describe('SelfImproveCompoundLoop', () => {
     expect(withMemory).toContain(baseline);
   });
 
+  it('recognizes the medium in a legacy failure and keeps general tips available', () => {
+    mockGetAdaptations.mockReturnValue([
+      { description: 'Run focused tests' },
+      { patternName: 'self-improve-failure', description: 'Self-improve old failed: SVG whitespace changed' },
+    ]);
+    const garden = withLearnedGuidance('Check garden budget');
+    expect(garden).toContain('Run focused tests');
+    expect(garden).not.toContain('SVG whitespace');
+    expect(withLearnedGuidance('Fix SVGGenerator')).toContain('SVG whitespace');
+  });
+
   it('injects adaptation ids into learned guidance lines (#583 identity feed-forward)', () => {
     mockGetAdaptations.mockReturnValue([
       {

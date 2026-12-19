@@ -17,7 +17,7 @@
  * LLM calls, bounded wall-clock.
  */
 
-import type { Browser } from 'playwright';
+import type { Browser, Page } from 'playwright';
 import {
   DARK_LUMINANCE_THRESHOLD,
   BRIGHT_LUMINANCE_THRESHOLD,
@@ -46,6 +46,19 @@ export async function createCompositionJudgePage(browser: Browser, width: number
     }
   });
   return context.newPage();
+}
+
+/** Chromium can finish loading a blocked iframe with its own text and icon, which look like live art to pixel checks. */
+export async function checkedCompositionLayers(page: Page) {
+  const handles = await page.$$('iframe.sinter-layer');
+  for (const handle of handles) {
+    const frame = await handle.contentFrame();
+    if (frame?.url().startsWith('chrome-error:')) {
+      const index = await handle.getAttribute('data-layer-index');
+      throw new Error(`layer ${index ?? '?'} loaded a browser error page. Check whether Chromium allows the embedded layer to load.`);
+    }
+  }
+  return handles;
 }
 
 export type CompositeMeasure = LuminanceMeasure;
@@ -137,6 +150,7 @@ export async function measureCompositeHtml(
     const page = await createCompositionJudgePage(browser, width, height);
     await page.setContent(html, { waitUntil: 'networkidle', timeout: navTimeoutMs });
     await new Promise((resolve) => setTimeout(resolve, settleMs));
+    await checkedCompositionLayers(page);
     const shot = (await page.screenshot()).toString('base64');
     // Drift guard for the inlined browser-side copies of these thresholds
     // (page.evaluate cannot close over module scope).

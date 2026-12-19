@@ -19,6 +19,27 @@ describe('AestheticModel', () => {
     await fs.rm(tmpDir, { recursive: true, force: true });
   });
 
+  it('prefers exact matches to near misses and isolates feedback from caller edits', () => {
+    const model = new AestheticModel();
+    const example = { behavior: [0], rating: 5, domain: 'svg' };
+    model.update([example, { behavior: [0.001], rating: 0, domain: 'svg' }]);
+    expect(model.predict([0], { domain: 'svg' })).toBe(1);
+    example.rating = 0;
+    expect(model.predict([0], { domain: 'svg' })).toBe(1);
+    expect(() => model.update([{ behavior: [NaN], rating: 8, domain: 'svg' }])).toThrow();
+    expect(() => new AestheticModel(0)).toThrow();
+  });
+
+  it('retains the active model after transient reads without moving the input', async () => {
+    const model = new AestheticModel();
+    model.update([{ behavior: [1], rating: 3, domain: 'svg' }]);
+    const folder = path.join(tmpDir, 'unreadable');
+    await fs.mkdir(folder);
+    await expect(model.load(folder)).rejects.toMatchObject({ code: 'EISDIR' });
+    expect(model.size()).toBe(1);
+    expect(await fs.readdir(tmpDir)).toEqual(['unreadable']);
+  });
+
   it('constructor defaults k to 5', () => {
     const model = new AestheticModel();
     expect(model.size()).toBe(0);

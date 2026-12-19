@@ -12,6 +12,10 @@ describe('mece assignCluster', () => {
     });
   });
 
+  it('owns edition modules under C-gen', () => {
+    expect(assignCluster('src/editions/Preservation.ts')).toEqual({ kind: 'cluster', clusterId: 'C-gen' });
+  });
+
   it('owns the creative-run directory and its files under C-surface', () => {
     expect(assignCluster('src/creative-run')).toEqual({ kind: 'cluster', clusterId: 'C-surface' });
     expect(assignCluster('src/creative-run/CreativeRunCoordinator.ts')).toEqual({

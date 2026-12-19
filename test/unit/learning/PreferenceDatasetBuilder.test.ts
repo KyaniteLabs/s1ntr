@@ -229,3 +229,35 @@ describe('PreferenceDatasetBuilder', () => {
     });
   });
 });
+
+it('keeps the newest direct vote per unordered pair regardless of input order (#12)', () => {
+  const vote = (id: string, comparedTo: string, capturedAt: string) =>
+    makeEntry(id, [0.5], 0.6, { action: 'pairwise-a', artifactId: id, comparedTo, capturedAt });
+  const rows = [
+    vote('a', 'b', '2026-01-01T10:00:00+01:00'),
+    vote('a', 'c', '2026-01-01T09:15:00Z'),
+    vote('b', 'a', '2026-01-01T09:30:00Z'),
+    makeEntry('c', [0.2], 0.6),
+  ];
+  for (const input of [rows, [...rows].reverse()]) {
+    const { pairs } = new PreferenceDatasetBuilder().build(input);
+    expect(pairs.map(p => [p.winner.id, p.loser.id]).sort()).toEqual([['a', 'c'], ['b', 'a']]);
+  }
+});
+
+it('keeps direct votes authoritative over inferred preferences for the same pair', () => {
+  const earlier = '2026-02-01T00:00:00Z';
+  const rows = [
+    makeEntry('a', [0.1], 0.1),
+    makeEntry('b', [0.9], 0.9, { artifactId: 'b', action: 'pin', capturedAt: earlier }),
+    makeEntry('c', [0.5], 0.5),
+  ];
+  const { pairs } = new PreferenceDatasetBuilder().build(rows, [
+    { action: 'pairwise-b', artifactId: 'b', comparedTo: 'a', capturedAt: '2026-02-02T00:00:00Z' },
+    { action: 'pairwise-a', artifactId: 'a', comparedTo: 'unknown', capturedAt: earlier },
+    { action: 'pairwise-a', artifactId: 'a', comparedTo: 'a', capturedAt: earlier },
+  ]);
+  expect(pairs.map(p => [p.winner.id, p.loser.id, p.source])).toEqual([
+    ['a', 'b', 'pairwise-b'], ['b', 'c', 'pin'], ['c', 'a', 'score-gap'],
+  ]);
+});

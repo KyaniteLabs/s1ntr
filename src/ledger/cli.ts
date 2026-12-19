@@ -80,9 +80,12 @@ export function parseArgs(args: string[]): LedgerCLIAction {
     };
   }
   if (argv[0] === 'batch') {
-    const maxIdx = argv.indexOf('--max-tasks');
-    const maxTasks = maxIdx !== -1 ? parseInt(argv[maxIdx + 1], 10) : undefined;
-    return { command: 'batch', maxTasks: !isNaN(maxTasks as number) ? maxTasks : undefined, dryRun: argv.includes('--dry-run') };
+    const flags = argv.filter(arg => arg === '--max-tasks' || arg.startsWith('--max-tasks='));
+    const raw = flags[0] === '--max-tasks' ? argv[argv.indexOf('--max-tasks') + 1] : flags[0]?.slice('--max-tasks='.length);
+    if (flags.length > 1 || (flags.length && (!/^\d+$/.test(raw ?? '') || !Number.isSafeInteger(Number(raw))))) {
+      throw new RangeError('--max-tasks requires one non-negative integer');
+    }
+    return { command: 'batch', maxTasks: raw === undefined ? undefined : Number(raw), dryRun: argv.includes('--dry-run') };
   }
   if (argv[0] === 'dashboard') {
     const fmtIdx = argv.indexOf('--format');
@@ -389,15 +392,19 @@ export async function execute(
     case 'batch': {
       console.log(`\n  Conveyor Batch\n`);
       const pendingTasks = ledger.listTasks().filter(t => t.status === 'pending');
+      const taskCount = Math.min(action.maxTasks ?? pendingTasks.length, pendingTasks.length);
       if (action.dryRun) {
-        console.log(`  [DRY RUN] Would process ${pendingTasks.length} pending task(s)${action.maxTasks ? ` (max ${action.maxTasks})` : ''}`);
+        console.log(`  [DRY RUN] Would process ${taskCount} pending task(s)${action.maxTasks !== undefined ? ` (max ${action.maxTasks})` : ''}`);
         for (const task of pendingTasks.slice(0, action.maxTasks ?? pendingTasks.length)) {
           console.log(`    ${task.id.padEnd(6)} ${task.taskClass.padEnd(18)} ${task.title}`);
         }
         break;
       }
       const runner = new ConveyorRunner(ledger);
-      const taskCount = action.maxTasks ? pendingTasks.slice(0, action.maxTasks).length : pendingTasks.length;
+      if (taskCount === 0) {
+        console.log('No tasks selected.');
+        break;
+      }
       const result = await runGoverned('ledger-batch', { maxTasks: action.maxTasks ?? null },
         taskCount * DEFAULT_TASK_ITERATIONS,
         () => runner.runBatch({ maxTasks: action.maxTasks }));

@@ -74,24 +74,24 @@ export async function simulateHillClimb(options: SimulationOptions) {
       const gauss = (): number => Math.sqrt(-2 * Math.log(1 - rng())) * Math.cos(2 * Math.PI * rng());
       const truth: boolean[] = [];
       const decisionModel: DecisionOracle = {
-        decide: async ({ state }) => {
+        decide: ({ state }) => {
           const [, a, b] = /<A-(\w+)>\n(.*)\n<\/A-\1>\n\n<B-\1>\n(.*)\n<\/B-\1>$/s.exec(state)!.slice(1);
           const margin = quality(b) - quality(a) + options.oracleNoise * gauss();
-          return { answers: { better: { type: 'noul', probability: 1 / (1 + Math.exp(-2 * margin)) } } };
+          return Promise.resolve({ answers: { better: { type: 'noul' as const, probability: 1 / (1 + Math.exp(-2 * margin)) } } });
         },
       };
       return {
         rng, truth,
         ports: {
           // Gains shrink as quality rises, so improving proposals get rarer: a plateau.
-          propose: async ({ incumbent, target, widen }: { incumbent: string; target: string; widen: boolean }) => {
+          propose: ({ incumbent, target, widen }: { incumbent: string; target: string; widen: boolean }) => {
             const q = quality(incumbent);
             const next = q + meanChange[target] - 0.15 * q + gauss() * (widen ? 2 : 1);
             truth.push(next > q);
-            return `q=${next}`;
+            return Promise.resolve(`q=${next}`);
           },
           oracle: pairOracle(decisionModel, 'higher q is better'),
-          verify: async (a: string, b: string) => quality(b) > quality(a),
+          verify: (a: string, b: string) => Promise.resolve(quality(b) > quality(a)),
         },
       };
     };
@@ -164,7 +164,8 @@ export async function simulateHillClimb(options: SimulationOptions) {
 /** Live ports for `run`; injectable so the argument handling is testable without providers. */
 export type LivePortsFactory = (options: LiveRunOptions) => Promise<{ ports: HillClimbPorts<string>; close(): Promise<void> }>;
 
-export async function runHillClimbCommand(cmdArgs: string[], livePorts: LivePortsFactory = buildProductionPorts): Promise<void> {
+export async function runHillClimbCommand(cmdArgs: string[], livePorts: LivePortsFactory = buildProductionPorts,
+  output: Pick<Console, 'log' | 'error'> = console): Promise<void> {
   const flag = (name: string): string | undefined =>
     cmdArgs.find(arg => arg.startsWith(`${name}=`))?.slice(name.length + 1);
   const num = (name: string, fallback: number): number => {
@@ -190,7 +191,7 @@ export async function runHillClimbCommand(cmdArgs: string[], livePorts: LivePort
 
   const problem = checkHillClimbArgs(cmdArgs);
   if (problem) {
-    console.error(`[hillclimb] ${problem}\n${USAGE}`);
+    output.error(`[hillclimb] ${problem}\n${USAGE}`);
     process.exitCode = 2;
     return;
   }
@@ -218,12 +219,12 @@ export async function runHillClimbCommand(cmdArgs: string[], livePorts: LivePort
       });
       const out = flag('out');
       if (out) writeFileSync(out, `${JSON.stringify(calibration, null, 2)}\n`);
-      if (skipped.unverified > 0) console.error(`[hillclimb] skipped ${skipped.unverified} rows without both p and gold`);
-      if (skipped.otherDomain > 0) console.error(`[hillclimb] skipped ${skipped.otherDomain} rows from other domains (or none)`);
+      if (skipped.unverified > 0) output.error(`[hillclimb] skipped ${skipped.unverified} rows without both p and gold`);
+      if (skipped.otherDomain > 0) output.error(`[hillclimb] skipped ${skipped.otherDomain} rows from other domains (or none)`);
       if (skipped.underCalibration > 0) {
-        console.error(`[hillclimb] skipped ${skipped.underCalibration} rows made under an active calibration (or without calibrationId)`);
+        output.error(`[hillclimb] skipped ${skipped.underCalibration} rows made under an active calibration (or without calibrationId)`);
       }
-      console.log(JSON.stringify(calibration, null, 2));
+      output.log(JSON.stringify(calibration, null, 2));
       return;
     }
 
@@ -235,7 +236,7 @@ export async function runHillClimbCommand(cmdArgs: string[], livePorts: LivePort
       }
       const calibration = parseCalibration(raw);
       if (!calibration) throw new Error(`${cmdArgs[2]} is not a usable calibration`);
-      console.log(decideStep(Number(cmdArgs[1]), calibration));
+      output.log(decideStep(Number(cmdArgs[1]), calibration));
       return;
     }
 
@@ -256,7 +257,7 @@ export async function runHillClimbCommand(cmdArgs: string[], livePorts: LivePort
       const live = await livePorts(options);
       try {
         const { summary } = await runLiveClimb(options, live.ports);
-        console.log(JSON.stringify(summary, null, 2));
+        output.log(JSON.stringify(summary, null, 2));
       } finally {
         await live.close();
       }
@@ -264,7 +265,7 @@ export async function runHillClimbCommand(cmdArgs: string[], livePorts: LivePort
     }
 
     if (cmdArgs[0] === 'simulate') {
-      console.log(JSON.stringify(await simulateHillClimb({
+      output.log(JSON.stringify(await simulateHillClimb({
         seeds: int('seeds', 20, 1, 1000), calibrationRuns: int('calibration-runs', 5, 0, 100),
         steps: int('steps', 400, 1, 100_000), patience: int('patience', 40, 1, 100_000),
         oracleNoise: nonNegative('oracle-noise', 1), seed: int('seed', 1, 0, 2 ** 31 - 1),
@@ -272,11 +273,11 @@ export async function runHillClimbCommand(cmdArgs: string[], livePorts: LivePort
       return;
     }
   } catch (error) {
-    console.error(`[hillclimb] ${error instanceof Error ? error.message : String(error)}`);
+    output.error(`[hillclimb] ${error instanceof Error ? error.message : String(error)}`);
     process.exitCode = 2;
     return;
   }
 
-  console.error(USAGE);
+  output.error(USAGE);
   process.exitCode = 2;
 }

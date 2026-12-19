@@ -13,6 +13,8 @@
 import fs from 'fs/promises';
 import path from 'path';
 import { randomBytes } from 'crypto';
+import { Logger } from '../utils/Logger.js';
+import { writeFileAtomic } from '../utils/atomicWrite.js';
 import { assertSafeSegment } from '../utils/normalizePath.js';
 
 export interface SeedMetadata {
@@ -82,7 +84,7 @@ export class SeedArchive {
     }
 
     try {
-      await fs.writeFile(filepath, JSON.stringify(seedData, null, 2), 'utf-8');
+      await writeFileAtomic(filepath, JSON.stringify(seedData, null, 2));
     } catch (error) {
       throw new Error(`Failed to save seed: ${error instanceof Error ? error.message : 'Unknown error'}`);
     }
@@ -142,7 +144,12 @@ export class SeedArchive {
       try {
         const entry = await this.loadSeed(name.slice(0, -'.json'.length));
         if (entry) out.push(entry);
-      } catch { /* skip a damaged entry */ }
+      } catch (error) {
+        // Failed I/O can hide whole sets of otherwise valid seeds. Only
+        // malformed entries may be omitted from a successful enumeration.
+        if (error && typeof error === 'object' && 'code' in error) throw error;
+        Logger.warn('SeedArchive', `Skipping damaged archive entry ${name}`, error instanceof Error ? error.message : String(error));
+      }
     }
     return out;
   }

@@ -15,6 +15,7 @@ import { homedir } from 'os';
 import { basename, join } from 'path';
 import { Result, ok, err } from 'neverthrow';
 import { writeFileAtomic } from '../utils/atomicWrite.js';
+import { isEnoent } from '../utils/errors.js';
 import { Logger } from '../utils/Logger.js';
 import { Status } from '../types/status.js';
 import { getGlobalEmbeddingService } from '../embeddings/EmbeddingService.js';
@@ -41,6 +42,8 @@ export interface AdaptationRecord {
   patternSeverity: 'low' | 'medium' | 'high' | 'critical';
   fixType: 'prompt' | 'template' | 'guardrail' | 'config' | 'code' | 'manual';
   targetFile?: string;
+  /** Applicable media or task domains for self-improvement outcomes. */
+  taskScopes?: string[];
   description: string;
   appliedAt: string;
   success: boolean;
@@ -90,6 +93,7 @@ export interface HarnessMemoryState {
 }
 
 const MEMORY_VERSION = 2;
+const ORPHAN_TEMP_AGE_MS = 24 * 60 * 60 * 1000;
 export const MAX_EPISODE_CODE_BYTES = 64 * 1024;
 export const MAX_RETAINED_EPISODES = 500;
 export const EPISODE_CODE_TRUNCATION_MARKER = '\n[... episode code truncated ...]';
@@ -140,6 +144,8 @@ export class HarnessMemory {
   private memoryFile: string;
   private dirty = false;
   private lastSaveFailed = false;
+  private readError?: PersistenceError;
+  private pendingSave?: Promise<Result<void, PersistenceError>>;
   private saveInterval?: NodeJS.Timeout;
 
   constructor() {
@@ -149,12 +155,14 @@ export class HarnessMemory {
   }
 
   /** Check if the last save operation failed. */
-  get hasSaveError(): boolean { return this.lastSaveFailed; }
+  get hasSaveError(): boolean { return this.lastSaveFailed || !!this.readError; }
 
   /**
    * Initialize memory - load from disk or create fresh
    */
   async initialize(): Promise<void> {
+    if (this.saveInterval) return;
+    this.readError = undefined;
     try {
       await fs.mkdir(this.memoryDir, { recursive: true });
 
@@ -164,7 +172,16 @@ export class HarnessMemory {
         await Promise.all(
           entries
             .filter(entry => entry.startsWith(prefix))
-            .map(entry => fs.unlink(join(this.memoryDir, entry))),
+            .map(async entry => {
+              const file = join(this.memoryDir, entry);
+              try {
+                // Another Sinter process may still be writing the snapshot.
+                const { mtimeMs } = await fs.stat(file);
+                if (Date.now() - mtimeMs > ORPHAN_TEMP_AGE_MS) await fs.unlink(file);
+              } catch (error) {
+                if (!isEnoent(error)) throw error;
+              }
+            }),
         );
       } catch (err) {
         Logger.warn('HarnessMemory', `Failed to clean temporary memory files: ${err instanceof Error ? err.message : err}`);
@@ -178,13 +195,12 @@ export class HarnessMemory {
         this.state = this.migrate(loaded);
         Logger.debug('HarnessMemory', `Loaded ${this.state.tasks.length} tasks, ${this.state.adaptations.length} adaptations, ${this.state.episodes.length} episodes`);
       } catch (err: unknown) {
-        const code = err instanceof Error ? (err as NodeJS.ErrnoException).code : undefined;
-        if (code === 'ENOENT') {
+        if (isEnoent(err)) {
           // File doesn't exist — expected on first run
           Logger.debug('HarnessMemory', 'No previous memory found, starting fresh');
         } else {
-          // Corrupted or unreadable file — log as warning, start fresh
-          Logger.warn('HarnessMemory', `Memory file unreadable, starting fresh: ${err instanceof Error ? err.message : err}`);
+          // Do not turn a read/parse failure into a destructive empty save.
+          throw err;
         }
         this.state = createDefaultState();
         const initSave = await this.save();
@@ -208,8 +224,10 @@ export class HarnessMemory {
       this.saveInterval.unref?.();
 
     } catch (err) {
-      Logger.error('HarnessMemory', `Initialization failed: ${err}`);
-      this.state = createDefaultState();
+      this.readError = new PersistenceError('Harness memory unavailable. Refusing to overwrite unreadable history.', {
+        cause: err instanceof Error ? err : undefined, retryable: false,
+      });
+      Logger.error('HarnessMemory', `Initialization failed, writes disabled: ${err}`);
     }
   }
 
@@ -219,7 +237,9 @@ export class HarnessMemory {
   async shutdown(): Promise<void> {
     if (this.saveInterval) {
       clearInterval(this.saveInterval);
+      this.saveInterval = undefined;
     }
+    await this.pendingSave;
     if (this.dirty) {
       const result = await this.save();
       if (result.isErr()) {
@@ -232,16 +252,30 @@ export class HarnessMemory {
    * Save state to disk
    */
   async save(): Promise<Result<void, PersistenceError>> {
+    if (this.readError) return err(this.readError);
+    // Serialize writes so an older snapshot can never rename over a newer one.
+    const job = this.pendingSave ? this.pendingSave.then(() => this.persist()) : this.persist();
+    this.pendingSave = job;
+    try {
+      return await job;
+    } finally {
+      if (this.pendingSave === job) this.pendingSave = undefined;
+    }
+  }
+
+  private async persist(): Promise<Result<void, PersistenceError>> {
     try {
       this.lastSaveFailed = false;
       this.state.episodes = this.state.episodes
         .map(episode => ({ ...episode, code: truncateEpisodeCode(episode.code) }))
         .slice(-MAX_RETAINED_EPISODES);
       this.state.lastUpdated = new Date().toISOString();
-      await writeFileAtomic(this.memoryFile, JSON.stringify(this.state, null, 2));
+      // A mutation during the await must still be dirty at shutdown.
       this.dirty = false;
+      await writeFileAtomic(this.memoryFile, JSON.stringify(this.state, null, 2));
       return ok(undefined);
     } catch (e) {
+      this.dirty = true;
       this.lastSaveFailed = true;
       return err(new PersistenceError('Failed to save harness memory', {
         cause: e instanceof Error ? e : undefined,
@@ -254,15 +288,26 @@ export class HarnessMemory {
    * Migrate old memory formats
    */
   private migrate(loaded: unknown): HarnessMemoryState {
-    const data = loaded as Partial<HarnessMemoryState> & { version?: number };
-    if (!data.version || data.version < MEMORY_VERSION) {
-      // Migration logic for future versions
-      data.version = MEMORY_VERSION;
+    if (!loaded || typeof loaded !== 'object' || Array.isArray(loaded)) throw new Error('Invalid memory root');
+    const data = loaded as Partial<HarnessMemoryState>;
+    if (data.version !== undefined && (!Number.isInteger(data.version) || data.version > MEMORY_VERSION)) {
+      throw new Error('Unsupported harness memory version');
     }
-    return {
-      ...createDefaultState(),
-      ...data,
-    };
+    const defaults = createDefaultState();
+    for (const field of ['tasks', 'episodes', 'patterns', 'adaptations'] as const) {
+      const rows = data[field];
+      if (rows !== undefined && (!Array.isArray(rows) || rows.some(row => !row || typeof row !== 'object' || Array.isArray(row)))) {
+        throw new Error('Invalid harness memory collection ' + field);
+      }
+    }
+    if (data.stats !== undefined && (!data.stats || typeof data.stats !== 'object' || Array.isArray(data.stats))) {
+      throw new Error('Invalid harness memory counters');
+    }
+    const stats = { ...defaults.stats, ...data.stats };
+    if (Object.values(stats).some(count => !Number.isSafeInteger(count) || count < 0)) {
+      throw new Error('Invalid harness memory count');
+    }
+    return { ...defaults, ...data, version: MEMORY_VERSION, stats };
   }
 
   // ==================== Task Operations ====================
@@ -606,7 +651,7 @@ export class HarnessMemory {
     lastUpdated: string;
   } {
     return {
-      initialized: true,
+      initialized: !!this.saveInterval,
       tasksTotal: this.state.tasks.length,
       tasksPending: this.state.tasks.filter(t => t.status === Status.PENDING).length,
       tasksInProgress: this.state.tasks.filter(t => t.status === Status.IN_PROGRESS).length,

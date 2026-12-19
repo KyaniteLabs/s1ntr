@@ -1,3 +1,4 @@
+import { Logger } from '../utils/Logger.js';
 import { MetabolicEntropyEngine } from '../entropy/MetabolicEntropyEngine.js';
 import type { GenerationEvaluation } from '../core/types/GenerationEvaluation.js';
 
@@ -313,7 +314,7 @@ function loadSystemLessons(domain: string): HardeningHint[] {
     const parsed = JSON.parse(readFileSync(lessonsPath, 'utf8')) as HardeningHint[];
     return parsed.filter(h => h.domains === 'all' || (Array.isArray(h.domains) && h.domains.includes(domain)));
   } catch (error) {
-    console.warn(`[teaching] system lessons file is invalid and was skipped: ${error instanceof Error ? error.message : String(error)}`);
+    Logger.warn('teaching', `system lessons file is invalid and was skipped: ${error instanceof Error ? error.message : String(error)}`);
     return [];
   }
 }

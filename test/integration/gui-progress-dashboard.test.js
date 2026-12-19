@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import fs from 'fs/promises';
+import { JSDOM } from 'jsdom';
 import http from 'http';
 import os from 'os';
 import path from 'path';
@@ -123,5 +124,82 @@ describe('GUI progress dashboard', () => {
     expect((html.match(/data-src="\/api\/archive\/p5_test_/g) || [])).toHaveLength(3);
     expect((html.match(/data-src="\/api\/archive\/glsl_test_/g) || [])).toHaveLength(3);
     expect(html).not.toContain('show all');
+  });
+
+  const get = suffix => fetch(`http://127.0.0.1:${port}${suffix}`);
+  const archive = () => path.join(tempDir, '.sinter', 'archive', 'quality_archive.json');
+  const ledger = () => process.env.SINTER_PROGRESS_LEDGER_PATH;
+
+  it('shows an empty dashboard before the first archive and refuses malformed archives', async () => {
+    const original = await fs.readFile(archive());
+    try {
+      await fs.unlink(archive());
+      const response = await get('/progress');
+      expect(response.status).toBe(200);
+      expect(await response.text()).toContain('top —');
+      await fs.writeFile(archive(), '{"other":[]}');
+      expect((await get('/api/progress/data')).status).toBe(500);
+    } finally { await fs.writeFile(archive(), original); }
+  });
+
+  it('ranks by quality, handles additional domains and respects recorded attribution', async () => {
+    const original = await fs.readFile(archive());
+    try {
+      const data = JSON.parse(original);
+      data.archives.p5[0].qualityScore = 0.98;
+      data.archives.music = [{ ...data.archives.p5[1], id: 'musical', domain: 'music',
+        metadata: { generatorModel: 'TestScore', rescore: { priorScore: null } } }];
+      await fs.writeFile(archive(), JSON.stringify(data));
+      const dashboard = await (await get('/progress')).text();
+      expect(dashboard).toContain('data-src="/api/archive/p5_test_0/render"');
+      expect(dashboard).toContain('data-domain="music"');
+      expect(dashboard).toContain('model (recorded): TestScore');
+      expect(dashboard).not.toContain('0.00 →');
+      const { tops } = await (await get('/api/archive/tops')).json();
+      expect(tops[0].id).toBe('p5_test_0');
+      expect(tops.map(entry => entry.id)).not.toContain('p5_quarantined');
+    } finally { await fs.writeFile(archive(), original); }
+  });
+
+  it('refreshes the panels and snapshot together and keeps the last good data on a failed refresh', async () => {
+    const original = await fs.readFile(ledger());
+    const originalArchive = await fs.readFile(archive());
+    const html = await (await get('/progress')).text();
+    const dom = new JSDOM(html, { runScripts: 'dangerously', url: `http://127.0.0.1:${port}/progress` });
+    const { window } = dom;
+    const doc = window.document;
+    try {
+      window.fetch = get;
+      doc.querySelector('[data-domain=p5]').open = true;
+      const data = JSON.parse(originalArchive);
+      data.archives.p5[0].qualityScore = 0.98;
+      await fs.writeFile(archive(), JSON.stringify(data));
+      await fs.appendFile(ledger(), '\nbroken\n'+[
+        { ts: new Date(Date.now() + 86400000).toISOString(), admitted: 50 },
+        { ts: new Date().toISOString(), admitted: 2, scores: [null, ' ', false, 0.69, 0] },
+      ].map(line => JSON.stringify(line)).join('\n'));
+      await window.refreshProgress();
+      expect(window.__PROGRESS_DATA__.timeline.at(-1).scores).toEqual([0.69, 0]);
+      expect(doc.querySelector('.admitted-total strong').textContent).toBe('2');
+      expect(doc.getElementById('progress-timeline').textContent).toContain('admitted 2');
+      expect(doc.getElementById('progress-timeline').textContent).toMatch(/1 invalid ledger row/);
+      const panel = doc.querySelector('[data-domain=p5]');
+      expect(panel.open).toBe(true);
+      expect(panel.textContent).toContain('p5_test_0');
+      const lastUpdate = doc.getElementById('last-updated').textContent;
+      window.fetch = () => Promise.resolve(new Response(null, { status: 500 }));
+      await window.refreshProgress();
+      expect(doc.getElementById('last-updated').textContent).toContain(lastUpdate);
+      expect(doc.getElementById('last-updated').textContent).toMatch(/refresh failed/i);
+      expect(doc.querySelector('.admitted-total strong').textContent).toBe('2');
+      window.fetch = get;
+      await window.refreshProgress();
+      expect(doc.getElementById('last-updated').textContent).not.toMatch(/refresh failed/i);
+      expect(doc.querySelector('[data-domain=p5]')).toBe(panel);
+    } finally {
+      window.close();
+      await fs.writeFile(ledger(), original);
+      await fs.writeFile(archive(), originalArchive);
+    }
   });
 });

@@ -5,7 +5,7 @@
  * creative/aesthetic quality (via AestheticCritic), then synthesizes
  * into a single HybridJudgment.
  *
- * The aesthetic critique runs synchronously before code scoring is
+ * By default the aesthetic critique runs synchronously before code scoring is
  * awaited; the paths are sequential, not parallel, and both read the same
  * code, so they are not independent channels. The judge delegates synthesis
  * to ConfidenceSynthesizer, whose confidence is a divergence heuristic, not a
@@ -27,6 +27,7 @@ export class HybridJudge {
   private threshold: number;
   private weights: HybridWeights;
   private strategy: string;
+  private useLLM: boolean;
 
   constructor(options?: {
     scoringEngine?: ScoringEngine;
@@ -34,11 +35,13 @@ export class HybridJudge {
     threshold?: number;
     weights?: HybridWeights;
     strategy?: string;
+    useLLM?: boolean;
   }) {
     this.scoringEngine = options?.scoringEngine ?? new ScoringEngine();
     this.aestheticCritic = options?.aestheticCritic ?? new AestheticCritic();
     this.threshold = options?.threshold ?? DEFAULT_THRESHOLD;
-    this.weights = options?.weights ?? DEFAULT_HYBRID_WEIGHTS;
+    this.weights = { ...(options?.weights ?? DEFAULT_HYBRID_WEIGHTS) };
+    this.useLLM = options?.useLLM ?? false;
     this.strategy = options?.strategy ?? 'comprehensive';
   }
 
@@ -57,14 +60,19 @@ export class HybridJudge {
       previousOutputs: candidate.previousOutputs,
     };
 
-    const aestheticReport = this.scoreAesthetic(candidate.code);
+    const aestheticReport = this.useLLM
+      ? await this.aestheticCritic.critiqueWithLLM(candidate.code, candidate.domain, undefined, undefined, candidate.prompt)
+      : this.aestheticCritic.critique(candidate.code);
+    if (this.useLLM && !('usedLLM' in aestheticReport && aestheticReport.usedLLM)) {
+      throw new Error('LLM evaluation requested but the critic returned only heuristic evidence');
+    }
     const scoringResult = await this.scoringEngine.score(scoringInput, this.strategy);
 
     // Synthesize into confidence report
     // Map hybrid weights to synthesizer weights
     const synthWeights = {
-      scoring: this.weights.code / (this.weights.code + this.weights.creative),
-      aesthetic: this.weights.creative / (this.weights.code + this.weights.creative),
+      scoring: this.weights.code,
+      aesthetic: this.weights.creative,
     };
     const confidence = synthesize(scoringResult, aestheticReport, synthWeights);
 
@@ -78,7 +86,7 @@ export class HybridJudge {
       confidence,
       passed: blendPasses && !blockedByDisagreement,
       blockedByDisagreement,
-      strategies: [scoringResult.strategy, 'aesthetic'],
+      strategies: [scoringResult.strategy, this.useLLM ? 'aesthetic-llm' : 'aesthetic'],
     };
   }
 
@@ -113,12 +121,6 @@ export class HybridJudge {
       blockedByDisagreement: false,
       strategies: [scoringResult.strategy],
     };
-  }
-
-  /** Run aesthetic critique, falling back to sync path if LLM is not configured */
-  private scoreAesthetic(code: string): import('../aesthetic/types.js').AestheticReport {
-    // Use sync critique — no LLM dependency for the default path
-    return this.aestheticCritic.critique(code);
   }
 
   /** Update the quality threshold */

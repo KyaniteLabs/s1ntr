@@ -119,3 +119,6 @@ export const RUN_LABELS = Object.freeze({
 });
 
 export const TAGLINE = 'S1NTR: a tool for coding art.';
+
+/** TidalCycles is music software. "Tidal pool" and "tidal flats" are subjects. */
+export const STRUDEL_CUE = /\bstrudel\b|\btidal(?:[ -]?cycles?|\s+(?:music|patterns?|beats?|rhythms?))\b|\blive\s*coding\s*music\b/i;

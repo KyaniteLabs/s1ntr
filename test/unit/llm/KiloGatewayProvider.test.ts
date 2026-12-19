@@ -305,3 +305,18 @@ describe('KiloGatewayProvider', () => {
     expect(sent.stream).toBeUndefined();
   });
 });
+
+it.each([
+  ['', 'truncated'],
+  ['data: {bad\ndata: [DONE]', 'malformed'],
+  ['data: {"error":{"message":"quota reached"}}\ndata: [DONE]', 'quota reached'],
+  ['data: {"choices":[{"finish_reason":"error"}]}', 'error'],
+])('does not admit a partial Kilo response with tail %s', async (tail, reason) => {
+  const sse = 'data: {"choices":[{"delta":{"content":"partial"}}]}\n' + tail;
+  const response = new Response(sse, { headers: { 'content-type': 'text/event-stream' } });
+  mockFetch.mockResolvedValueOnce(response);
+  const result = await makeProvider().generate({ systemPrompt: 'sys', userPrompt: 'usr' });
+  expect(result.isErr()).toBe(true);
+  if (result.isErr()) expect(result.error.message).toContain(reason);
+  expect(response.body?.locked).toBe(false);
+});

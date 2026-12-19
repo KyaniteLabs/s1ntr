@@ -8,7 +8,7 @@ import type { ArchiveEntry, PreferenceAction, PreferenceRecord } from '../emerge
 import type { SinterObjectRef } from '../fs/types.js';
 import { PreferenceDatasetBuilder } from './PreferenceDatasetBuilder.js';
 import { PreferenceEventLogger } from './PreferenceEventLogger.js';
-import { TasteModelTrainer, type TasteModelWeights } from './TasteModelTrainer.js';
+import { isTasteModelWeights, TasteModelTrainer, type TasteModelWeights } from './TasteModelTrainer.js';
 import { TasteModelEvaluator, splitEntriesByRoot } from './TasteModelEvaluator.js';
 import { NimaService, isValidNimaScore, type NimaResult } from './NimaService.js';
 import { Logger } from '../utils/Logger.js';
@@ -161,6 +161,7 @@ export function createRenderedPreviewProvider(sinterFs: SinterFS): PreviewProvid
 export class TasteLearningService {
   private readonly sinterFs: SinterFS;
   private readonly logger: PreferenceEventLogger;
+  private readonly prefDir: string;
   private readonly preferenceAdapter: PreferenceEventsFSAdapter;
   private readonly archiveAdapter: ArchiveEntriesFSAdapter;
   private readonly nima: NimaScorer;
@@ -169,9 +170,8 @@ export class TasteLearningService {
 
   constructor(sinterFs: SinterFS, config: TasteLearningServiceConfig = {}) {
     this.sinterFs = sinterFs;
-    this.logger = new PreferenceEventLogger({
-      prefDir: config.prefDir ?? TasteLearningService.preferenceDirForProject(sinterFs),
-    });
+    this.prefDir = config.prefDir ?? TasteLearningService.preferenceDirForProject(sinterFs);
+    this.logger = new PreferenceEventLogger({ prefDir: this.prefDir });
     this.preferenceAdapter = new PreferenceEventsFSAdapter(sinterFs);
     this.archiveAdapter = new ArchiveEntriesFSAdapter(sinterFs);
     this.nima = config.nima ?? NimaService.getInstance();
@@ -201,7 +201,8 @@ export class TasteLearningService {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
     }
     const archiveEntries = this.archiveAdapter.readAllArchiveEntries();
-    const preferenceEvents = await this.logger.getEvents();
+    // Another CLI or Studio process can append events between training cycles.
+    const preferenceEvents = await new PreferenceEventLogger({ prefDir: this.prefDir }).getEvents();
     const admittedEntries = archiveEntries.filter(entry => this.isVerifiedTrainingEntry(entry));
     // Keep one score scale for all pairs. A source-bound label authorizes only its signed score.
     const includesBoundScore = admittedEntries.some(entry => entry.creativeLabel?.trainingEvidence !== undefined);
@@ -211,7 +212,7 @@ export class TasteLearningService {
     // Split by lineage root BEFORE pair construction so no root leaks across.
     const split = splitEntriesByRoot(trainingEntries, undefined, MIN_ROOTS_FOR_HOLDOUT);
     const builder = new PreferenceDatasetBuilder();
-    const dataset = builder.build(split.train);
+    const dataset = builder.build(split.train, preferenceEvents);
 
     if (archiveEntries.length === 0) {
       return {
@@ -237,19 +238,34 @@ export class TasteLearningService {
     }
 
     const trained = new TasteModelTrainer().train(dataset.pairs);
-    const heldOutPairs = split.test.length > 0 ? builder.build(split.test).pairs : [];
+    const heldOutPairs = split.test.length > 0 ? builder.build(split.test, preferenceEvents).pairs : [];
     let heldOutStatus: TasteTrainingSummary['heldOutStatus'] = 'insufficient-roots';
     let weights: TasteModelWeights = trained;
     if (split.test.length > 0) {
       heldOutStatus = heldOutPairs.length > 0 ? 'evaluated' : 'no-held-out-pairs';
     }
     if (heldOutStatus === 'evaluated') {
-      const heldOut = new TasteModelEvaluator().evaluatePairs(heldOutPairs, trained);
+      const evaluator = new TasteModelEvaluator();
+      const heldOut = evaluator.evaluatePairs(heldOutPairs, trained);
+      if (heldOut.pairCount === 0) heldOutStatus = 'no-held-out-pairs';
+      const channelMetrics = (channel: 'human' | 'pseudo') => {
+        const subset = heldOutPairs.filter(pair => pair.channel === channel);
+        const { agreement, tieRate, pairCount } = evaluator.evaluatePairs(subset, trained);
+        return { agreement, tieRate, pairCount };
+      };
       weights = {
         ...trained,
+        heldOutHuman: channelMetrics('human'),
+        heldOutPseudo: channelMetrics('pseudo'),
         heldOutAgreement: heldOut.agreement,
         heldOutTieRate: heldOut.tieRate,
         heldOutPairCount: heldOut.pairCount,
+      };
+    }
+    if (!isTasteModelWeights(weights)) {
+      return {
+        archiveEntryCount: archiveEntries.length, preferenceEventCount: preferenceEvents.length,
+        pairCount: dataset.pairs.length, persisted: false, reason: 'invalid trained weights',
       };
     }
     const ref = this.persistModel(weights);
@@ -279,7 +295,8 @@ export class TasteLearningService {
     try {
       const source = this.sinterFs.readArtifact(entry.artifactRef);
       return source !== null && createHash('sha256').update(source).digest('hex') === label.artifactDigest;
-    } catch {
+    } catch (error) {
+      Logger.warn('TasteLearningService', `Could not verify training artifact ${entry.id}`, error);
       return false;
     }
   }
@@ -370,10 +387,16 @@ export class TasteLearningService {
 
     try {
       const content = this.sinterFs.readArtifact(ref);
-      if (!content) return null;
-      const parsed = JSON.parse(content.toString('utf-8')) as TasteModelWeights;
-      return this.isTasteModelWeights(parsed) ? parsed : null;
-    } catch {
+      if (!content) {
+        Logger.warn('TasteLearningService', 'Latest model reference points to a missing artifact');
+        return null;
+      }
+      const parsed: unknown = JSON.parse(content.toString('utf-8'));
+      if (isTasteModelWeights(parsed)) return parsed;
+      Logger.warn('TasteLearningService', 'Latest model failed weight validation');
+      return null;
+    } catch (error) {
+      Logger.warn('TasteLearningService', 'Unable to read latest model', error);
       return null;
     }
   }
@@ -384,6 +407,8 @@ export class TasteLearningService {
   ): ArchiveEntry[] {
     const latestByArtifact = new Map<string, PreferenceRecord>();
     for (const record of preferences) {
+      // Pairwise votes are resolved by pair in the builder, independently of individual actions.
+      if (record.action === 'pairwise-a' || record.action === 'pairwise-b') continue;
       const prior = latestByArtifact.get(record.artifactId);
       if (!prior || new Date(record.capturedAt).getTime() >= new Date(prior.capturedAt).getTime()) {
         latestByArtifact.set(record.artifactId, record);
@@ -410,15 +435,5 @@ export class TasteLearningService {
     });
     this.sinterFs.writeRef(MODEL_REF_NAME, ref);
     return ref;
-  }
-
-  private isTasteModelWeights(value: unknown): value is TasteModelWeights {
-    if (!value || typeof value !== 'object') return false;
-    const candidate = value as Partial<TasteModelWeights>;
-    return Array.isArray(candidate.axisWeights)
-      && typeof candidate.qualityWeight === 'number'
-      && typeof candidate.trainedAt === 'string'
-      && typeof candidate.pairCount === 'number'
-      && typeof candidate.trainingAgreement === 'number';
   }
 }

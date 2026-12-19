@@ -91,8 +91,10 @@ export const NO_USABLE_SANDBOX = /Chromium sandboxing failed|No usable sandbox|c
 export async function launchPlaywrightChromium<O extends object, B>(
   chromium: { launch(options: O & { chromiumSandbox?: boolean }): Promise<B> },
   options: O,
+  { requireSandbox = false } = {},
 ): Promise<B> {
   prepareBrowserScratch();   // profile dir off the data volume + free-space check
+  if (requireSandbox) return chromium.launch({ ...options, chromiumSandbox: true });
   if (process.env.LIMINAL_DISABLE_SANDBOX === 'true') {
     return chromium.launch({ ...options, chromiumSandbox: false });
   }

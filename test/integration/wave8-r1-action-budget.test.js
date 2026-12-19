@@ -8,6 +8,7 @@ import { bootstrapHostAuthority, pinnedProductionHostAuthorityRoot }
   from '../../src/identity/executorAuthorityBootstrap.js';
 import { INTEGRATION_PROOF_MODEL, startIntegrationProofLLMServer }
   from './helpers/proof-llm-server.js';
+import { enterProofWorkspace } from './helpers/proof-workspace.js';
 
 let proof;
 let isolatedHome;
@@ -21,6 +22,8 @@ beforeAll(async () => {
   process.env.SINTER_EXECUTOR_AUTHORITY_ROOT = pinnedProductionHostAuthorityRoot();
   bootstrapHostAuthority({ rootDir: process.env.SINTER_EXECUTOR_AUTHORITY_ROOT });
 });
+
+beforeEach(enterProofWorkspace);
 
 // The shared isolation hook clears provider variables before each test.
 beforeEach(() => {

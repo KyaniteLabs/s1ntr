@@ -62,6 +62,15 @@ describe('buildLearnedTasteLine', () => {
     expect(buildLearnedTasteLine()).toBe("Lean toward the artist's learned taste from past sessions: restraint, dim highlights.");
   });
 
+  it('does not recommend a rejected trait even if another episode favored it', () => {
+    getRecentEpisodes.mockReturnValue([
+      tasteEpisode('busy patterns', 'teal glow'),
+      tasteEpisode('dislike', 'busy patterns'),
+    ]);
+    expect(getLearnedTasteLikes(1)).toEqual(['teal glow']);
+    expect(buildLearnedTasteLine(1)).toBe("Lean toward the artist's learned taste from past sessions: teal glow. Avoid busy patterns.");
+  });
+
   it('returns an empty string when there is no learned taste', () => {
     getRecentEpisodes.mockReturnValue([]);
     expect(buildLearnedTasteLine()).toBe('');
@@ -74,6 +83,25 @@ describe('promptForCreativeDomain — taste line reaches the prompt', () => {
     const prompt = promptForCreativeDomain('a glowing shader', Domain.GLSL, false);
     expect(prompt).toContain("Lean toward the artist's learned taste from past sessions: restraint, calm slow motion.");
     expect(prompt).toContain('Return raw GLSL fragment shader code only');
+  });
+
+  it('omits prior motion and density preferences when the request supplies those choices', () => {
+    getRecentEpisodes.mockReturnValue([
+      tasteEpisode('continuous motion', 'teal glow'), tasteEpisode('dislike', 'sparse', 'flicker'),
+    ]);
+    const prompt = promptForCreativeDomain('A sparse, still ASCII picture', Domain.ASCII, false);
+    expect(prompt).not.toMatch(/continuous motion|Avoid sparse/);
+    expect(prompt).toContain('teal glow');
+    expect(prompt).toContain('Avoid flicker.');
+  });
+
+  it('lets a current motion answer override a prior rejection', () => {
+    getRecentEpisodes.mockReturnValue([tasteEpisode('dislike', 'continuous motion')]);
+    const prompt = promptForCreativeDomain('A cloud', Domain.ASCII, false, undefined, {
+      guidanceAnswers: { motion: 'continuous motion' },
+    });
+    expect(prompt).toContain('continuous motion');
+    expect(prompt).not.toContain('Avoid continuous motion');
   });
 
   it('adds no taste line when there is no learned taste', () => {

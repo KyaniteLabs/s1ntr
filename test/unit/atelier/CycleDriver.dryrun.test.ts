@@ -3,10 +3,10 @@
  * Covers: directive eligibility (A3), deterministic gates, ensemble consensus probes,
  * Pareto accept law (v3.1), seeds JSONL contract (fix 2), checkpoint persistence.
  */
-import { mkdtempSync, readFileSync, rmSync, existsSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, existsSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { CycleDriver } from '../../../src/atelier/CycleDriver.js';
 import { GuiEvolution } from '../../../src/atelier/GuiEvolution.js';
 import type { AtelierTransport, ElementCritique, MutationDirective } from '../../../src/atelier/GuiSpec.js';
@@ -51,6 +51,7 @@ function fixtureHtml(withControls: boolean): string {
 
 function makeDriver(rootDir: string, opts: {
   candidateHtml: string;
+  generate?: () => Promise<string>;
   brainDirective?: Partial<MutationDirective>;
   critiques?: ElementCritique[];
   probeOk?: boolean;
@@ -66,7 +67,7 @@ function makeDriver(rootDir: string, opts: {
     generator: {
       label: 'generator',
       async authorDirective() { throw new Error('unused'); },
-      async generateCandidate() { return opts.candidateHtml; },
+      async generateCandidate() { return opts.generate ? opts.generate() : opts.candidateHtml; },
       async critique() { return []; },
       async probe() { return false; },
     },
@@ -177,4 +178,62 @@ describe('Atelier CycleDriver dry-run', () => {
     expect(report.decision?.accepted).toBe(false);
     expect(report.decision?.reason).toBe('pairwise-critique-failed');
   });
+  it('recovers a torn report and restores the admitted entry without another generation', async () => {
+    const original = await makeDriver(dir, { candidateHtml: fixtureHtml(true) }).runCycle(1);
+    const report = join(dir, '.omx', 'atelier', 'cycles', 'cycle-1', 'report.json');
+    writeFileSync(report, '{');
+    const evolution = new GuiEvolution();
+    const resumed = makeDriver(dir, { candidateHtml: fixtureHtml(false), evolution });
+    expect(await resumed.runCycle(1)).toEqual(original);
+    expect(JSON.parse(readFileSync(report, 'utf8'))).toEqual(original);
+    expect(evolution.getIncumbent()?.html).toBe(fixtureHtml(true));
+    await resumed.runCycle(1);
+    expect(evolution.allEntries()).toHaveLength(1);
+  });
+
+  it('refuses to rerun a legacy decided checkpoint without a valid report', async () => {
+    await makeDriver(dir, { candidateHtml: fixtureHtml(true) }).runCycle(1);
+    const cycle = join(dir, '.omx', 'atelier', 'cycles', 'cycle-1');
+    const cp = JSON.parse(readFileSync(join(cycle, 'checkpoint.json'), 'utf8'));
+    delete cp.report;
+    writeFileSync(join(cycle, 'checkpoint.json'), JSON.stringify(cp));
+    writeFileSync(join(cycle, 'report.json'), '{}');
+    await expect(makeDriver(dir, { candidateHtml: fixtureHtml(false) }).runCycle(1)).rejects.toThrow(/ATELIER_REPORT_INVALID/);
+  });
+
+  it('does not call dead eyes again or silently report a loss when no tie-break was possible', async () => {
+    const evolution = new GuiEvolution();
+    await makeDriver(dir, { candidateHtml: fixtureHtml(true), evolution }).runCycle(1);
+    const critique = vi.fn(async () => { throw new Error('offline'); });
+    const report = await makeDriver(dir, {
+      candidateHtml: fixtureHtml(true), evolution, eyes: [{ ...mockEye([], true), critique }],
+    }).runCycle(2);
+    expect(critique).toHaveBeenCalledTimes(2);
+    expect(report.ensemble?.failures).toEqual([{ eye: 'eye', stage: 'critique', attempts: 2 }]);
+    expect(report.decision?.reason).toBe('pairwise-critique-failed');
+    expect(report.ensemble?.pairwiseWinsIncumbent).toBeNull();
+  });
+
+  it('distinguishes a failed grounding probe from a negative answer and a recovered retry', async () => {
+    const flaky = { ...mockEye([], true), probe: vi.fn().mockRejectedValueOnce(new Error('retry'))
+      .mockResolvedValueOnce(true).mockRejectedValueOnce(new Error('timeout')).mockRejectedValueOnce(new Error('timeout'))
+      .mockResolvedValue(false) };
+    const report = await makeDriver(dir, { candidateHtml: fixtureHtml(true), eyes: [flaky] }).runCycle(1);
+    expect(report.ensemble?.failures).toEqual([{ eye: 'eye', stage: 'probe', attempts: 2, control: 'status' }]);
+    expect(report.ensemble?.probesPassed).toBe(1);
+  });
+
+  it('keeps the deterministic gates specific to each concurrent cycle', async () => {
+    const generator = vi.fn().mockResolvedValueOnce(fixtureHtml(true)).mockResolvedValueOnce(fixtureHtml(false));
+    const driver = makeDriver(dir, { candidateHtml: '', generate: generator });
+    const [ok, bad] = await Promise.all([driver.runCycle(1), driver.runCycle(2)]);
+    expect(ok.gates.coverageFloor).toBe(true);
+    expect(bad.gates.coverageFloor).toBe(false);
+  });
+
+  it('rejects directives claiming a metric that does not exist', async () => {
+    const driver = makeDriver(dir, { candidateHtml: fixtureHtml(true), brainDirective: { verifyingMetric: 'invented' as never } });
+    await expect(driver.runCycle(1)).rejects.toThrow(/ATELIER_DIRECTIVE_INELIGIBLE/);
+  });
+
 });

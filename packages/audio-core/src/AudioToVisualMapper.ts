@@ -77,13 +77,10 @@ export function mapToVisualParams(
     : null;
 
   const composition = {
+    ...(tempo && tempo.confidence > 0 ? { tempo } : {}),
     focalWeight: clamp(normalize(features.rms + features.spectralFlux, 0, 2), 0, 1),
     balance: clamp(0.5 + (1 - Math.abs(features.spectralCentroid / 8000 - 0.5)) * 0.3, 0, 1),
   };
-
-  // Suppress unused-variable warnings for tempo/key metadata
-  void tempo;
-  void keyResult;
 
   return { palette, motion, form, dynamics, composition };
 }

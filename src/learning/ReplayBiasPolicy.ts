@@ -31,8 +31,8 @@ export class ReplayBiasPolicy {
     this.minTasteScore = config.minTasteScore ?? DEFAULT_MIN_TASTE;
   }
 
-  loadModel(weights: TasteModelWeights): void {
-    this.runtime.load(weights);
+  loadModel(weights: TasteModelWeights): boolean {
+    return this.runtime.load(weights);
   }
 
   isModelLoaded(): boolean {

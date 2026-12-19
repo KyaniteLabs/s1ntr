@@ -1,3 +1,4 @@
+import { Logger } from '../utils/Logger.js';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { GeneratorHarnessTools } from './GeneratorHarnessTools.js';
@@ -22,7 +23,7 @@ export function buildDomainTeaching(domain: string): string {
       parts.push(`Rules you MUST follow:\n${ctx.hardeningHints.map(h => `- ${h}`).join('\n')}`);
     }
   } catch (error) {
-    console.warn(`[teaching] lesson reader failed for ${key}: ${error instanceof Error ? error.message : String(error)}`);
+    Logger.warn('teaching', `lesson reader failed for ${key}: ${error instanceof Error ? error.message : String(error)}`);
   }
   const trackerPath = join(process.cwd(), '.omx', 'atelier', 'best-per-domain.json');
   if (existsSync(trackerPath)) {
@@ -40,7 +41,7 @@ export function buildDomainTeaching(domain: string): string {
         }
       }
     } catch (error) {
-      console.warn(`[teaching] exemplar tracker ${trackerPath} is invalid and was skipped: ${error instanceof Error ? error.message : String(error)}`);
+      Logger.warn('teaching', `exemplar tracker ${trackerPath} is invalid and was skipped: ${error instanceof Error ? error.message : String(error)}`);
     }
   }
   return parts.join('\n\n');

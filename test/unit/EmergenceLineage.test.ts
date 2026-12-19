@@ -19,6 +19,27 @@ describe('LineageTracker', () => {
     await fs.rm(tmpDir, { recursive: true, force: true });
   });
 
+  it('shares initial loading across readers and does not cache failed writes', async () => {
+    const first = new LineageTracker({ lineageDir: tmpDir });
+    await first.record({ artifactId: 'a', provenance: 'fresh-generation' });
+    const tracker = new LineageTracker({ lineageDir: tmpDir });
+    const rows = await Promise.all([tracker.get('a'), tracker.get('a')]);
+    expect(rows.every(row => row?.artifactId === 'a')).toBe(true);
+    await fs.mkdir(join(tmpDir, 'b.json'));
+    await expect(tracker.record({ artifactId: 'b', provenance: 'fresh-generation' })).rejects.toThrow();
+    expect(await tracker.get('b')).toBeUndefined();
+  });
+
+  it('reports directory errors and allows retries after storage recovers', async () => {
+    const dir = join(tmpDir, 'dir');
+    await fs.writeFile(dir, 'unavailable');
+    const tracker = new LineageTracker({ lineageDir: dir });
+    await expect(tracker.get('a')).rejects.toMatchObject({ code: 'ENOTDIR' });
+    await fs.unlink(dir);
+    await new LineageTracker({ lineageDir: dir }).record({ artifactId: 'a', provenance: 'fresh-generation' });
+    expect(await tracker.get('a')).toBeDefined();
+  });
+
   it('records a fresh-generation lineage entry', async () => {
     const tracker = new LineageTracker({ lineageDir: tmpDir });
     const record = await tracker.record({

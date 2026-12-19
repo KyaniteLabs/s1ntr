@@ -1,6 +1,20 @@
 {
  "_doc": "Every top-level src/ directory must appear here. status INTEGRATED needs an existing organ test; any other status needs a reason and an owner-dated review. scripts/check-organs.mjs fails the build on an unlisted directory or a missing test.",
  "modules": {
+  "editions": {
+   "kind": "learning",
+   "status": "INTEGRATED",
+   "does": "Keeps protected source intact when editing a work and compares both versions in randomized order.",
+   "helps": "All 16 live revisions restored exactly. Reversing the alternatives caught five inconsistent model judgments before they could influence suggestions.",
+   "test": "test/organs/editions.test.ts",
+   "output": "test/organs/outputs/editions.txt",
+   "proof": {
+    "tested": "test/organs/editions.test.ts and test/unit/editions cover evidence, input validation, undo and calibration.",
+    "ran": "Live CLI run with DeepSeek V4.1 Flash 1214 on 16 original and revised pairs. See test/organs/outputs/editions.txt.",
+    "used": "The recorded ASCII evaluation reversed its choice when the order changed and was excluded from fit and holdout counts.",
+    "wired": "bin/sinter editions routes edits through production Create and comparisons through the journaled evaluator."
+   }
+  },
   "aesthetic": {
    "kind": "unaudited",
    "status": "WIRED-UNTESTED",
@@ -1509,6 +1523,21 @@
   "not-wired-yet": "analytics+daemon+site are one chain reachable only from the `site` CLI; shared/fsAtomic duplicates utils/atomicWrite. Candidates only: propose, never delete silently"
  },
  "files": {
+  "src/editions/Judge.ts": {
+   "kind": "learning",
+   "status": "INTEGRATED",
+   "does": "Checks the same pair in both orders and records inconsistent choices separately.",
+   "helps": "The two views of the ASCII pair disagreed and yielded no vote.",
+   "test": "test/organs/editions.test.ts",
+   "output": "test/organs/outputs/editions.txt",
+   "proof": {
+    "tested": "test/organs/editions.test.ts and test/unit/editions cover evidence, input validation, undo and calibration.",
+    "ran": "Live CLI run with DeepSeek V4.1 Flash 1214 on 16 original and revised pairs. See test/organs/outputs/editions.txt.",
+    "used": "The recorded ASCII evaluation reversed its choice when the order changed and was excluded from fit and holdout counts.",
+    "wired": "bin/sinter editions routes edits through production Create and comparisons through the journaled evaluator."
+   },
+   "token": "describeMedia"
+  },
   "src/render/ValueStructure.ts": {
    "kind": "judge-guardrail",
    "status": "INTEGRATED",

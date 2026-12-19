@@ -12,6 +12,8 @@ let work: string; let fake: FakeProvider; let env: NodeJS.ProcessEnv;
 beforeAll(async () => {
   work = mkdtempSync(path.join(tmpdir(), 'sinter-readiness-')); fake = await startFakeProvider();
   env = { ...fakeProviderEnv(fake, { home: path.join(work, 'home'), stateRoot: path.join(work, 'state') }), S1NTR_ART_HOME: path.join(work, 'no-art') };
+  // Exercise discovery from the explicit temporary working directories below.
+  delete env.SINTER_PROJECT_ROOT;
 });
 afterAll(async () => { await fake.close(); rmSync(work, { recursive: true, force: true }); });
 
@@ -55,6 +57,8 @@ describe('report readiness taste check', () => {
       persist({ ...model, heldOutAgreement: 0.5, heldOutTieRate: 0 });
       expect((await readiness()).out).toMatch(/FAIL Taste alignment: 0% of archive/);
       persist(model);
+      expect((await readiness()).out).toMatch(/FAIL Taste alignment: 0% of archive/);
+      persist({ ...model, heldOutHuman: { pairCount: 2, agreement: 1, tieRate: 0 } });
       const heldOut = await readiness();
       expect(heldOut.out).toMatch(/PASS Taste alignment: 100% of archive.*wall AUC 0\.880 on 10 votes/);
     } finally { fs.close(); }

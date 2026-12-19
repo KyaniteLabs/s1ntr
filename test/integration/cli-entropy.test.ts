@@ -11,7 +11,7 @@ let work: string; let fake: FakeProvider; let env: NodeJS.ProcessEnv; let proj: 
 beforeAll(async () => {
   work = mkdtempSync(path.join(tmpdir(), 'sinter-entropy-')); fake = await startFakeProvider();
   proj = path.join(work, 'proj'); mkdirSync(proj, { recursive: true });
-  env = fakeProviderEnv(fake, { home: path.join(work, 'home'), stateRoot: path.join(work, 'state') });
+  env = fakeProviderEnv(fake, { projectRoot: proj, home: path.join(work, 'home'), stateRoot: path.join(work, 'state') });
 });
 afterAll(async () => { await fake.close(); rmSync(work, { recursive: true, force: true }); });
 const seedOf = (out: string) => /seed:\s+(\d+)/.exec(out)?.[1];

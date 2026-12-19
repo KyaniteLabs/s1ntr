@@ -9,6 +9,43 @@ import type { SinterObjectRef } from '../../src/fs/types.js';
 describe('BehaviorDescriptorExtractor', () => {
   const extractor = new BehaviorDescriptorExtractor();
 
+  describe('SVG geometry', () => {
+    const a = 'M39 12 L61 12 C57 43 87 44 87 65 Q87 80 65 88 L35 88 Q13 80 13 65 C13 44 43 43 39 12Z';
+    const c = 'M39 12 L61 12 C57 14 87 15 87 32 Q87 45 65 88 L35 88 Q13 45 13 32 C13 15 43 14 39 12Z';
+    const svg = (path: string) => `<svg viewBox="0 0 100 100"><path fill="black" d="${path}"/></svg>`;
+
+    it('ignores indentation, attribute spacing and optional path whitespace', () => {
+      const formatted = `
+        <svg viewBox = "0  0 100 100">
+          <path fill="black"
+            d=" ${a.replace('M39 12 L61', 'M 39  12L 61')} " />
+        </svg>
+      `;
+      expect(extractor.extract(formatted).values).toEqual(extractor.extract(svg(a)).values);
+    });
+
+    it('distinguishes different contours with identical path commands and length', () => {
+      expect(extractor.extract(svg(a)).values).not.toEqual(extractor.extract(svg(c)).values);
+    });
+
+    it('normalizes equivalent numeric notation, signs and transform separators', () => {
+      const compact = '<svg><path transform="translate(0,2)" d="M10 10L20-30Z"/></svg>';
+      const expanded = '<svg><path transform="translate( 0 , 2 )" d="M1e1,10.0 L+20.00,-3e1 Z"/></svg>';
+      expect(extractor.extract(expanded).values).toEqual(extractor.extract(compact).values);
+    });
+
+    it('keeps commands separate across subpaths without whitespace', () => {
+      expect(extractor.extract(svg('M1 2L3 4ZM5 6Z')).values)
+        .toEqual(extractor.extract(svg('M1 2L3 4Z M5 6Z')).values);
+    });
+
+    it('distinguishes circles with different radii', () => {
+      const small = '<svg viewBox="0 0 100 100"><circle cx="50" cy="50" r="12"/></svg>';
+      const large = small.replace('r="12"', 'r="32"');
+      expect(extractor.extract(small).values).not.toEqual(extractor.extract(large).values);
+    });
+  });
+
   it('extracts all 6 descriptor axes by default', () => {
     const descriptor = extractor.extract('function draw() { background(0); }');
     expect(descriptor.values).toHaveLength(6);
@@ -110,6 +147,52 @@ function makeEntry(id: string, qualityScore: number, descriptorOverrides?: Parti
 }
 
 describe('ArchivePlacement', () => {
+  it('does not duplicate a replayed artifact or lose its lookup on the next eviction', () => {
+    const archive = new ArchivePlacement({ nearEliteCapacity: 1 });
+    const { cellId } = archive.place(makeEntry('first', 0.9));
+    archive.place(makeEntry('first', 0.7));
+    expect(archive.getCell(cellId)?.nearElites).toEqual([]);
+    archive.place(makeEntry('next', 0.8));
+    expect(archive.findCellForArtifact('sinter://artifact/first')?.elite?.qualityScore).toBe(0.9);
+  });
+
+  it('keeps the weakest near-elite last when demotion fills the final slot', () => {
+    const archive = new ArchivePlacement({ nearEliteCapacity: 2 });
+    archive.place(makeEntry('first', 0.8));
+    archive.place(makeEntry('weak', 0.4));
+    archive.place(makeEntry('best', 0.9));
+    const result = archive.place(makeEntry('middle', 0.6));
+    expect(result.outcome).toBe('near-elite');
+    expect(result.displaced?.lineage.artifactId).toBe('weak');
+    expect(archive.findCellForArtifact('sinter://artifact/weak')).toBeUndefined();
+    expect(archive.getCell(result.cellId)?.nearElites.map(e => e.qualityScore)).toEqual([0.8, 0.6]);
+  });
+
+  it('removes only the evicted ID when replacing an elite in a full cell', () => {
+    const archive = new ArchivePlacement({ nearEliteCapacity: 2 });
+    archive.place(makeEntry('first', 0.8));
+    archive.place(makeEntry('middle', 0.6));
+    archive.place(makeEntry('weak', 0.4));
+    const { cellId } = archive.place(makeEntry('best', 0.9));
+    const cell = archive.getCell(cellId)!;
+    expect(cell.nearElites.map(e => e.qualityScore)).toEqual([0.8, 0.6]);
+    expect(archive.findCellForArtifact('sinter://artifact/weak')).toBeUndefined();
+    for (const id of ['first', 'middle', 'best']) {
+      expect(archive.findCellForArtifact(`sinter://artifact/${id}`)).toBe(cell);
+    }
+  });
+
+  it('retains only the strongest elite with zero near-elite capacity', () => {
+    const archive = new ArchivePlacement({ nearEliteCapacity: 0 });
+    archive.place(makeEntry('first', 0.8));
+    expect(archive.place(makeEntry('weak', 0.4)).outcome).toBe('rejected');
+    const { cellId } = archive.place(makeEntry('best', 0.9));
+    expect(archive.getElite(cellId)?.lineage.artifactId).toBe('best');
+    expect(archive.getCell(cellId)?.nearElites).toEqual([]);
+    expect(archive.findCellForArtifact('sinter://artifact/first')).toBeUndefined();
+    expect(archive.findCellForArtifact('sinter://artifact/weak')).toBeUndefined();
+  });
+
   it('places first artifact into a new cell', () => {
     const archive = new ArchivePlacement();
     const result = archive.place({

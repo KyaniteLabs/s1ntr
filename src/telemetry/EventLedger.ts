@@ -11,6 +11,7 @@ import { mkdir, open, readFile, readdir, rename, stat, unlink } from 'node:fs/pr
 import os from 'node:os';
 import path from 'node:path';
 
+import { withFileLock } from '../utils/fileLock.js';
 import { laneForEvent } from './events.js';
 
 export const EVENT_LEDGER_SCHEMA_VERSION = 2 as const;
@@ -78,10 +79,6 @@ export interface EventLedgerQuery {
   role?: string;
   since?: string;
   limit?: number;
-}
-
-function sleep(ms: number): Promise<void> {
-  return new Promise(resolve => setTimeout(resolve, ms));
 }
 
 /**
@@ -281,33 +278,13 @@ export function isSinterEvent(value: unknown): value is SinterEvent {
     && !Array.isArray(row.payload);
 }
 
-async function acquireLock(
-  lockPath: string,
-  timeoutMs: number,
-): Promise<() => Promise<void>> {
-  const startedAt = Date.now();
-  for (;;) {
-    try {
-      const handle = await open(lockPath, 'wx');
-      await handle.writeFile(`${process.pid}\n`);
-      return async () => {
-        await handle.close();
-        await unlink(lockPath).catch(() => undefined);
-      };
-    } catch (error) {
-      const code = (error as NodeJS.ErrnoException).code;
-      if (code !== 'EEXIST') throw error;
-      const lockStat = await stat(lockPath).catch(() => null);
-      if (lockStat && Date.now() - lockStat.mtimeMs > LOCK_STALE_MS) {
-        await unlink(lockPath).catch(() => undefined);
-        continue;
-      }
-      if (Date.now() - startedAt >= timeoutMs) {
-        throw new Error(`Timed out waiting for event ledger lock: ${lockPath}`);
-      }
-      await sleep(10);
-    }
-  }
+function ignoreMissing(error: unknown): void {
+  if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+}
+
+function archiveCount(value = DEFAULT_MAX_ARCHIVES): number {
+  if (!Number.isSafeInteger(value) || value < 0) throw new RangeError('maxArchives must be a non-negative integer');
+  return value;
 }
 
 async function rotateIfNeeded(
@@ -316,13 +293,13 @@ async function rotateIfNeeded(
   maxBytes: number,
   maxArchives: number,
 ): Promise<void> {
-  const active = await stat(filePath).catch(() => null);
+  const active = await stat(filePath).catch(ignoreMissing);
   if (!active || active.size === 0 || active.size + incomingBytes <= maxBytes) return;
   if (maxArchives < 1) {
     await unlink(filePath);
     return;
   }
-  await unlink(`${filePath}.${maxArchives}`).catch(() => undefined);
+  await unlink(`${filePath}.${maxArchives}`).catch(ignoreMissing);
   for (let index = maxArchives - 1; index >= 1; index -= 1) {
     await rename(`${filePath}.${index}`, `${filePath}.${index + 1}`).catch(error => {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
@@ -354,16 +331,16 @@ export class EventLedger {
     await mkdir(path.dirname(filePath), { recursive: true });
     const line = `${JSON.stringify(event)}\n`;
     const maxBytes = this.options.maxBytes ?? DEFAULT_MAX_BYTES;
-    if (maxBytes < 1 || Buffer.byteLength(line) > maxBytes) {
+    if (!Number.isSafeInteger(maxBytes) || maxBytes < 1 || Buffer.byteLength(line) > maxBytes) {
       throw new Error('Event ledger entry exceeds the configured retention size');
     }
-    const release = await acquireLock(`${filePath}.lock`, this.options.lockTimeoutMs ?? 5_000);
-    try {
+    const maxArchives = archiveCount(this.options.maxArchives);
+    await withFileLock(`${filePath}.lock`, async () => {
       await rotateIfNeeded(
         filePath,
         Buffer.byteLength(line),
         maxBytes,
-        this.options.maxArchives ?? DEFAULT_MAX_ARCHIVES,
+        maxArchives,
       );
       const handle = await open(filePath, 'a');
       try {
@@ -372,9 +349,7 @@ export class EventLedger {
       } finally {
         await handle.close();
       }
-    } finally {
-      await release();
-    }
+    }, { timeoutMs: this.options.lockTimeoutMs ?? 5_000, staleMs: LOCK_STALE_MS });
     return { filePath, event };
   }
 }
@@ -419,7 +394,7 @@ export async function readEventsFromFile(
   filePath: string,
   options: { maxArchives?: number } = {},
 ): Promise<{ events: SinterEvent[]; malformedCount: number }> {
-  const maxArchives = options.maxArchives ?? DEFAULT_MAX_ARCHIVES;
+  const maxArchives = archiveCount(options.maxArchives);
   const paths: string[] = [];
   for (let index = maxArchives; index >= 1; index -= 1) {
     paths.push(`${filePath}.${index}`);
@@ -439,7 +414,7 @@ export async function readEventsFromBaseDir(
   baseDir: string,
   options: { maxArchives?: number } = {},
 ): Promise<{ events: SinterEvent[]; malformedCount: number }> {
-  const maxArchives = options.maxArchives ?? DEFAULT_MAX_ARCHIVES;
+  const maxArchives = archiveCount(options.maxArchives);
   const events: SinterEvent[] = [];
   let malformedCount = 0;
 
@@ -448,26 +423,29 @@ export async function readEventsFromBaseDir(
     throw error;
   });
 
+  // A crash between rotation and append can leave only .jsonl.1. Group the
+  // active file and all retained siblings before reading each stream once.
+  const streams = new Set<string>();
+  function addStream(dir: string, name: string, inLane: boolean) {
+    const match = /^(.+\.jsonl)(?:\.([1-9]\d*))?$/.exec(name);
+    if (!match || Number(match[2] ?? 0) > maxArchives) return;
+    const active = match[1]!;
+    if (inLane && !/^\d{4}-\d{2}-\d{2}\.jsonl$/.test(active) && active !== 'events.jsonl') return;
+    streams.add(path.join(dir, active));
+  }
   for (const lane of lanes) {
-    if (!lane.isDirectory()) {
-      if (lane.isFile() && lane.name.endsWith('.jsonl') && !/\.\d+$/.test(lane.name)) {
-        const part = await readEventsFromFile(path.join(baseDir, lane.name), { maxArchives });
-        events.push(...part.events);
-        malformedCount += part.malformedCount;
-      }
-      continue;
+    if (lane.isFile()) addStream(baseDir, lane.name, false);
+    if (!lane.isDirectory()) continue;
+    const dir = path.join(baseDir, lane.name);
+    const entries = await readdir(dir, { withFileTypes: true }).catch(ignoreMissing);
+    for (const entry of entries ?? []) {
+      if (entry.isFile()) addStream(dir, entry.name, true);
     }
-    const laneDir = path.join(baseDir, lane.name);
-    const files = await readdir(laneDir).catch(() => [] as string[]);
-    for (const name of files) {
-      if (!name.endsWith('.jsonl')) continue;
-      // Active files are YYYY-MM-DD.jsonl; archives are YYYY-MM-DD.jsonl.N
-      if (/^\d{4}-\d{2}-\d{2}\.jsonl$/.test(name) || name === 'events.jsonl') {
-        const part = await readEventsFromFile(path.join(laneDir, name), { maxArchives });
-        events.push(...part.events);
-        malformedCount += part.malformedCount;
-      }
-    }
+  }
+  for (const stream of streams) {
+    const part = await readEventsFromFile(stream, { maxArchives });
+    for (const event of part.events) events.push(event);
+    malformedCount += part.malformedCount;
   }
 
   return { events, malformedCount };

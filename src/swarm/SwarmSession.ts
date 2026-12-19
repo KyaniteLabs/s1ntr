@@ -18,6 +18,7 @@ import { randomBytes } from 'node:crypto';
 import path from 'node:path';
 import { CodeValidator } from '../core/CodeValidator.js';
 import { writeFileAtomic } from '../utils/atomicWrite.js';
+import { isEnoent } from '../utils/errors.js';
 import { Logger } from '../utils/Logger.js';
 import { VotingEngine } from './VotingEngine.js';
 import type { RoundResult, SwarmResult, VoteSource } from './types.js';
@@ -99,10 +100,10 @@ export interface BuildSessionRecordInput {
   createdAt?: Date;
 }
 
-/** `YYYYMMDDTHHMMSSZ-<6 hex>` — UTC second plus a random suffix. */
+/** `YYYYMMDDTHHMMSSZ-<24 hex>` — UTC second plus a random suffix. */
 export function createSessionId(now: Date = new Date()): string {
   const stamp = now.toISOString().replace(/[-:]/g, '').replace(/\.\d{3}Z$/, 'Z');
-  return `${stamp}-${randomBytes(3).toString('hex')}`;
+  return `${stamp}-${randomBytes(12).toString('hex')}`;
 }
 
 /** Domain `CodeValidator` assigns to this output (defaults to p5 for plain JS). */
@@ -250,7 +251,10 @@ export async function writeSwarmSession(
   const record = buildSwarmSessionRecord({ result, prompt, sessionId, sessionDir, createdAt });
   const finalRound = result.rounds[result.rounds.length - 1];
   const candidatesDir = candidateDir(sessionDir, sessionId);
-  await mkdir(candidatesDir, { recursive: true });
+  // Claim the session directory exclusively before writing any candidate.
+  await mkdir(path.resolve(sessionDir), { recursive: true });
+  await mkdir(path.dirname(candidatesDir));
+  await mkdir(candidatesDir);
 
   // Re-walk the final round alongside the candidate list so content and
   // metadata stay in the same display order without duplicating the filter.
@@ -276,7 +280,6 @@ export async function writeSwarmSession(
     }
   }
 
-  await mkdir(path.resolve(sessionDir), { recursive: true });
   const sessionPath = sessionFilePath(sessionDir, sessionId);
   await writeFileAtomic(sessionPath, JSON.stringify(record, null, 2));
   return { record, sessionPath };
@@ -312,7 +315,8 @@ export async function loadSwarmSession(sessionDir: string, sessionId: string): P
   let text: string;
   try {
     text = await readFile(source, 'utf-8');
-  } catch {
+  } catch (error) {
+    if (!isEnoent(error)) throw error;
     throw new Error(`Session ${sessionId} not found at ${source}`);
   }
   let parsed: unknown;
@@ -329,7 +333,8 @@ export async function listSwarmSessions(sessionDir: string): Promise<SwarmSessio
   let entries: string[];
   try {
     entries = await readdir(path.resolve(sessionDir));
-  } catch {
+  } catch (error) {
+    if (!isEnoent(error)) throw error;
     return [];
   }
   const records: SwarmSessionRecord[] = [];
@@ -337,9 +342,12 @@ export async function listSwarmSessions(sessionDir: string): Promise<SwarmSessio
     if (!name.endsWith('.json')) continue;
     try {
       const text = await readFile(path.join(path.resolve(sessionDir), name), 'utf-8');
-      records.push(parseSwarmSession(JSON.parse(text), name));
-    } catch {
-      // A foreign or half-written file must not hide the readable sessions.
+      const raw: unknown = JSON.parse(text);
+      // A legacy evolution file can legitimately share the directory.
+      if (typeof raw !== 'object' || !raw || !('schema' in raw) || raw.schema !== SWARM_SESSION_SCHEMA) continue;
+      records.push(parseSwarmSession(raw, name));
+    } catch (error) {
+      if (!isEnoent(error)) Logger.warn('SwarmSession', 'Skipped unreadable session ' + name, error);
     }
   }
   return records.sort((a, b) => (a.createdAt < b.createdAt ? 1 : a.createdAt > b.createdAt ? -1 : 0));

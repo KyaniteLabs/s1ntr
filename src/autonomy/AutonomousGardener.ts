@@ -103,7 +103,7 @@ export class AutonomousGardener {
 
   constructor(config: AutonomousGardenerConfig = {}) {
     this.mode = config.mode ?? 'co-create';
-    this.budgetRemaining = config.totalBudget ?? 100;
+    this.budgetRemaining = Math.max(0, config.totalBudget ?? 100);
     this.policy = new GardenPolicy({ explorationFraction: config.explorationFraction });
     this.scheduler = new GardenScheduler();
     this.mixPolicy = new LoopMixPolicy({ defaultExploration: config.explorationFraction });
@@ -123,6 +123,10 @@ export class AutonomousGardener {
     this.proposeDream = config.proposeDream;
   }
 
+  private canAffordAction(): boolean {
+    return this.budgetRemaining >= this.scheduler.budgetPerAction;
+  }
+
   /**
    * Run a single garden cycle. Returns the result or null if budget exhausted.
    * Uses ArchiveTaskPlanner, PromisingStateSelector, ReplayBudgetPolicy,
@@ -133,29 +137,20 @@ export class AutonomousGardener {
     axes: DescriptorAxis[],
     preferenceCounts?: Map<string, { positive: number; negative: number }>,
   ): GardenerCycleResult | null {
-    if (this.budgetRemaining <= 0) return null;
+    const { budgetPerAction } = this.scheduler;
+    if (!this.canAffordAction()) return null;
+
+    // A blocked or empty fallback with no archive work is not a new observation.
+    const archivePlan = this.archiveTaskPlanner.plan(cells, axes, preferenceCounts);
+    const decisions = this.policy.plan(cells, axes);
+    if (!archivePlan.tasks.length && (!decisions.length || !this.scheduler.hasCapacity(this.mode))) return null;
 
     this.cycleCount++;
     this.currentCycleActions = [];
+    const health = this.policy.recordCycle(cells);
+    const stagnation = this.stagnationDetector.detect(this.policy.getHealthMonitor().getHistory());
 
-    // 1. Get policy decisions (existing GardenPolicy as fallback)
-    const decisions = this.policy.decide(cells, axes);
-
-    // 2. Measure health
-    const health = this.policy.getHealthMonitor().measure(cells);
-
-    // 3. Detect stagnation
-    const history = this.policy.getHealthMonitor().getHistory();
-    const stagnation = this.stagnationDetector.detect(history);
-
-    // 4. Plan structured tasks from archive state
-    const archivePlan = this.archiveTaskPlanner.plan(cells, axes, preferenceCounts);
-
-    // 5. Compute archive coverage for budget gating
-    const occupiedCells = cells.filter(c => c.elite !== undefined).length;
-    const archiveCoverage = cells.length > 0 ? occupiedCells / cells.length : 0;
-
-    // 6. Use ReplayBudgetPolicy to decide each action type
+    // Use ReplayBudgetPolicy to decide each action type
     let freshCount = 0;
     let replayCount = 0;
     let dreamCount = 0;
@@ -163,18 +158,17 @@ export class AutonomousGardener {
     let tasteAlignedCount = 0;
     const tasteSelectedEntryIds: string[] = [];
     const dreamResults: RecombinationResult[] = [];
-    const budgetPerAction = 10;
 
     const elites = cells
       .map(c => c.elite)
       .filter((e): e is NonNullable<typeof e> => e !== undefined);
 
     for (let i = 0; i < archivePlan.tasks.length; i++) {
-      if (this.budgetRemaining < budgetPerAction) break;
+      if (!this.canAffordAction()) break;
 
       const nextType = this.replayBudgetPolicy.decideNextTask(
         this.currentCycleActions,
-        archiveCoverage,
+        health.nicheOccupancy,
       );
 
       this.currentCycleActions.push({ type: nextType });
@@ -219,13 +213,12 @@ export class AutonomousGardener {
 
     this.replayBudgetPolicy.recordCycle(freshCount, replayCount);
 
-    // 7. Fallback to existing GardenPolicy + scheduler for remaining budget
+    // Mode and concurrency limits may further reduce the affordable batch.
     const mix = this.mixPolicy.computeMix(health, stagnation);
     const activities = mix.map(m => m.activity);
-    const affordable = decisions.filter(() => this.budgetRemaining >= budgetPerAction);
-    const cost = affordable.length * budgetPerAction;
-    this.budgetRemaining -= cost;
+    const affordable = decisions.slice(0, Math.floor(this.budgetRemaining / budgetPerAction));
     const scheduled = this.scheduler.schedule(affordable, activities, this.mode, health);
+    this.budgetRemaining -= scheduled.reduce((sum, action) => sum + action.budget, 0);
 
     const archiveActionsExecuted = this.currentCycleActions.length;
     const totalActions = archiveActionsExecuted + scheduled.length;
@@ -292,10 +285,11 @@ export class AutonomousGardener {
     getPreferenceCounts?: () => Map<string, { positive: number; negative: number }>,
   ): Promise<void> {
     const interval = this.scheduler.getCycleInterval(this.mode);
-    while (!signal.aborted) {
+    while (!signal.aborted && this.canAffordAction()) {
       const result = this.cycle(getCells(), getAxes(), getPreferenceCounts?.());
       if (!result) return;
       onCycle?.(result);
+      if (!this.canAffordAction()) return;
 
       await new Promise<void>(resolve => {
         const timer = setTimeout(resolve, interval);
@@ -344,8 +338,8 @@ export class AutonomousGardener {
    * Once loaded, replay selection uses taste scores to prioritize
    * artifacts aligned with user preferences.
    */
-  loadTasteModel(weights: TasteModelWeights): void {
-    this.replayBiasPolicy.loadModel(weights);
+  loadTasteModel(weights: TasteModelWeights): boolean {
+    return this.replayBiasPolicy.loadModel(weights);
   }
 
   /**

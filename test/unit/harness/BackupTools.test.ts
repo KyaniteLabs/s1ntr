@@ -29,7 +29,7 @@ describe('CreateBackupTool', () => {
     const data = res.data as { backupPath: string; originalPath: string };
     made.push(data.backupPath);
     expect(data.originalPath).toBe(file);
-    expect(data.backupPath).toMatch(/doc\.txt\.\d+\.backup$/);
+    expect(data.backupPath).toMatch(/doc\.txt\.\d+\.[a-f0-9-]{36}\.backup$/);
     expect(readFileSync(data.backupPath, 'utf8')).toBe('original');
     expect(typeof res.duration).toBe('number');
   });

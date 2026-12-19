@@ -6,6 +6,7 @@
 
 import { describe, it, expect } from 'vitest';
 import { TasteModelRuntime } from '../../../src/learning/TasteModelRuntime.js';
+import { TasteModelTrainer } from '../../../src/learning/TasteModelTrainer.js';
 import type { ArchiveEntry, DescriptorAxis } from '../../../src/emergence/types.js';
 
 function makeDescriptor(values: Record<string, number>) {
@@ -37,6 +38,65 @@ const WEIGHTS = {
 };
 
 describe('TasteModelRuntime', () => {
+  it('scores low values on negative axes like high values on positive axes', () => {
+    const runtime = new TasteModelRuntime();
+    const weights = { ...WEIGHTS, axisWeights: [-0.7, 0.3] };
+    runtime.load(weights);
+    const entry = makeEntry('a', { 'order-chaos': 0.1, 'sparse-dense': 0.8 }, 0.5);
+    const trained = new TasteModelTrainer().predict(weights.axisWeights, weights.qualityWeight,
+      { descriptor: [0.1, 0.8], quality: 0.5 });
+    expect(trained).toBeCloseTo((0.7 * 0.9 + 0.3 * 0.8) * 0.6 + 0.5 * 0.4);
+    expect(runtime.score(entry)).toBe(trained);
+  });
+
+  it.each([
+    { axisWeights: [] },
+    { axisWeights: [1] },
+    { axisWeights: [1, 0, 0, 0, 0] },
+    { axisWeights: [1, 0, 0, 0, 0, 0, 0] },
+    { axisWeights: Array(6) },
+    { axisWeights: [Number.NaN, 0, 0, 0, 0, 0] },
+    { axisWeights: [0, 0, 0, 0, 0, Infinity] },
+    { axisWeights: [0, 0, 0, 0, 0, null] },
+    { axisWeights: null },
+    { qualityWeight: Number.NaN },
+    { qualityWeight: Infinity },
+    { qualityWeight: -0.1 },
+    { qualityWeight: 1.1 },
+  ])('rejects invalid weights %# without changing the active model', invalid => {
+    const runtime = new TasteModelRuntime();
+    const valid = { ...WEIGHTS, axisWeights: [-0.7, 0.3, 0, 0, 0, 0] };
+    runtime.load(valid);
+    const entry = makeEntry('a', { 'order-chaos': 0.1, 'sparse-dense': 0.8 }, 0.5);
+    const before = JSON.stringify(runtime.getWeights());
+    const score = runtime.score(entry);
+    const loaded = runtime.load({ ...valid, ...invalid } as typeof valid);
+    expect(JSON.stringify(runtime.getWeights())).toBe(before);
+    expect(runtime.score(entry)).toBe(score);
+    expect(runtime.isLoaded()).toBe(true);
+    expect(loaded).toBe(false);
+  });
+
+  it('preserves legacy subset models while checking the width of replacements', () => {
+    const runtime = new TasteModelRuntime();
+    const oneAxis = { ...WEIGHTS, axisWeights: [1] };
+    expect(runtime.load({ ...oneAxis, axisCount: 2 })).toBe(false);
+    expect(runtime.isLoaded()).toBe(false);
+    expect(runtime.load(oneAxis)).toBe(true);
+    expect(runtime.load(WEIGHTS)).toBe(false);
+    expect(runtime.load({ ...oneAxis, axisWeights: [-1] })).toBe(true);
+    expect(runtime.getWeights()?.axisWeights).toEqual([-1]);
+  });
+
+  it('keeps the loaded vector isolated from mutations by callers', () => {
+    const runtime = new TasteModelRuntime();
+    const input = structuredClone(WEIGHTS);
+    runtime.load(input);
+    input.axisWeights[0] = NaN;
+    runtime.getWeights()!.axisWeights.pop();
+    expect(runtime.getWeights()).toEqual(WEIGHTS);
+  });
+
   it('falls back to qualityScore when no model loaded', () => {
     const runtime = new TasteModelRuntime();
     const entry = makeEntry('a', { 'order-chaos': 0.5 }, 0.8);

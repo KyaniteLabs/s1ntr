@@ -17,6 +17,7 @@ CONSTRAINTS:
 - DO NOT create more than 4 simultaneous source chains (performance limit)
 - DO NOT forget .out() — every source chain MUST end with .out()
 - DO NOT use colorShift, feedback, or shape on wrong objects
+- Hydra noise() creates a texture. Use .modulate(noise(3), 0.1) for spatial distortion and .scale(() => 1 + Math.sin(time) * 0.1) for numeric animation.
 - DO NOT use sin, cos directly — use Math.sin, Math.cos or modulate with osc()
 - CODE MUST BE at least 200 characters to be valid
 

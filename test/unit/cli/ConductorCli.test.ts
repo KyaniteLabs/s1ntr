@@ -36,6 +36,24 @@ describe('runConductorCommand', () => {
     ]);
   });
 
+  it('reports the environmental kill switch as paused without a state file', () => {
+    vi.stubEnv('SINTER_CONDUCTOR_OFF', '1');
+    runConductorCommand([]);
+    expect(logs[0]).toContain('lane: PAUSED');
+  });
+
+  it('distinguishes unreadable records from a blank project', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    for (const file of ['conductor.state', 'conductor-count.json', 'conductor-last.json']) {
+      writeFileSync(join(game(), file), '{');
+    }
+    runConductorCommand([]);
+    expect(warn).toHaveBeenCalledTimes(3);
+    expect(logs.join(' ')).toContain('lane: unknown');
+    expect(logs.join(' ')).toContain('budget: unknown');
+    expect(logs.join(' ')).toContain('last plan: unknown');
+  });
+
   it('status reports a paused lane with its reason and the env kill switch', () => {
     writeFileSync(join(game(), 'conductor.state'), JSON.stringify({ enabled: false, reason: 'two sub-baseline turns' }));
     vi.stubEnv('SINTER_CONDUCTOR_OFF', '1');
@@ -87,8 +105,10 @@ describe('runConductorCommand', () => {
   });
 
   it('check with a corrupt trend line degrades to "nothing to check" instead of throwing', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     writeFileSync(trend(), 'not json\n');
     expect(() => runConductorCommand(['check'])).not.toThrow();
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('trend.jsonl'));
     expect(logs).toEqual(['[conductor] no pending plan in the turn window (nothing to check)']);
   });
 });

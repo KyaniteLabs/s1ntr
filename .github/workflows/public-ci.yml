@@ -42,7 +42,7 @@ env:
   ANTHROPIC_BASE_URL: ''
   MINIMAX_API_KEY: ''
   OLLAMA_API_KEY: ''
-  # ubuntu-latest ships Google Chrome; use it instead of downloading one.
+  # Non-render jobs use system Chrome. The test jobs select the browser paired with Playwright.
   PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH: /usr/bin/google-chrome
   PUPPETEER_EXECUTABLE_PATH: /usr/bin/google-chrome
   PUPPETEER_SKIP_DOWNLOAD: 'true'
@@ -95,7 +95,7 @@ jobs:
   fast:
     name: fast tests ${{ matrix.shard }}/4
     if: github.repository == 'KyaniteLabs/s1ntr'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04  # Playwright 1.59 does not publish a browser for Ubuntu 26.04.
     timeout-minutes: 40
     strategy:
       fail-fast: false
@@ -113,7 +113,8 @@ jobs:
       - name: Gate parity
         run: |
           git update-ref refs/remotes/origin/main HEAD
-          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg >/dev/null
+          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg bubblewrap >/dev/null
+          bwrap --version
           ffmpeg -version | head -1
 
       - name: Enable pnpm
@@ -133,6 +134,17 @@ jobs:
       - name: Build project
         timeout-minutes: 10
         run: pnpm build
+
+      # Keep the browser and the automation protocol in sync across runner upgrades.
+      - name: Install lockfile-matched Chromium
+        timeout-minutes: 5
+        run: |
+          pnpm exec playwright install --no-shell chromium
+          browser=$(node -p 'require("playwright").chromium.executablePath()')
+          test -x "$browser"
+          "$browser" --version
+          echo "PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH=$browser" >> "$GITHUB_ENV"
+          echo "PUPPETEER_EXECUTABLE_PATH=$browser" >> "$GITHUB_ENV"
 
       # GSAP is not in this tree: fetch it (sha256-pinned) into vendor/ so tests read it from disk.
       - name: Fast tests
@@ -195,7 +207,7 @@ jobs:
   slow:
     name: slow lane ${{ matrix.shard }}/3
     if: github.repository == 'KyaniteLabs/s1ntr'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04  # Match the fast browser jobs.
     timeout-minutes: 45
     strategy:
       fail-fast: false
@@ -233,6 +245,17 @@ jobs:
       - name: Build project
         timeout-minutes: 10
         run: pnpm build
+
+      # Keep the browser and the automation protocol in sync across runner upgrades.
+      - name: Install lockfile-matched Chromium
+        timeout-minutes: 5
+        run: |
+          pnpm exec playwright install --no-shell chromium
+          browser=$(node -p 'require("playwright").chromium.executablePath()')
+          test -x "$browser"
+          "$browser" --version
+          echo "PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH=$browser" >> "$GITHUB_ENV"
+          echo "PUPPETEER_EXECUTABLE_PATH=$browser" >> "$GITHUB_ENV"
 
       # Everything in vitest.config.ts SLOW_TEST_PATTERNS (organs, e2e, render,
       # browser integration, Dream pilot), split by vitest --shard.

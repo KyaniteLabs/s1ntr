@@ -54,4 +54,16 @@ describe('syncPreview', () => {
     expect(html).not.toContain("const canvas = document.getElementById('sinter-three-canvas')");
   });
 
+
+  it.each([
+    '<!DOCTYPE html><html><body><script>new THREE.Scene()</script></body></html>',
+    '<!DOCTYPE html><body><header>Artwork</header></body>',
+    '<html><head lang="en"></head><body><script type="module">import * as THREE from "three"</script></body></html>',
+  ])('keeps complete HTML previews intact even with Three.js or an omitted head (%s)', page => {
+    const html = buildSyncPreviewHtml(page);
+    expect(html).toContain('sinter-audio-frame');
+    expect(html).not.toContain('type="importmap"');
+    expect(html.indexOf('sinter-audio-frame')).toBeLessThan(html.indexOf('<body>'));
+    expect(html.slice(html.indexOf('<body>'))).toBe(page.slice(page.indexOf('<body>')));
+  });
 });

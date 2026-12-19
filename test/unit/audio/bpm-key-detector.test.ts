@@ -70,3 +70,19 @@ describe('BPMKeyDetector', () => {
     });
   });
 });
+
+it('returns no tempo evidence for insufficient frames, silence or invalid hops', () => {
+  const regular = Array.from({ length: 500 }, (_, i) => i % 50 === 0 ? 1 : 0);
+  expect(detectBPM(regular)).toMatchObject({ bpm: 120, confidence: 1 });
+  for (const values of [regular.slice(0, 25), Array(500).fill(0), Array(500).fill(NaN)]) {
+    expect(detectBPM(values)).toEqual({ bpm: 120, confidence: 0 });
+  }
+  for (const hop of [0, NaN, Infinity, -0.01]) {
+    expect(detectBPM(regular, hop)).toEqual({ bpm: 120, confidence: 0 });
+  }
+});
+
+it('does not treat the zero-lag energy as a tempo when frames are coarse', () => {
+  const pulses = Array.from({ length: 100 }, (_, i) => i % 2 ? 1 : 0);
+  expect(detectBPM(pulses, 0.5).bpm).toBe(60);
+});

@@ -37,7 +37,7 @@ const DEFAULT_MODE_LIMITS: Record<GardenMode, number> = {
 
 export class GardenScheduler {
   private readonly maxConcurrent: number;
-  private readonly budgetPerAction: number;
+  readonly budgetPerAction: number;
   private readonly cycleIntervalMs: number;
   private readonly modeLimits: Record<GardenMode, number>;
   private readonly history: ScheduledAction[] = [];

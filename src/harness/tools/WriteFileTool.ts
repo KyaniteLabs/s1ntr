@@ -3,6 +3,7 @@
  */
 
 import fs from 'node:fs/promises';
+import { isEnoent } from '../../utils/errors.js';
 import path from 'node:path';
 import { Tool, type ToolResult, type WriteFileParams, type WriteFileResult } from './types.js';
 import { createBackup } from './backup.js';
@@ -13,9 +14,15 @@ export class WriteFileTool extends Tool {
   
   async execute(params: unknown): Promise<ToolResult<WriteFileResult>> {
     const startTime = Date.now();
-    const { path: filePath, content, mode = 'overwrite', createBackup: shouldBackup = true } = params as WriteFileParams;
+    const { path: filePath, content, mode = 'overwrite', createBackup: shouldBackup = true } = (params ?? {}) as WriteFileParams;
     
     try {
+      if (typeof filePath !== 'string' || !filePath.trim() || typeof content !== 'string') {
+        throw new Error('writeFile requires a non-empty path and string content');
+      }
+      if (mode !== 'overwrite' && mode !== 'append') {
+        throw new Error('writeFile mode must be overwrite or append');
+      }
       // Security validation
       if (!this.validatePath(filePath)) {
         return {
@@ -27,13 +34,17 @@ export class WriteFileTool extends Tool {
       
       // Create backup if file exists and backup requested
       let backupPath: string | undefined;
-      const exists = await fs.stat(filePath).catch(() => null);
+      const exists = await fs.stat(filePath).catch((error: unknown) => {
+        if (isEnoent(error)) return null;
+        throw error;
+      });
       
       if (exists && shouldBackup) {
         const backup = await createBackup(filePath);
-        if (backup.success) {
-          backupPath = backup.backupPath;
+        if (!backup.success || !backup.backupPath) {
+          throw new Error(backup.error ?? 'Requested backup was not created');
         }
+        backupPath = backup.backupPath;
       }
       
       // Ensure directory exists

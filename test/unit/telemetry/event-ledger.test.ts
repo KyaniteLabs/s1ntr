@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, rename, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 
@@ -14,6 +14,7 @@ import {
   inputHash,
   isSinterEvent,
   queryEventLedger,
+  readEventsFromBaseDir,
   readEventsFromFile,
   redactSecrets,
   resolveEventLedgerBaseDir,
@@ -446,5 +447,30 @@ describe('query and legacy fitness lift', () => {
       includeLegacyFitness: true,
     });
     expect(limited.events).toHaveLength(1);
+  });
+});
+
+describe('ledger recovery', () => {
+  it('discovers rotated files without their active file, including a root ledger', async () => {
+    const root = await tempRoot();
+    const lane = path.join(root, 'generation');
+    await mkdir(lane);
+    for (const file of [path.join(lane, '2026-03-12.jsonl'), path.join(root, 'events.jsonl')]) {
+      await new EventLedger({ filePath: file }).record(baseEvent('generation.scored'));
+      await rename(file, file + '.1');
+    }
+    expect((await readEventsFromBaseDir(root)).events).toHaveLength(2);
+    await new EventLedger({ filePath: path.join(root, 'events.jsonl') }).record(baseEvent('generation.scored'));
+    expect((await readEventsFromBaseDir(root)).events).toHaveLength(3);
+    expect((await readEventsFromBaseDir(root, { maxArchives: 0 })).events).toHaveLength(1);
+  });
+
+  it('rejects malformed retention options before a write or scan', async () => {
+    const root = await tempRoot();
+    for (const maxArchives of [-1, 0.5, NaN]) {
+      await expect(new EventLedger({ baseDir: root, maxArchives }).record(baseEvent('generation.scored')))
+        .rejects.toThrow(/maxArchives/);
+      await expect(readEventsFromBaseDir(root, { maxArchives })).rejects.toThrow(/maxArchives/);
+    }
   });
 });

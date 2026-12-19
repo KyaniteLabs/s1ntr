@@ -260,9 +260,22 @@ describe('GitService', () => {
   // ── diff ──
 
   describe('diff', () => {
+    it('counts large diffs exactly and preserves tabs, newlines and rename destinations', async () => {
+      mockDiff.mockResolvedValue('1200\t400\ta\tb\nc.ts\x000\t3\t\0old path\0new path\0');
+      const result = await service.diff();
+      expect(mockDiff).toHaveBeenCalledWith(['--numstat', '-z']);
+      expect(result).toMatchObject({ filesChanged: 2, insertions: 1200, deletions: 403 });
+      expect(result.files.map(file => file.path)).toEqual(['a\tb\nc.ts', 'new path']);
+    });
+
+    it('does not silently turn unreadable numstat output into a clean diff', async () => {
+      mockDiff.mockResolvedValue('unexpected format');
+      await expect(service.diff()).rejects.toThrow(/numstat/);
+    });
+
     it('returns diff with file stats', async () => {
       mockDiff.mockResolvedValue(
-        ' src/foo.ts | 5 +++--\n src/bar.ts | 2 -\n src/binary.dat | Bin 0 -> 1234 bytes\n'
+        '3\t2\tsrc/foo.ts\x000\t2\tsrc/bar.ts\0-\t-\tsrc/binary.dat\0'
       );
 
       const result = await service.diff('HEAD~1', 'HEAD');

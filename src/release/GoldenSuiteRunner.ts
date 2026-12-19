@@ -1,14 +1,14 @@
 /**
  * GoldenSuiteRunner — Phase 11 Increment 6
  *
- * Runs a golden prompt suite end-to-end: generates a candidate for each
- * golden case, evaluates it, and returns per-case and aggregate results.
+ * Evaluates a supplied candidate for each golden case, returning per-case and aggregate results.
  *
  * Unlike EvaluationFabric.evaluateWithSuite() which evaluates a single
- * candidate against multiple thresholds, this runner generates a unique
+ * candidate against multiple thresholds, this runner requires a supplied
  * candidate per golden case — each with its own prompt and domain.
  */
 
+import { goldenCaseRange, hasTrustedJudgment } from '../evaluation/goldenCaseRange.js';
 import { EvaluationFabric } from '../evaluation/EvaluationFabric.js';
 import type {
   EvaluationCandidate,
@@ -48,9 +48,8 @@ export class GoldenSuiteRunner {
   private onCaseComplete?: (caseId: string, passed: boolean, score: number) => void;
 
   constructor(options?: GoldenSuiteRunnerOptions) {
-    this.fabric = new EvaluationFabric({
-      qualityThreshold: options?.qualityThreshold,
-    });
+    this.fabric = new EvaluationFabric(options?.qualityThreshold === undefined
+      ? undefined : { qualityThreshold: options.qualityThreshold });
     this.timeoutMs = options?.timeoutMs ?? 30000;
     this.onCaseComplete = options?.onCaseComplete;
   }
@@ -58,13 +57,8 @@ export class GoldenSuiteRunner {
   /**
    * Run a golden suite by evaluating each case independently.
    *
-   * Since this runner doesn't have a generator, it evaluates the golden
-   * case prompt as a candidate with placeholder code. In production, you'd
-   * pass real generated code; this runner is designed for the CI gate
-   * where code already exists and needs regression testing.
-   *
    * @param suite The golden suite to run
-   * @param candidates Optional pre-generated candidates indexed by case ID
+   * @param candidates Pre-generated candidates indexed by case ID. Every case requires real code.
    */
   async run(
     suite: GoldenSuite,
@@ -85,8 +79,8 @@ export class GoldenSuiteRunner {
       fabricResults.push(fabricResult);
 
       const judgment = fabricResult.judgment;
-      const passed = judgment.score >= goldenCase.minScore;
-      const margin = Math.round((judgment.score - goldenCase.minScore) * 1000) / 1000;
+      const { passed: inRange, margin } = goldenCaseRange(judgment.score, goldenCase);
+      const passed = inRange && hasTrustedJudgment(judgment);
 
       const caseResult: GoldenCaseResult = {
         caseId: goldenCase.id,

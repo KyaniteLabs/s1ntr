@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import fs from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { Logger } from '../../src/utils/Logger.js';
 import { SeedArchive } from '../../src/gallery/SeedArchive.js';
 
 describe('SeedArchive entry integrity', () => {
@@ -34,6 +35,29 @@ describe('SeedArchive entry integrity', () => {
     const failure = Object.assign(new Error('permission denied'), { code: 'EACCES' });
     vi.spyOn(fs, 'readFile').mockRejectedValueOnce(failure);
     await expect(archive.loadSeed('requested-seed')).rejects.toBe(failure);
+  });
+
+  it('reports damaged entries without hiding intact entries or read errors', async () => {
+    const warn = vi.spyOn(Logger, 'warn').mockImplementation(() => {});
+    await archive.saveSeed('good', { prompt: 'quiet' });
+    await fs.writeFile(join(directory, 'bad.json'), '{');
+    expect(await archive.listSeeds()).toEqual([{ seed: 'good', prompt: 'quiet' }]);
+    expect(warn).toHaveBeenCalledWith('SeedArchive', expect.stringContaining('bad.json'), expect.any(String));
+    const failure = Object.assign(new Error('read interrupted'), { code: 'EIO' });
+    vi.spyOn(fs, 'readFile').mockRejectedValueOnce(failure);
+    await expect(archive.listSeeds()).rejects.toBe(failure);
+  });
+
+  it('preserves the last complete entry for readers holding an open file during replacement', async () => {
+    await archive.saveSeed('one', { prompt: 'first' });
+    const prior = await fs.open(join(directory, 'one.json'), 'r');
+    try {
+      await archive.saveSeed('one', { prompt: 'second' });
+      expect(JSON.parse(await prior.readFile('utf8')).prompt).toBe('first');
+      expect((await archive.loadSeed('one'))?.prompt).toBe('second');
+    } finally {
+      await prior.close();
+    }
   });
 
   it('rejects an identity inherited from Object.prototype', async () => {

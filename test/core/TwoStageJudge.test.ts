@@ -123,6 +123,44 @@ describe('two-stage judge review fixes (GLM on #1793)', () => {
       .rejects.toThrow(/JUDGE_SEAT_MISSING: .*vision-capable/);
   });
 
+  it('refuses unavailable infrastructure before spending either seat', async () => {
+    const calls: string[] = [];
+    await expect(judgeTwoStage({
+      evidence: { infraUnavailable: true, candidateFailure: false, timingMs: 0 }, source: 'x', brief: 'b', domain: 'p5',
+    }, {
+      auditor: seat('glm-5.3', () => auditReply, calls),
+      vision: seat('glm-5.3-flash', () => '{"pass":true,"bugs":[]}', calls),
+    })).rejects.toThrow(/infrastructure/);
+    expect(calls).toHaveLength(0);
+  });
+
+  it.each([
+    { failureClass: 'infra', confidence: 0, score: 0 },
+    { failureClass: 'none', confidence: NaN, score: 0.9 },
+    { failureClass: 'none', confidence: 1, score: Infinity },
+    { failureClass: 'none', confidence: 1, score: -0.1 },
+    { failureClass: 'none', confidence: 1, score: 0.7, scoreState: 'unscored' },
+  ])('does not promote a missing or invalid score to a verdict (%j)', async result => {
+    scoreMock.mockResolvedValue(result);
+    await expect(judgeTwoStage({ evidence, source: 'x', brief: 'b', domain: 'p5' },
+      { auditor: seat('glm-5.3', () => auditReply), vision: seat('glm-5.3-flash', () => '{"pass":true,"bugs":[]}') }))
+      .rejects.toThrow(JudgeStageReplyError);
+  });
+
+  it('rejects an empty finding with a typed error', () => {
+    expect(() => parseAuditorReply('{"findings":[null],"score":0.8}')).toThrow(JudgeStageReplyError);
+  });
+
+  it('records no visual inspection when no images could be sent', async () => {
+    const calls: string[] = [];
+    const result = await judgeTwoStage({
+      evidence: { infraUnavailable: false, candidateFailure: true, timingMs: 0 }, source: 'x', brief: 'b', domain: 'p5',
+    }, { auditor: seat('glm-5.3', () => auditReply), vision: seat('glm-5.3-flash', () => '{"pass":true,"bugs":[]}', calls) });
+    expect(calls).toHaveLength(0);
+    expect(result.receipt.stages.map(stage => stage.ran)).toEqual([true, false, false]);
+    expect(result.evaluation.score).toBe(0);
+  });
+
   it('turns a render-gate rejection inside B2 into a capped verdict with its repair advice', async () => {
     const repairAdvice = { issue: 'canvas stayed blank after 2 s', fix: 'draw on the first frame', constraint: 'keep the brief' };
     scoreMock.mockResolvedValue({ score: 0, confidence: 1, failureClass: 'render', reasoning: 'blank late frame', repairAdvice });
@@ -130,6 +168,8 @@ describe('two-stage judge review fixes (GLM on #1793)', () => {
       { auditor: seat('glm-5.3', () => '{"findings":[],"score":0.9}'), vision: seat('glm-5.3-flash', () => '{"pass":true,"bugs":[]}') });
     expect(result.evaluation.failureClass).toBe('render');
     expect(result.evaluation.score).toBeLessThanOrEqual(DEFECT_SCORE_CAP);
+    expect(result.evaluation.score).toBe(0);
+    expect(result.receipt.finalScore).toBe(0);
     expect(result.evaluation.repairAdvice).toEqual(repairAdvice);
     expect(result.receipt.visualBugs.bugs).toContain('render gate: blank late frame');
     expect(result.receipt.stages.find(s => s.stage === 'aesthetics')?.ran).toBe(true);

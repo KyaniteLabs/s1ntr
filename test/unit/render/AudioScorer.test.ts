@@ -10,6 +10,28 @@ describe('AudioScorer', () => {
   const sampleRate = 44100;
 
   describe('score', () => {
+    it('warns about clipping in the direct scoring pipeline', () => {
+      const samples = new Float32Array(4096);
+      samples[4095] = -1.25;
+      const result = scorer.score(samples, sampleRate);
+      expect(result.warnings?.[0]).toMatch(/peak 1.25.*full scale/i);
+      expect(samples[4095]).toBe(-1.25);
+    });
+
+    it.each([Infinity, NaN])('declines invalid samples (%s) rather than emitting an invalid score', value => {
+      const result = scorer.score(Float32Array.of(0.25, value, 0), sampleRate);
+      expect(result.score).toBe(0);
+      expect(result.warnings?.[0]).toMatch(/non-finite/);
+    });
+
+    it('scores a full ten-second production capture without spreading samples into function arguments', () => {
+      const samples = new Float32Array(sampleRate * 10).fill(0.125);
+      samples[0] = -0.5;
+      const result = scorer.score(samples, sampleRate);
+      expect(result.warnings).toBeUndefined();
+      expect(result.metrics.dynamicRange).toBeCloseTo(20 * Math.log10(4) / 60);
+    });
+
     it('should return zero scores for empty audio', () => {
       const samples = new Float32Array(0);
       const result = scorer.score(samples, sampleRate);

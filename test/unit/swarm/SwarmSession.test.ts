@@ -91,15 +91,15 @@ describe('SwarmSession record (#1295)', () => {
   });
 
   describe('session id', () => {
-    it('is a UTC second plus 6 hex characters', () => {
+    it('is a UTC second plus 96 bits of random suffix', () => {
       const id = createSessionId(new Date('2026-11-11T23:59:00.000Z'));
-      expect(id).toMatch(/^20261111T235900Z-[0-9a-f]{6}$/);
+      expect(id).toMatch(/^20261111T235900Z-[0-9a-f]{24}$/);
     });
 
     it('is unique across rapid calls in the same second', () => {
       const now = new Date('2026-11-11T23:59:00.000Z');
-      const ids = new Set(Array.from({ length: 200 }, () => createSessionId(now)));
-      expect(ids.size).toBe(200);
+      const ids = new Set(Array.from({ length: 10000 }, () => createSessionId(now)));
+      expect(ids.size).toBe(10000);
     });
   });
 
@@ -260,6 +260,25 @@ describe('SwarmSession record (#1295)', () => {
 
       const listed = await listSwarmSessions(dir);
       expect(listed.map(r => r.sessionId)).toEqual([newer.sessionId, older.sessionId]);
+    });
+
+    it('distinguishes empty storage from a failed directory read', async () => {
+      expect(await listSwarmSessions(join(dir, 'missing'))).toEqual([]);
+      const file = join(dir, 'file.txt');
+      writeFileSync(file, 'not a directory');
+      await expect(listSwarmSessions(file)).rejects.toThrow(/ENOTDIR/);
+      await expect(loadSwarmSession(file, 'missing')).rejects.toThrow(/ENOTDIR/);
+    });
+
+    it('warns when a broken session is skipped while listing', async () => {
+      const warn = vi.spyOn(Logger, 'warn').mockImplementation(() => {});
+      try {
+        writeFileSync(join(dir, 'broken.json'), '{bad');
+        expect(await listSwarmSessions(dir)).toEqual([]);
+        expect(warn).toHaveBeenCalledWith('SwarmSession', expect.stringContaining('broken.json'), expect.any(Error));
+      } finally {
+        warn.mockRestore();
+      }
     });
 
     it('refuses a foreign session schema', async () => {

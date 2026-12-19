@@ -1,7 +1,7 @@
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { bootstrapExecutorAuthority } from '../../../src/identity/executorAuthorityBootstrap.js';
 import {
   issueExecutorAttestation,
@@ -136,7 +136,15 @@ describe('retired provider surfaces in the attempt ledger (#1591)', () => {
       // The note is telemetry, not only stderr.
       const events = join(rootDir, 'events');
       const eventFiles = (): string[] => !existsSync(events) ? [] : readdirSync(events, { recursive: true, encoding: 'utf8' }).filter(f => f.endsWith('.jsonl'));
-      for (let i = 0; i < 100 && eventFiles().length === 0; i += 1) await new Promise(r => setTimeout(r, 20));
+      // open('a') makes the file visible before the first write. Wait for the
+      // complete JSONL record and lock release before reading or cleaning up.
+      await vi.waitFor(() => {
+        const files = eventFiles();
+        expect(files).toHaveLength(1);
+        const path = join(events, files[0]);
+        expect(readFileSync(path, 'utf8').endsWith('\n')).toBe(true);
+        expect(existsSync(path + '.lock')).toBe(false);
+      }, { interval: 20, timeout: 5000 });
       const logged = eventFiles().flatMap(f => readFileSync(join(events, f), 'utf8').trim().split('\n')).map(line => JSON.parse(line) as { event: string; payload: Record<string, unknown> });
       expect(logged).toHaveLength(1);
       expect(logged[0].event).toBe('identity.ledgerRecordUnknownSurface');
@@ -146,6 +154,27 @@ describe('retired provider surfaces in the attempt ledger (#1591)', () => {
       for (const [key, value] of [['SINTER_EVENT_LEDGER_PATH', prior.path], ['SINTER_EVENT_LEDGER_FORCE', prior.force]] as const) {
         if (value === undefined) delete process.env[key]; else process.env[key] = value;
       }
+      rmSync(rootDir, { recursive: true, force: true });
+    }
+  });
+
+  it('reports a failed telemetry write while preserving verified history', async () => {
+    const rootDir = ledgerWith('some-retired-surface');
+    const prior = process.env.SINTER_EVENT_LEDGER_PATH;
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const blocked = join(rootDir, 'not-a-directory');
+      writeFileSync(blocked, 'file');
+      process.env.SINTER_EVENT_LEDGER_PATH = join(blocked, 'events');
+      const authority = bootstrapExecutorAuthority({ rootDir });
+      expect(authority.readAttemptHistory()).toHaveLength(1);
+      await vi.waitFor(() => expect(warn).toHaveBeenCalledWith(
+        '[executor-authority] failed to persist unknown-surface history event',
+      ), { timeout: 5000 });
+    } finally {
+      warn.mockRestore();
+      if (prior === undefined) delete process.env.SINTER_EVENT_LEDGER_PATH;
+      else process.env.SINTER_EVENT_LEDGER_PATH = prior;
       rmSync(rootDir, { recursive: true, force: true });
     }
   });

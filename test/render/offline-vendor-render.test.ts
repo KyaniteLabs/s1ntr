@@ -15,6 +15,7 @@ import puppeteer from 'puppeteer';
 import type { Browser, Page } from 'puppeteer';
 import { HTMLWrapper } from '../../src/utils/htmlWrapper.js';
 import { resolveChromiumExecutablePath, isPuppeteerChromeCompatible } from '../../src/utils/browserAssetFallbacks.js';
+import { SOFTWARE_WEBGL_ARGS } from '../../src/security/SandboxConfig.js';
 import { vendorRoot } from '../../src/utils/vendorAssets.js';
 
 const P5_CODE = `
@@ -109,7 +110,8 @@ describe('offline rendering of vendored artifacts (#924)', () => {
     browser = await puppeteer.launch({
       headless: true,
       ...(executablePath && isPuppeteerChromeCompatible(executablePath) ? { executablePath } : {}),
-      args: ['--no-sandbox', '--disable-dev-shm-usage'],
+      // Match production on headless runners where Chromium no longer enables software WebGL by default.
+      args: ['--no-sandbox', '--disable-dev-shm-usage', '--use-angle=swiftshader', ...SOFTWARE_WEBGL_ARGS],
     });
   }, 60_000);
 

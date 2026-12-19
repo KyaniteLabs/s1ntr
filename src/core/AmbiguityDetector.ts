@@ -1,3 +1,4 @@
+import { STRUDEL_CUE } from '../types/mediumNames.js';
 /**
  * AmbiguityDetector - Detects ambiguity in user prompts before creative generation
  *
@@ -379,7 +380,7 @@ export class AmbiguityDetector {
     }
 
     // Strudel / Tidal
-    if (/strudel|tidal|live\s*coding\s*music|sequencer/i.test(lower)) {
+    if (STRUDEL_CUE.test(lower) || /\bsequencer\b/i.test(lower)) {
       hints.push('music');
     }
 

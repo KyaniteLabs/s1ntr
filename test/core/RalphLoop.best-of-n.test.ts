@@ -173,9 +173,9 @@ vi.mock('../../src/harness/MetaHarnessIntegration.js', () => ({
 vi.mock('../../src/git/GitIntegration.js', () => ({
   GitIntegration: vi.fn(function() {
     return {
-      startRun: vi.fn().mockResolvedValue('test-branch'),
+      startRun: vi.fn().mockResolvedValue({ isErr: () => false }),
       commitIteration: vi.fn().mockResolvedValue(undefined),
-      endRun: vi.fn().mockResolvedValue(undefined),
+      endRun: vi.fn().mockResolvedValue({ isErr: () => false }),
       getStatus: vi.fn().mockReturnValue({ enabled: false }),
     };
   }),

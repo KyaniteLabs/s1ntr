@@ -11,6 +11,7 @@
 // Pure module (no top-level side effects) so it is safe to import from tests.
 
 import fs from 'fs';
+import path from 'node:path';
 
 // Prompt templates verified to route to the named domain via detectPromptDomain
 // (see the routing check in the PR description). Keep the domain keyword explicit.
@@ -24,6 +25,11 @@ export const DOMAIN_TEMPLATES = {
   tone: (t) => `a Tone.js generative audio piece of ${t}`,
   ascii: (t) => `ASCII art of ${t}`,
   kinetic: (t) => `kinetic typography animation of ${t}`,
+  html: (t) => `an interactive HTML page interpreting ${t}`,
+  dataviz: (t) => `a D3 data visualization using labeled, explicitly synthetic observations of ${t}`,
+  blender: (t) => `a Blender still life in bpy, lit and framed to evoke ${t}`,
+  nbe: (t) => `a Neural Bloom Engine fluid light simulation of ${t}`,
+  custom: (t) => `invent a medium with its own interactive rules for ${t}`,
   textgen: (t) => `concrete poetry about ${t}`,
 };
 
@@ -32,6 +38,64 @@ export const TARGET_DOMAINS = Object.keys(DOMAIN_TEMPLATES);
 // Mirror of QualityArchive.DEFAULT_MAX_EXAMPLES — a domain already at the cap
 // cannot grow, so generating for it would not accumulate.
 export const MAX_PER_DOMAIN = 20;
+
+// Read each archive once per snapshot. The governed writer stores accepted
+// work in the project SeedArchive. Legacy QualityArchive entries remain useful
+// for targeting. Neither source grants admission to a training dataset.
+export function readCycleArchive(legacyFile, seedDir) {
+  const archives = Object.create(null);
+  const seen = new Set();
+  const add = (rawDomain, entry) => {
+    const domain = ['shader', 'fragment', 'webgl'].includes(rawDomain) ? 'glsl' : rawDomain;
+    if (!domain || !entry || !Number.isFinite(entry.qualityScore) || entry.qualityScore < 0 || entry.qualityScore > 1) {
+      throw new Error('Invalid archive score or domain for ' + rawDomain);
+    }
+    if (entry.metadata?.quarantinedAt) return;
+    if (entry.id && seen.has(entry.id)) return;
+    if (entry.id) seen.add(entry.id);
+    (archives[domain] ??= []).push(entry);
+  };
+  let legacy;
+  try { legacy = JSON.parse(fs.readFileSync(legacyFile, 'utf8')); }
+  catch (error) {
+    if (error.code !== 'ENOENT') throw new Error('Cannot read quality archive ' + legacyFile, { cause: error });
+  }
+  if (legacy !== undefined) {
+    if (!legacy?.archives || typeof legacy.archives !== 'object' || Array.isArray(legacy.archives)) {
+      throw new Error('Invalid quality archive ' + legacyFile);
+    }
+    for (const [domain, entries] of Object.entries(legacy.archives)) {
+      if (!Array.isArray(entries)) throw new Error('Invalid archive entries for ' + domain);
+      for (const entry of entries) add(domain, entry);
+    }
+  }
+  let names = [];
+  try { names = fs.readdirSync(seedDir); }
+  catch (error) { if (error.code !== 'ENOENT') throw error; }
+  for (const name of names) {
+    if (!name.endsWith('.json')) continue;
+    const file = path.join(seedDir, name);
+    let seed;
+    try { seed = JSON.parse(fs.readFileSync(file, 'utf8')); }
+    catch (error) { throw new Error('Cannot read project seed ' + file, { cause: error }); }
+    if (seed?.kind !== 'accepted-piece') continue;
+    if (typeof seed.domain !== 'string') throw new Error('Invalid accepted piece ' + file);
+    add(seed.domain, { id: 'seed/' + name, qualityScore: seed.score });
+  }
+  const counts = {}, quality = {};
+  let total = 0;
+  for (const [domain, entries] of Object.entries(archives)) {
+    counts[domain] = entries.length;
+    total += entries.length;
+    let best = -1, second = -1;
+    for (const { qualityScore: score } of entries) {
+      if (score > best) { second = best; best = score; }
+      else if (score > second) second = score;
+    }
+    quality[domain] = second < 0 ? best : (best + second) / 2;
+  }
+  return { archives, counts, total, quality };
+}
 
 /** Read per-domain entry counts from a QualityArchive JSON file. Missing/corrupt → {}. */
 export function readPerDomainCounts(archivePath) {
@@ -109,8 +173,8 @@ export function diffArchiveAdmissions(beforeArchives, afterArchives) {
         .map((e) => (e && typeof e.qualityScore === 'number' ? e.qualityScore : NaN))
         .filter((s) => !Number.isNaN(s));
       if (scores.length > 0) {
-        floors[domain] = round3(Math.min(...scores));
-        tops[domain] = round3(Math.max(...scores));
+        floors[domain] = round3(scores.reduce((a, b) => Math.min(a, b)));
+        tops[domain] = round3(scores.reduce((a, b) => Math.max(a, b)));
       }
     }
   }
@@ -272,7 +336,7 @@ export const FAILURE_CLASSES = [
 
 export function classifyFailure(text) {
   const s = String(text ?? '');
-  if (/429|rate.?limit|usage limit/i.test(s)) return 'rate_limited';
+  if (/\b429\b|rate.?limit|usage limit/i.test(s)) return 'rate_limited';
   if (/TIMEOUT|exceeded .*s and was killed|SIGTERM/i.test(s)) return 'timeout';
   if (s.includes('TEACHING_SNAPSHOT_MISSING:')) return 'teaching_snapshot_missing';
   if (/no valid SVG|raw <svg>|must be a raw <svg>/i.test(s)) return 'svg_no_raw';
@@ -320,7 +384,7 @@ export function parseScoreLine(stdout) {
   // cannot shadow the real score line bin/sinter emits.
   const scoreIndex = lines.findIndex((l) => /⭐\s*Quality score:/.test(l));
   const scoreLine = scoreIndex >= 0 ? lines[scoreIndex] : '';
-  const scoreMatch = scoreLine.match(/Quality score:\s*([\d.]+)/);
+  const scoreMatch = scoreLine.match(/Quality score:\s*(0(?:\.\d+)?|1(?:\.0+)?)(?=\s|$)/);
   const score = scoreMatch ? parseFloat(scoreMatch[1]) : null;
 
   // SOURCE A — canonical machine contract on the score line.

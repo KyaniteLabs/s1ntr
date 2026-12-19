@@ -1,6 +1,6 @@
 /**
  * Group C closeout: full rerender-reevaluate on a product run made in this test, the OS-sandbox run
- * (only where user namespaces exist), and the llm cache-hit seam (skipped with reason, owned by #1423).
+ * (only where user namespaces exist), and LLM cache hits against a loopback provider.
  */
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -8,6 +8,8 @@ import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { fakeProviderEnv, runSinterAsync, startFakeProvider, type FakeProvider } from '../helpers/fakeProviderServer.js';
 import { runInSandbox } from '../../src/sandbox/index.js';
+import { ActionProviderBudget } from '../../src/llm/ActionProviderBudget.js';
+import { LLMClient, withProviderAttemptGuard } from '../../src/llm/LLMClient.js';
 import { P5_SKETCH } from './p5Sketch.js';
 
 vi.setConfig({ testTimeout: 280_000 });
@@ -63,19 +65,39 @@ describe('sandbox: Chromium OS sandbox ON (no opt-out)', () => {
   });
 });
 
-/*
- * #1423 SEAM (coordinator owns that PR; no src/llm edits here).
- * File: src/llm/LLMClient.ts, generate path ~line 1925 (`this.cache.get(systemPrompt, userPrompt, cacheScope)`).
- * Make the cache injectable so a test can prove a hit never reaches the transport:
- *   1. constructor(config, deps?: { cache?: Pick<CacheManager,'get'|'set'> }); this.cache = deps?.cache ?? new CacheManager(...)
- *   2. test builds LLMClient with a recording cache + a transport spy, calls generate twice with identical prompts
- *   3. first call: cache.get -> null, transport called once, cache.set stored
- *   4. second call: cache.get -> hit, result.fromCache === true, transport NOT called again
- *   5. bypassCache:true, role 'harness', and image inputs must skip cache.get (already branches at that line)
- * Also seam: LLMClient.loadRoles() prints a raw stack trace on a corrupt roles/config file; return a typed ConfigError instead.
- */
 describe('llm: cache hit through LLMClient', () => {
-  it.skip('second identical generate is served from cache and the transport is not called (blocked on #1423 cache-injection seam, see comment above)', () => {
-    expect(true).toBe(false);
+  it('serves the second request locally and sends bypass, image and changed-scope requests', async ({ onTestFinished }) => {
+    vi.stubEnv('LIMINAL_ALLOW_LOCALHOST_LLM', 'true');
+    onTestFinished(() => { vi.unstubAllEnvs(); });
+    const client = new LLMClient({
+      provider: 'openai', model: 'gpt-4o', baseUrl: fake.baseUrl, apiKey: 'fake',
+      explicitTransportOnly: true,
+    });
+    const before = fake.calls.length;
+    const prompt = ['Write a sketch', 'A quiet harbor'] as const;
+    const budget = new ActionProviderBudget({
+      maxProviderCalls: 1, stages: ['generate'], plannedMinimumCalls: 1, plannedMaximumCalls: 1,
+    });
+    await withProviderAttemptGuard(budget.guard, async () => {
+      const first = await client.generate(...prompt);
+      expect(first.success).toBe(true);
+      expect(first.code).toContain('setup');
+      expect(fake.calls).toHaveLength(before + 1);
+      expect(budget.snapshot().remainingCalls).toBe(0);
+      expect(await client.generate(...prompt)).toMatchObject({ success: true, fromCache: true, code: first.code });
+      await expect(client.generate(...prompt, undefined, true)).rejects.toThrow(/budget exhausted/);
+      expect(budget.snapshot().attemptedCalls).toBe(1);
+      expect(fake.calls).toHaveLength(before + 1);
+    });
+
+    expect((await client.generate(...prompt, undefined, true)).success).toBe(true);
+    expect(fake.calls).toHaveLength(before + 2);
+    expect((await client.generate(...prompt, undefined, false, [{ mimeType: 'image/png', dataBase64: 'aW1hZ2U=' }])).success).toBe(true);
+    expect(fake.calls.at(-1)?.images).toBe(1);
+    expect(fake.calls).toHaveLength(before + 3);
+    expect((await client.generate(...prompt, undefined, false, undefined, { maxTokens: 100 })).success).toBe(true);
+    expect(fake.calls).toHaveLength(before + 4);
+    expect((await client.generate(...prompt)).fromCache).toBe(true);
+    expect(fake.calls).toHaveLength(before + 4);
   });
 });

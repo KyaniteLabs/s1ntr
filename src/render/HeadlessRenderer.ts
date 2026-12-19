@@ -415,21 +415,24 @@ function audioCapturePageInit(maxSamples: number): void {
   // per-tick swap hammered the allocator (10 contexts/sec -> census + heap
   // limit failures) when the rawContext setter silently refused assignment.
   let lastRawToneContext: AudioContext | null = null;
-  const hookTone = () => {
-    const Tone = (window as unknown as { Tone?: { context: { rawContext: AudioContext } } }).Tone;
-    if (!Tone?.context) return;
-    const raw = Tone.context.rawContext as (AudioContext & { __liminalCapture?: boolean }) | undefined;
-    if (!raw || raw.__liminalCapture || raw === lastRawToneContext) return;
-    lastRawToneContext = raw;
-    try {
-      const NewContext = (window as unknown as { AudioContext: typeof AudioContext }).AudioContext;
-      const newCtx = new NewContext();
-      (newCtx as unknown as { __liminalCapture: boolean }).__liminalCapture = true;
-      Tone.context.rawContext = newCtx;
-    } catch { /* read-only setter — nothing to steer */ }
+  // Method syntax keeps this callback self-contained after tsx serialization.
+  const tone = {
+    hook() {
+      const Tone = (window as unknown as { Tone?: { context: { rawContext: AudioContext } } }).Tone;
+      if (!Tone?.context) return;
+      const raw = Tone.context.rawContext as (AudioContext & { __liminalCapture?: boolean }) | undefined;
+      if (!raw || raw.__liminalCapture || raw === lastRawToneContext) return;
+      lastRawToneContext = raw;
+      try {
+        const NewContext = (window as unknown as { AudioContext: typeof AudioContext }).AudioContext;
+        const newCtx = new NewContext();
+        (newCtx as unknown as { __liminalCapture: boolean }).__liminalCapture = true;
+        Tone.context.rawContext = newCtx;
+      } catch { /* read-only setter — nothing to steer */ }
+    },
   };
-  hookTone();
-  setInterval(hookTone, 100);
+  tone.hook();
+  setInterval(tone.hook, 100);
   // Strudel/Tone compatibility (tempo globals, Pattern no-ops, sample
   // banks) lives in the shared music runtime, injected beside this script
   // (#1732). This init only taps audio.
@@ -550,6 +553,8 @@ export class HeadlessRenderer {
     return HeadlessRenderer.instance;
   }
 
+  constructor(private readonly strictOffline = false) {}
+
   preflightSandbox(code: string, options: RenderOptions): RenderSandboxPreflight {
     if (options.networkPolicy !== 'isolated') {
       throw new Error('RENDER_SANDBOX_NETWORK_ISOLATION_REQUIRED');
@@ -570,10 +575,9 @@ export class HeadlessRenderer {
    * chain (override → Playwright → compatible Puppeteer → runner scan) in one
    * place so callers like rescore-tops.mjs get the same logic (#339).
    */
-  // eslint-disable-next-line @typescript-eslint/require-await
   /** Launch the real browser and return the digest every observation will carry (F07). Throws when no browser can launch. */
   static async probeRendererEnvironmentDigest(): Promise<string> {
-    const executablePath = await HeadlessRenderer.resolveChromiumExecutable();
+    const executablePath = resolveChromiumExecutablePath();
     if (!executablePath) throw missingChromiumError();
     const { chromium } = await import('playwright');
     const browser = await launchPlaywrightChromium(chromium, {
@@ -583,10 +587,6 @@ export class HeadlessRenderer {
       return computeRendererEnvironmentDigest(executablePath,
         typeof browser.version === 'function' ? browser.version() : 'unknown');
     } finally { await browser.close(); }
-  }
-
-  private static async resolveChromiumExecutable(): Promise<string | undefined> {
-    return resolveChromiumExecutablePath();
   }
 
   /**
@@ -603,19 +603,22 @@ export class HeadlessRenderer {
   private async launchBrowserAndContext(): Promise<void> {
     try {
       if (!this.browser) {
-        const executablePath = await HeadlessRenderer.resolveChromiumExecutable();
+        const executablePath = resolveChromiumExecutablePath();
         if (!executablePath) {
           // resolveChromiumExecutablePath already attempted one-shot install.
           throw missingChromiumError();
         }
         // Launch sandboxed unless LIMINAL_DISABLE_SANDBOX=true (containerized/CI).
-        const disableSandbox = process.env.LIMINAL_DISABLE_SANDBOX === 'true';
+        const disableSandbox = !this.strictOffline && process.env.LIMINAL_DISABLE_SANDBOX === 'true';
         const { chromium } = await import('playwright');
+        const args = getChromeArgs({ forceDisableSandbox: disableSandbox });
         this.browser = await launchPlaywrightChromium(chromium, {
           headless: true,
           executablePath,
-          args: getChromeArgs({ forceDisableSandbox: disableSandbox }),
-        });
+          args: this.strictOffline
+            ? args.filter(arg => !arg.startsWith('--disable-features=')).concat('--host-resolver-rules=MAP * ~NOTFOUND')
+            : args,
+        }, { requireSandbox: this.strictOffline });
         const launched = this.browser;
         if (typeof launched.on === 'function') {
           launched.on('disconnected', () => {
@@ -876,10 +879,16 @@ export class HeadlessRenderer {
         throw new Error('Browser context not initialized');
       }
 
+      if (this.strictOffline && opts.networkPolicy !== 'isolated') {
+        throw new Error('RENDER_SANDBOX_NETWORK_ISOLATION_REQUIRED');
+      }
       if (opts.networkPolicy === 'isolated') {
         if (!this.browser) throw new Error('Browser not initialized');
         ownedContext = await HeadlessRenderer.newRenderContext(this.browser);
         hold.context = ownedContext;
+        if (this.strictOffline) {
+          await ownedContext.routeWebSocket('**/*', socket => socket.close());
+        }
         signal.throwIfAborted();
         containment.permissionsDenied = false;
         await ownedContext.clearPermissions();
@@ -903,9 +912,12 @@ export class HeadlessRenderer {
       const guardsInstalled = await this.installContainmentGuards(page,
         { ...opts, maximumTimers: timerLimit }, ownedContext);
       containment.routeInstalled = await this.installLocalAssetFallbacks(ownedContext ?? page, opts.networkPolicy,
-        () => { containment.blockedRequests++; }, digest => assetDigests.add(digest));
+        () => { containment.blockedRequests++; }, digest => assetDigests.add(digest), this.strictOffline);
       containment.networkIsolated = opts.networkPolicy === 'isolated'
         && containment.routeInstalled && guardsInstalled;
+      if (this.strictOffline && !containment.networkIsolated) {
+        throw new Error('RENDER_SANDBOX_CONTAINMENT_REQUIRED');
+      }
       containment.timeoutEnforced = Number.isFinite(opts.timeout) && opts.timeout > 0;
 
       // Set viewport size
@@ -1285,7 +1297,7 @@ export class HeadlessRenderer {
   private async installLocalAssetFallbacks(target: Page | BrowserContext,
     policy: 'assets-only' | 'isolated' = 'assets-only',
     onBlocked: () => void = () => undefined,
-    onAsset: (digest: string) => void = () => undefined): Promise<boolean> {
+    onAsset: (digest: string) => void = () => undefined, offline = false): Promise<boolean> {
     if (typeof target.route !== 'function') return false;
 
     await target.route('**/*', async (route) => {
@@ -1322,7 +1334,7 @@ export class HeadlessRenderer {
         // Deny-by-default: generated artifact code must not reach arbitrary
         // hosts. Only the explicit CDN allowlist (and inert/loopback schemes)
         // may continue; everything else is aborted and logged.
-        if (!isAllowedRenderRequestUrl(url, policy)) {
+        if ((offline && /^https?:/i.test(url)) || !isAllowedRenderRequestUrl(url, policy)) {
           onBlocked();
           Logger.warn('HeadlessRenderer', `Blocked off-allowlist request: ${url}`);
           await route.abort('blockedbyclient').catch((abortErr) => {
@@ -1829,7 +1841,7 @@ export class HeadlessRenderer {
 
   private static audioCaptureScript(windowMs: number): string {
     // IIFE of the compiled module-level init (types erased by tsc).
-    const maxSamples = Math.max(1, Math.floor(44_100 * windowMs / 1_000));
+    const maxSamples = Math.max(1, Math.ceil(44_100 * windowMs / 1_000));
     // The shared music runtime first, so a stored playable that predates it
     // plays exactly as a fresh one does (idempotent on fresh pages).
     return musicRuntimeScript() + '<script>(' + audioCapturePageInit.toString() + `)(${maxSamples});</script>`;
@@ -1948,13 +1960,13 @@ export class HeadlessRenderer {
   private async waitForAudioWindow(page: Page, windowMs: number): Promise<void> {
     const deadline = Date.now() + windowMs;
     for (;;) {
-      const capturedMs = await page.evaluate(() => {
+      const filled = await page.evaluate((duration: number) => {
         const w = window as unknown as { __audioCaptureData?: number[]; __audioCaptureRate?: number };
         const rate = w.__audioCaptureRate && w.__audioCaptureRate > 0 ? w.__audioCaptureRate : 44100;
-        return w.__audioCaptureData ? (w.__audioCaptureData.length / rate) * 1000 : 0;
-      });
+        return (w.__audioCaptureData?.length ?? 0) >= Math.floor(rate * duration / 1000);
+      }, windowMs);
       const left = deadline - Date.now();
-      if (capturedMs >= windowMs || left <= 0) return;
+      if (filled || left <= 0) return;
       await page.waitForTimeout(Math.min(250, left));
     }
   }
@@ -1964,7 +1976,7 @@ export class HeadlessRenderer {
   private async waitForFirstSound(page: Page, domain: RenderDomain): Promise<boolean> {
     const hasSound = () => page.evaluate(() =>
       Boolean((window as unknown as { __audioCaptureData?: number[] }).__audioCaptureData?.length));
-    if (await hasSound()) return false;
+    if (await hasSound()) return true;
     const deadline = Date.now() + 6_000;
     while (Date.now() < deadline) {
       const starting = domain === 'strudel'
@@ -1986,8 +1998,9 @@ export class HeadlessRenderer {
       // Wait for audio to be captured during the stabilization period
       await page.waitForTimeout(opts.stabilizationTime);
       const windowMs = HeadlessRenderer.audioWindowMs(opts);
-      const late = await this.waitForFirstSound(page, domain);
-      if (late || windowMs > opts.stabilizationTime) await this.waitForAudioWindow(page, windowMs);
+      // A partially filled buffer can already be audible when stabilization ends.
+      const started = await this.waitForFirstSound(page, domain);
+      if (started || windowMs > opts.stabilizationTime) await this.waitForAudioWindow(page, windowMs);
 
       // Retrieve the captured audio data
       const audioData = await page.evaluate((duration: number) => {
@@ -2014,20 +2027,16 @@ export class HeadlessRenderer {
         const durationSec = duration / 1000;
         const expectedSamples = Math.floor(sampleRate * durationSec);
 
-        // Trim or pad to expected length
-        let samples: number[];
-        if (captureData.length >= expectedSamples) {
-          samples = captureData.slice(0, expectedSamples);
-        } else {
-          // Pad with zeros if we didn't get enough samples
-          samples = [...captureData, ...new Array(expectedSamples - captureData.length).fill(0)];
-        }
-
+        // Missing samples are unknown. Padding here makes a truncated take
+        // indistinguishable from a piece with an intentional silent ending.
+        const samples = captureData.slice(0, expectedSamples);
+        const short = samples.length < expectedSamples;
         return {
           samples,
           sampleRate,
-          duration: durationSec,
-          hasAudio: true,
+          duration: short ? samples.length / sampleRate : durationSec,
+          hasAudio: !short,
+          short,
           warnings: captureWarnings,
         };
       }, windowMs);
@@ -2038,6 +2047,7 @@ export class HeadlessRenderer {
         duration: audioData.duration,
         success: audioData.hasAudio,
         error: audioData.incomplete ? 'AUDIO_CAPTURE_INCOMPLETE: multiple AudioContexts produced sound'
+          : audioData.short ? 'AUDIO_CAPTURE_INCOMPLETE: recording ended before the requested window'
           : audioData.hasAudio ? undefined : HeadlessRenderer.EMPTY_AUDIO_ERROR,
         warnings: audioData.warnings,
       };
@@ -2151,8 +2161,11 @@ export async function probeInteraction(): Promise<InteractionObservation> {
       wait(finish);
     });
     const settle = () => new Promise<void>(resolve => wait(resolve));
+    // Clicking the selected tab again often produces no observable transition.
     const control = document.querySelector<Element>(
-      'button:not([disabled]), [role="button"], input[type="range"]');
+      '[role="tab"][aria-selected="false"]:not([disabled],[aria-disabled="true"])')
+      ?? document.querySelector<Element>(
+        'button:not([disabled]), [role="button"], input[type="range"], details > summary, [role="tab"]:not([disabled],[aria-disabled="true"])');
     let canvas: HTMLCanvasElement | undefined;
     let canvasArea = 0;
     for (const candidate of Array.from(document.querySelectorAll('canvas'))) {

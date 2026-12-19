@@ -155,7 +155,7 @@ export async function submitInput(host: TuiBridgeService, sessionId: string, inp
     // Autonomy gating: check if the action kind requires review at current level
     switch (classification.intent) {
       case 'creative': {
-        const intentBrief = buildCreativeIntentBrief(input.text);
+        const intentBrief = buildCreativeIntentBrief(input.text, input);
         emitIntentBrief(host.intentCtx, sessionId, intentBrief);
         emitReasoningTrace(host.intentCtx, sessionId, {
           phase: 'analysis',

@@ -521,7 +521,7 @@ Respond with a JSON object:
       );
 
       // Create index.ts (template)
-      const indexContent = `/**
+      const indexContent = String.raw`/**
  * ${generatorName} Generator Plugin
  * Auto-converted by Meta-Harness
  */
@@ -564,7 +564,7 @@ export function canHandle(prompt: string): number {
     [/html generator|landing page|dashboard/i, 0.90],
     // Audio / Music
     [/tone.?js|synthesizer|synth/i, 0.95],
-    [/strudel|tidal|drum sequencer|beat/i, 0.95],
+    [/\bstrudel\b|\btidal(?:[ -]?cycles?|\s+(?:music|patterns?|beats?|rhythms?))\b|drum sequencer|\bbeat\b/i, 0.95],
     // Code / Analysis
     [/typescript|ts-|.ts\b/i, 0.85],
     [/javascript|js\b/i, 0.80],

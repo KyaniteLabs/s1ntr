@@ -6,7 +6,7 @@
  * resurrect old-but-promising states, retire stale niches.
  */
 
-import type { ArchiveCell, ArchiveEntry } from '../emergence/types.js';
+import type { ArchiveCell, ArchiveEntry, DescriptorAxis } from '../emergence/types.js';
 import { NicheQuotaPolicy } from './NicheQuotaPolicy.js';
 import { GardenHealthMonitor } from './GardenHealthMonitor.js';
 
@@ -54,11 +54,20 @@ export class GardenPolicy {
   /**
    * Decide the next garden action based on current archive state.
    */
-  decide(cells: ArchiveCell[], axes: import('../emergence/types.js').DescriptorAxis[]): GardenPolicyDecision[] {
+  decide(cells: ArchiveCell[], axes: DescriptorAxis[]): GardenPolicyDecision[] {
+    this.recordCycle(cells);
+    return this.plan(cells, axes);
+  }
+
+  recordCycle(cells: ArchiveCell[]) {
     this.cycleCount++;
+    return this.healthMonitor.measure(cells);
+  }
+
+  /** Preview policy work without advancing the stagnation window. */
+  plan(cells: ArchiveCell[], axes: DescriptorAxis[]): GardenPolicyDecision[] {
     const decisions: GardenPolicyDecision[] = [];
 
-    const health = this.healthMonitor.measure(cells);
     const entries = cells
       .map(c => c.elite)
       .filter((e): e is ArchiveEntry => e !== undefined);
@@ -131,7 +140,7 @@ export class GardenPolicy {
     }
 
     // 5. Retire stale niches (if garden is very full)
-    if (health.nicheOccupancy > 0.8) {
+    if (entries.length / cells.length > 0.8) {
       const stale = entries
         .filter(e => e.qualityScore < 0.2 && e.signals.fertility < 0.2)
         .slice(0, 2);

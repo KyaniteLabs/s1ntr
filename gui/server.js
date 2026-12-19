@@ -566,10 +566,6 @@ function isCrossSiteWrite(headers, allowedHosts) {
 const STUDIO_SESSION_COOKIE = 'sinter_studio_session';
 
 /** Routes that show or change private Studio data. The app shell stays public. */
-function isPrivateStudioPath(pathname) {
-  return pathname.startsWith('/api/') || pathname === '/progress' || pathname === '/preview';
-}
-
 /** One cookie's value from a Cookie header, or null. */
 function readCookie(header, name) {
   if (typeof header !== 'string') return null;
@@ -708,20 +704,24 @@ export function createApp(configPath, port = 5174, options = {}) {
   const guiToken = process.env.SINTER_GUI_TOKEN ?? process.env.LIMINAL_GUI_TOKEN;
   if (guiToken) {
     const sessionValue = crypto.createHmac('sha256', guiToken).update('sinter-studio-session-v1').digest('hex');
-    app.use((req, res, next) => {
-      const readOnly = req.method === 'GET' || req.method === 'HEAD';
-      // Every write needs the token; reads only on private paths.
-      if (readOnly && !isPrivateStudioPath(req.path)) return next();
-      const authHeader = req.headers['authorization'];
-      const bearerToken = authHeader && authHeader.startsWith('Bearer ') ? authHeader.slice(7) : null;
-      const bearerOk = bearerToken !== null && tokensMatch(bearerToken, guiToken);
+    const readOnly = req => req.method === 'GET' || req.method === 'HEAD';
+    const hasBearer = req => {
+      const authorization = req.headers.authorization;
+      return typeof authorization === 'string' && authorization.startsWith('Bearer ')
+        && tokensMatch(authorization.slice(7), guiToken);
+    };
+    // Match with Express itself, just like the handlers below. A separate raw
+    // pathname classifier can disagree with Express about which route matched.
+    app.use(['/api', '/progress', '/preview'], (req, res, next) => {
+      if (!readOnly(req)) return next();
+      res.setHeader('Cache-Control', 'private, no-store');
       const cookie = readCookie(req.headers.cookie, STUDIO_SESSION_COOKIE);
-      const cookieOk = readOnly && cookie !== null && tokensMatch(cookie, sessionValue);
-      if (!bearerOk && !cookieOk) {
-        res.status(401).json({ error: 'Unauthorized' });
-        return;
-      }
-      next();
+      if (hasBearer(req) || (cookie !== null && tokensMatch(cookie, sessionValue))) return next();
+      res.status(401).json({ error: 'Unauthorized' });
+    });
+    app.use((req, res, next) => {
+      if (readOnly(req) || hasBearer(req)) return next();
+      res.status(401).json({ error: 'Unauthorized' });
     });
     app.post('/api/auth/session', (req, res) => {
       const secure = req.secure ? '; Secure' : '';
@@ -963,11 +963,19 @@ export function createApp(configPath, port = 5174, options = {}) {
   }
 
   function readArchiveEntries() {
-    const raw = fs.readFileSync(ARCHIVE_PATH, 'utf-8');
-    const data = JSON.parse(raw);
-    const archives = data?.archives && typeof data.archives === 'object' ? data.archives : {};
+    let raw;
+    try {
+      raw = fs.readFileSync(ARCHIVE_PATH, 'utf-8');
+    } catch (error) {
+      if (error.code === 'ENOENT') return [];
+      throw error;
+    }
+    const archives = JSON.parse(raw)?.archives;
+    if (!archives || typeof archives !== 'object' || Array.isArray(archives)
+      || !Object.values(archives).every(Array.isArray)) throw new Error('Invalid quality archive format');
     return Object.values(archives).flat().filter(
-      (e) => e && typeof e.id === 'string' && typeof e.output === 'string' && typeof e.qualityScore === 'number',
+      (e) => e && typeof e.id === 'string' && typeof e.output === 'string' && typeof e.domain === 'string'
+        && Number.isFinite(e.qualityScore) && !e.metadata?.quarantinedAt,
     );
   }
 
@@ -976,29 +984,39 @@ export function createApp(configPath, port = 5174, options = {}) {
   const CONTACT_SHEET_LIMIT = 3;
 
   function score(value) {
+    if (typeof value !== 'number' && !(typeof value === 'string' && value.trim())) return null;
     const n = Number(value);
     return Number.isFinite(n) ? n : null;
   }
 
   function readProgressLedgerEntries() {
     const ledgerPath = process.env.SINTER_PROGRESS_LEDGER_PATH || path.join(cwd, 'docs', 'validation', 'self-improve-ledger.jsonl');
+    const ledger = [];
+    let invalidRows = 0;
+    let text;
     try {
-      return fs.readFileSync(ledgerPath, 'utf-8')
-        .split('\n')
-        .filter((line) => line.trim())
-        .map((line) => {
-          try { return JSON.parse(line); } catch { return null; }
-        })
-        .filter(Boolean);
+      text = fs.readFileSync(ledgerPath, 'utf-8');
     } catch (err) {
-      if (err.code === 'ENOENT') return [];
+      if (err.code === 'ENOENT') return { ledger, invalidRows };
       throw err;
     }
+    for (const line of text.split('\n')) {
+      if (!line.trim()) continue;
+      try {
+        const row = JSON.parse(line);
+        if (row && typeof row === 'object' && !Array.isArray(row)) ledger.push(row);
+        else invalidRows++;
+      } catch {
+        invalidRows++;
+      }
+    }
+    return { ledger, invalidRows };
   }
 
   function modelEraForEntry(entry) {
     const recorded = entry?.metadata?.generatorModel;
     if (typeof recorded === 'string' && recorded.trim()) return { label: recorded.trim(), source: 'recorded' };
+    if (!PROGRESS_DOMAINS.includes(entry.domain)) return { label: 'unknown', source: 'unrecorded' };
     const created = Date.parse(entry.createdAt || '');
     if (entry.domain === 'three' && Number.isFinite(created) && created >= Date.parse('2026-06-12T16:00:00Z')) {
       return { label: 'MiniMax-M3', source: 'era-derived' };
@@ -1029,46 +1047,45 @@ export function createApp(configPath, port = 5174, options = {}) {
   }
 
   function collectProgressData() {
-    const archiveEntries = readArchiveEntries()
-      .filter((entry) => PROGRESS_DOMAINS.includes(entry.domain))
-      .filter((entry) => !entry.metadata?.quarantinedAt)
-      .map(progressEntry);
-    const entriesByDomain = {};
-    const domains = PROGRESS_DOMAINS.map((domain) => {
-      const entries = archiveEntries
-        .filter((entry) => entry.domain === domain)
-        .sort((a, b) => Date.parse(b.createdAt || '') - Date.parse(a.createdAt || ''));
-      entriesByDomain[domain] = entries;
-      const ordered = [...entries].sort((a, b) => Date.parse(a.createdAt || '') - Date.parse(b.createdAt || ''));
-      const values = entries.map((entry) => entry.qualityScore).filter((n) => Number.isFinite(n));
+    const entriesByDomain = Object.create(null);
+    for (const domain of PROGRESS_DOMAINS) entriesByDomain[domain] = [];
+    for (const entry of readArchiveEntries()) {
+      (entriesByDomain[entry.domain] ??= []).push(progressEntry(entry));
+    }
+    const domains = Object.entries(entriesByDomain).map(([domain, entries]) => {
+      // Keep the time series chronological and the contact sheet ranked by score.
+      const timestamp = entry => Date.parse(entry.createdAt) || 0;
+      entries.sort((a, b) => b.qualityScore - a.qualityScore || timestamp(b) - timestamp(a));
+      const ordered = [...entries].sort((a, b) => timestamp(a) - timestamp(b));
       return {
         domain,
         count: entries.length,
-        top: values.length ? Math.max(...values) : null,
-        floor: values.length ? Math.min(...values) : null,
+        top: entries[0]?.qualityScore ?? null,
+        floor: entries.at(-1)?.qualityScore ?? null,
         sparkline: ordered.map((entry) => ({ ts: entry.createdAt, score: entry.qualityScore })),
       };
     });
-    const ledger = readProgressLedgerEntries();
-    const dayAgo = Date.now() - 24 * 60 * 60 * 1000;
+    const { ledger, invalidRows } = readProgressLedgerEntries();
+    const now = Date.now();
+    const dayAgo = now - 24 * 60 * 60 * 1000;
     const admittedLast24h = ledger.reduce((sum, line) => {
       const ts = Date.parse(line.ts || '');
-      const admitted = typeof line.admitted === 'number' ? line.admitted : null;
-      return admitted != null && Number.isFinite(ts) && ts >= dayAgo ? sum + admitted : sum;
+      return Number.isSafeInteger(line.admitted) && line.admitted >= 0 && ts >= dayAgo && ts <= now
+        ? sum + line.admitted : sum;
     }, 0);
     const timeline = ledger.slice(-40).map((line) => ({
       ts: line.ts || '',
       targetedDomains: Array.isArray(line.targetedDomains) ? line.targetedDomains : [],
-      scores: Array.isArray(line.scores) ? line.scores.filter((n) => Number.isFinite(Number(n))).map(Number) : [],
-      admitted: typeof line.admitted === 'number' ? line.admitted : null,
+      scores: Array.isArray(line.scores) ? line.scores.map(score).filter(Number.isFinite) : [],
+      admitted: Number.isSafeInteger(line.admitted) && line.admitted >= 0 ? line.admitted : null,
       archive: line.after?.archive ?? null,
       honestScoresDivider: Number.isFinite(Date.parse(line.ts || '')) && Date.parse(line.ts) >= RENORMALIZATION_AT,
     }));
-    return { generatedAt: new Date().toISOString(), admittedLast24h, domains, timeline, entriesByDomain };
+    return { generatedAt: new Date(now).toISOString(), admittedLast24h, domains, timeline, entriesByDomain, invalidRows };
   }
 
   function fmtScore(value) {
-    return Number.isFinite(Number(value)) ? Number(value).toFixed(2) : '—';
+    return score(value)?.toFixed(2) ?? '—';
   }
 
   function sparklineSvg(points) {
@@ -1100,6 +1117,7 @@ export function createApp(configPath, port = 5174, options = {}) {
     let dividerShown = false;
     return `<section class="progress-panel" aria-label="Self-improvement cycle timeline">
       <div class="section-heading"><h2>Cycle timeline</h2><span>last ${data.timeline.length} daemon cycles</span></div>
+      ${data.invalidRows ? `<p role="status">Skipped ${data.invalidRows} invalid ledger row${data.invalidRows === 1 ? '' : 's'}. Totals may be incomplete.</p>` : ''}
       <div class="timeline">
         ${data.timeline.map((line) => {
           const showDivider = line.honestScoresDivider && !dividerShown;
@@ -1119,7 +1137,7 @@ export function createApp(configPath, port = 5174, options = {}) {
   function contactSheetHtml(data) {
     return `<section class="progress-panel" aria-label="Archive contact sheet">
       <div class="section-heading"><h2>Contact sheet</h2><span>open a domain to load its top ${CONTACT_SHEET_LIMIT}</span></div>
-      ${PROGRESS_DOMAINS.map((domain) => {
+      ${data.domains.map(({ domain }) => {
         const entries = data.entriesByDomain[domain] || [];
         const shownEntries = entries.slice(0, CONTACT_SHEET_LIMIT);
         return `<details class="domain-section" data-domain="${escapeHtml(domain)}">
@@ -1132,7 +1150,7 @@ export function createApp(configPath, port = 5174, options = {}) {
                 <div class="piece-card__meta">
                   <span class="score">score ${fmtScore(entry.qualityScore)}</span>
                   ${entry.rescore ? `<span class="rescore">${fmtScore(entry.rescore.priorScore)} → ${fmtScore(entry.rescore.currentScore)}</span>` : ''}
-                  <span>model (era-derived): ${escapeHtml(entry.modelSource === 'recorded' ? `${entry.modelLabel} recorded` : entry.modelLabel)}</span>
+                  <span>model (${entry.modelSource}): ${escapeHtml(entry.modelLabel)}</span>
                   <time>${escapeHtml(entry.createdAt || 'unknown date')}</time>
                   <p title="${escapeHtml(entry.prompt)}">${escapeHtml(prompt || 'untitled generation')}</p>
                   <code>${escapeHtml(entry.id)}</code>
@@ -1159,23 +1177,63 @@ export function createApp(configPath, port = 5174, options = {}) {
         .domain-section{margin:22px 0}.domain-section__heading{display:grid;grid-template-columns:auto 1fr auto;cursor:pointer;align-items:center;list-style:none}.domain-section__heading::-webkit-details-marker{display:none}.domain-section__heading::before{content:'▸';color:var(--sinter-cyan);font-family:var(--font-mono)}.domain-section[open]>.domain-section__heading::before{content:'▾'}.cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:14px;margin-top:12px}.piece-card{background:var(--sinter-surface-2);border:1px solid rgba(145,161,190,.18);border-radius:12px;overflow:hidden}.piece-card iframe{width:100%;height:180px;border:0;background:#05070b}.piece-card__meta{flex-direction:column;padding:12px;font-size:.82rem;color:var(--sinter-muted)}.score{color:var(--sinter-text);font-weight:700}.rescore{color:var(--sinter-cyan);font-family:var(--font-mono)}.piece-card p{margin:0;color:var(--sinter-text)}code{font-family:var(--font-mono);color:var(--sinter-muted);word-break:break-all}
         @media (max-width:760px){.hero,.cycle{display:block}.cycle>*{display:block;margin:3px 0}}
       </style></head><body><main class="progress-page">
-        <header class="hero"><div><h1>Progress</h1><p>Visual proof of Sinter's self-improvement loop: score trend, daemon admissions, rescored honesty deltas, and archive provenance.</p></div><div id="last-updated">last updated ${escapeHtml(data.generatedAt)}</div></header>
+        <header class="hero"><div><h1>Progress</h1><p>Visual proof of Sinter's self-improvement loop: score trend, daemon admissions, rescored honesty deltas, and archive provenance.</p></div><div id="last-updated" role="status">last updated ${escapeHtml(data.generatedAt)}</div></header>
         <div id="progress-header">${progressHeaderHtml(data)}</div>
         <div id="progress-timeline">${progressTimelineHtml(data)}</div>
-        ${contactSheetHtml(data)}
+        <div id="progress-contact">${contactSheetHtml(data)}</div>
       </main><script>
         window.__PROGRESS_DATA__=${initialJson};
-        const fmt=n=>Number.isFinite(Number(n))?Number(n).toFixed(2):'—';
-        function loadDomain(section){section.querySelectorAll('iframe[data-src]').forEach(frame=>{if(!frame.src){frame.src=frame.dataset.src;frame.removeAttribute('data-src');}});}
-        function attachDomainPanels(){document.querySelectorAll('details.domain-section').forEach(section=>section.addEventListener('toggle',()=>{if(section.open)loadDomain(section);}));}
-        async function refreshProgress(){try{const res=await fetch('/api/progress/data',{cache:'no-store'});if(!res.ok)return;const data=await res.json();document.getElementById('last-updated').textContent='last updated '+data.generatedAt;}catch{}}
+        function loadDomain(section) {
+          for (const frame of section.querySelectorAll('iframe[data-src]')) {
+            frame.src = frame.dataset.src;
+            frame.removeAttribute('data-src');
+          }
+        }
+        function attachDomainPanels(open = new Set()) {
+          for (const section of document.querySelectorAll('details.domain-section')) {
+            section.addEventListener('toggle', () => { if (section.open) loadDomain(section); });
+            if (open.has(section.dataset.domain)) {
+              section.open = true;
+              loadDomain(section);
+            }
+          }
+        }
+        let refreshing = false;
+        async function refreshProgress() {
+          if (refreshing) return;
+          refreshing = true;
+          const status = document.getElementById('last-updated');
+          try {
+            const res = await fetch('/api/progress/data?panels=1', { cache: 'no-store', signal: AbortSignal.timeout(30000) });
+            if (!res.ok) throw new Error('HTTP ' + res.status);
+            const { data, header, timeline, contact } = await res.json();
+            if (!data?.generatedAt || !header || !timeline || !contact) throw new Error('Incomplete dashboard');
+            document.getElementById('progress-header').innerHTML = header;
+            document.getElementById('progress-timeline').innerHTML = timeline;
+            if (JSON.stringify(window.__PROGRESS_DATA__.entriesByDomain) !== JSON.stringify(data.entriesByDomain)) {
+              const open = new Set(Array.from(document.querySelectorAll('details.domain-section[open]'), el => el.dataset.domain));
+              document.getElementById('progress-contact').innerHTML = contact;
+              attachDomainPanels(open);
+            }
+            window.__PROGRESS_DATA__ = data;
+            status.textContent = 'last updated ' + data.generatedAt;
+          } catch (error) {
+            status.textContent = 'Refresh failed (' + error.message + '). Showing last updated ' + window.__PROGRESS_DATA__.generatedAt;
+          } finally {
+            refreshing = false;
+          }
+        }
         attachDomainPanels(); setInterval(refreshProgress,60000);
       </script></body></html>`;
   }
 
-  app.get('/api/progress/data', (_req, res) => {
+  app.get('/api/progress/data', (req, res) => {
     try {
-      res.json(collectProgressData());
+      const data = collectProgressData();
+      if (req.query.panels === '1') {
+        return res.json({ data, header: progressHeaderHtml(data), timeline: progressTimelineHtml(data), contact: contactSheetHtml(data) });
+      }
+      res.json(data);
     } catch (err) {
       res.status(500).json({ error: err.message });
     }

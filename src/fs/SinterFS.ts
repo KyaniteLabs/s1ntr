@@ -1,8 +1,30 @@
 import { readFileSync, existsSync, mkdirSync, readdirSync } from 'node:fs';
+import { Logger } from '../utils/Logger.js';
+import { isEnoent } from '../utils/errors.js';
 import { writeFileAtomicSync } from '../utils/atomicWrite.js';
 import { join, dirname } from 'node:path';
 import { ProjectStore } from '../compost/ProjectStore.js';
 import type { SinterObjectRef, WriteArtifactInput, SinterRunRecord } from './types.js';
+
+// A missing file is normal during first use. Preserve the existing recovery
+// contract on malformed data while making the damaged record identifiable.
+function readObject<T extends object>(file: string): T | null {
+  let content: string;
+  try {
+    content = readFileSync(file, 'utf8');
+  } catch (error) {
+    if (isEnoent(error)) return null;
+    throw error;
+  }
+  try {
+    const value: unknown = JSON.parse(content);
+    if (value !== null && typeof value === 'object' && !Array.isArray(value)) return value as T;
+  } catch (error) {
+    if (!(error instanceof SyntaxError)) throw error;
+  }
+  Logger.warn('SinterFS', 'Ignoring corrupt JSON record', file);
+  return null;
+}
 
 export class SinterFS {
   private projectStore: ProjectStore;
@@ -82,17 +104,7 @@ export class SinterFS {
   readRef(name: string): SinterObjectRef | null {
     this.validateRefName(name);
     const path = join(this.projectRoot, '.sinter', 'refs', `${name}.json`);
-    if (!existsSync(path)) {
-      return null;
-    }
-    const content = readFileSync(path, 'utf-8');
-    try {
-      return JSON.parse(content) as SinterObjectRef;
-    } catch {
-      // A truncated/corrupt ref (e.g. a pre-atomic-write crash) must not crash the
-      // gallery server or taste-model loader — treat it as absent.
-      return null;
-    }
+    return readObject(path);
   }
 
   /**
@@ -160,16 +172,7 @@ export class SinterFS {
   readManifest(name: string): Record<string, unknown> | null {
     this.validateRefName(name);
     const path = join(this.projectRoot, '.sinter', 'manifests', `${name}.json`);
-    if (!existsSync(path)) {
-      return null;
-    }
-    const content = readFileSync(path, 'utf-8');
-    try {
-      return JSON.parse(content) as Record<string, unknown>;
-    } catch {
-      // A truncated/corrupt manifest must not crash session resume or enumeration.
-      return null;
-    }
+    return readObject(path);
   }
 
   close(): void {

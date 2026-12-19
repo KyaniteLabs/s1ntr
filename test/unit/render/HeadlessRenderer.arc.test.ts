@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Page } from 'playwright';
 import { HeadlessRenderer } from '../../../src/render/HeadlessRenderer.js';
 
@@ -13,6 +13,9 @@ type TestRenderer = HeadlessRenderer & {
 };
 
 function makeRenderer(runForDelayMs = 0, wallPerPieceMs = 0) {
+  // Charge exactly the simulated rendering cost. A real setTimeout can
+  // oversleep arbitrarily while another worker is running a browser.
+  if (runForDelayMs || wallPerPieceMs) vi.useFakeTimers({ toFake: ['Date'] });
   const events: string[] = [];
   const page = {
     setViewportSize: vi.fn().mockResolvedValue(undefined),
@@ -28,7 +31,7 @@ function makeRenderer(runForDelayMs = 0, wallPerPieceMs = 0) {
       install: vi.fn(async () => { events.push('clock'); }),
       runFor: vi.fn(async (ms: number) => {
         const delay = runForDelayMs + ms * wallPerPieceMs;
-        if (delay) await new Promise(resolve => setTimeout(resolve, delay));
+        if (delay) vi.setSystemTime(Date.now() + delay);
         events.push(`run:${ms}`);
       }),
     },
@@ -44,6 +47,8 @@ function makeRenderer(runForDelayMs = 0, wallPerPieceMs = 0) {
 }
 
 describe('HeadlessRenderer arc capture (#1637)', () => {
+  afterEach(() => vi.useRealTimers());
+
   it('installs the clock before the guards and fast-forwards to the horizon before the late frame', async () => {
     const { renderer, events } = makeRenderer();
     const result = await renderer.render('function setup(){} function draw(){}', {
@@ -96,7 +101,7 @@ describe('HeadlessRenderer arc capture (#1637)', () => {
     const result = await renderer.render('function setup(){} function draw(){}', {
       domain: 'three', arcHorizonMs: 60_000, arcWallBudgetMs: 4_000, maximumDurationMs: 70_000 });
     expect(result.arc!.reachedMs).toBeGreaterThan(500);
-    expect(result.arc!.wallMs).toBeLessThan(2_400);
+    expect(result.arc!.wallMs).toBe(2_000);
   });
 
   it.each(['tone', 'strudel', 'svg', 'ascii', 'textgen'] as const)(

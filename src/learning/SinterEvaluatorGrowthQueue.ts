@@ -9,7 +9,9 @@
 import { promises as fs } from 'node:fs';
 import { homedir } from 'node:os';
 import path from 'node:path';
-import { isCreativeLabelAdmitted, type CreativeLabelAdmission }
+import { PUBLIC_MEDIUMS } from '../types/mediumNames.js';
+import { normalizeDomain } from '../types/domains.js';
+import { bootstrapDatasetAdmissions, isCreativeLabelAdmitted, type CreativeLabelAdmission }
   from './CreativeLabelAdmission.js';
 
 export interface GrowthQueueOptions {
@@ -64,6 +66,7 @@ export async function buildEvaluatorGrowthQueue(options: GrowthQueueOptions): Pr
   const judgeNegativeRows = await readRows(path.join(options.cleanedDatasetDir, 'judge-negatives.jsonl'));
   const ownerDownvoteRows = await readRows(options.ownerDownvotesFile ?? path.join(options.cleanedDatasetDir, 'owner-downvotes.jsonl'));
   const baselineErrors = await readRows(path.join(options.baselineDir, 'primary', 'errors.jsonl'));
+  await bootstrapDatasetAdmissions([...quarantineRows, ...judgeNegativeRows]);
   const queue: GrowthQueueItem[] = [];
   const confirmedPoorIds = new Set(primaryRows
     .filter((row) => {
@@ -75,13 +78,16 @@ export async function buildEvaluatorGrowthQueue(options: GrowthQueueOptions): Pr
     .map((row) => stringValue(asRecord(row).id))
     .filter((id): id is string => id !== undefined));
 
-  for (const error of baselineErrors.slice(0, 100)) {
+  let baselineCount = 0;
+  for (const error of baselineErrors) {
+    if (baselineCount >= 100) break;
     const record = asRecord(error);
     const source = stringValue(record.source);
     const trustTier = stringValue(record.trustTier);
     const model = stringValue(record.model);
     if (model === 'majority') continue;
     if (source === 'rescore' || trustTier === 'high') continue;
+    baselineCount++;
     queue.push({
       priority: 90,
       kind: 'baseline_error',
@@ -91,7 +97,9 @@ export async function buildEvaluatorGrowthQueue(options: GrowthQueueOptions): Pr
     });
   }
 
-  for (const row of quarantineRows.slice(0, 100)) {
+  let quarantineCount = 0;
+  for (const row of quarantineRows) {
+    if (quarantineCount >= 100) break;
     const record = asRecord(row);
     const id = stringValue(record.id);
     if (id && confirmedPoorIds.has(id)) continue;
@@ -104,6 +112,7 @@ export async function buildEvaluatorGrowthQueue(options: GrowthQueueOptions): Pr
       && stringValue(input.artifact_sha256) === admission.artifactDigest;
     if (admitted && reasons.some((reason) => reason.includes('too_dark') || reason.includes('washout')
       || reason.includes('highlight-clipped') || reason.includes('bad_render'))) {
+      quarantineCount++;
       queue.push({
         priority: 85,
         kind: 'quarantined_hard_negative',
@@ -137,7 +146,7 @@ export async function buildEvaluatorGrowthQueue(options: GrowthQueueOptions): Pr
   // Owner thumbs-downs (learning/owner-downvotes.jsonl from ratings_to_negatives.py). These are
   // advisory queue items, not signed labels: reason `mud-camo` means the deterministic overmixed
   // detector agreed, so the judge should be rescored against this piece.
-  for (const row of newestUnique(ownerDownvoteRows, 200)) {
+  for (const row of newestUnique(ownerDownvoteRows, 200, 'uid')) {
     const record = asRecord(row);
     if (record.vote !== 'down' || !stringValue(record.id)) continue;
     const mud = record.reason === 'mud-camo';
@@ -176,8 +185,14 @@ export async function buildEvaluatorGrowthQueue(options: GrowthQueueOptions): Pr
     }
   }
 
-  const byDomain = countBy(primaryRows, (row) => stringValue(asRecord(asRecord(row).input).domain) ?? 'unknown');
-  for (const [domain, count] of Object.entries(byDomain)) {
+  const trainingDomain = (name: string) => {
+    const normalized = normalizeDomain(name);
+    return normalized === 'shader' || normalized === 'webgl' ? 'glsl' : normalized;
+  };
+  const byDomain = countBy(primaryRows, row => trainingDomain(stringValue(asRecord(asRecord(row).input).domain) ?? 'unknown'));
+  for (const medium of PUBLIC_MEDIUMS) {
+    const domain = trainingDomain(medium);
+    const count = byDomain[domain] ?? 0;
     if (count < TARGET_MIN_DOMAIN_PRIMARY) {
       queue.push({
         priority: 60 - count / 10,
@@ -238,6 +253,7 @@ function renderReport(report: GrowthQueueReport, top: GrowthQueueItem[]): string
     `- Judge-scoring hard negatives: ${report.counts.judgeNegatives}`,
     `- Bucket gaps: ${report.counts.bucketGaps}`,
     `- Domain gaps: ${report.counts.domainGaps}`,
+    `- Malformed input lines: ${report.malformedRows.length}`,
     '',
     '## Next targets',
     '',
@@ -266,10 +282,11 @@ async function readRowsInto(filePath: string, malformed: { file: string; line: n
 }
 
 /** Newest first, one row per id (a replayed append must not queue the same piece twice), capped. */
-function newestUnique(rows: unknown[], cap: number): unknown[] {
+function newestUnique(rows: unknown[], cap: number, key = 'id'): unknown[] {
   const seen = new Set<string>(); const out: unknown[] = [];
-  for (const row of [...rows].reverse()) {
-    const id = stringValue(asRecord(row).id);
+  for (let i = rows.length - 1; i >= 0; i--) {
+    const row = rows[i];
+    const id = stringValue(asRecord(row)[key]) ?? stringValue(asRecord(row).id);
     if (id !== undefined) { if (seen.has(id)) continue; seen.add(id); }
     out.push(row);
     if (out.length >= cap) break;

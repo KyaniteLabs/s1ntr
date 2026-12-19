@@ -129,7 +129,7 @@ export interface GoldenCaseResult {
   judgment: HybridJudgment;
   /** Whether the case passed its threshold */
   passed: boolean;
-  /** How far above/below the threshold (positive = margin, negative = gap) */
+  /** Margin above the minimum, or negative gap when either bound is violated */
   margin: number;
 }
 
@@ -184,6 +184,6 @@ export interface EvaluationFabricConfig {
   scoringStrategy?: string;
   /** Hybrid weights for code vs creative blending */
   hybridWeights?: HybridWeights;
-  /** Whether to use LLM-enhanced evaluation (default false) */
+  /** Require LLM evidence via the injected AestheticCritic (default false) */
   useLLM?: boolean;
 }

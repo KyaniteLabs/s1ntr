@@ -70,6 +70,14 @@ describe('HydraGenerator', () => {
     });
   });
 
+  it('rejects Hydra noise used as a number inside an animated transform', () => {
+    const result = new TestableHydraGenerator().validateForTest(
+      'osc(0.8, 0.4, 0).rotate(()=>time*0.05).scale(()=>1.1+noise(time*0.1)*0.1).color(1,0.7,0.2).out()',
+    );
+    expect(result.valid).toBe(false);
+    expect(result.error).toMatch(/texture.*Math.sin/);
+  });
+
   it('constructs with hydra domain', () => {
     const gen = new HydraGenerator();
     const info = gen.getTierInfo();

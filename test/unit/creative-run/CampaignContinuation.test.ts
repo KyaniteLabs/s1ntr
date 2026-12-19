@@ -458,6 +458,17 @@ describe('CampaignContinuation durable product path', () => {
     }
   });
 
+  it('surfaces the original failure and any failed learning authorization rollback', async () => {
+    const f = await fixture();
+    const failed = new Error('composition failed');
+    const cleanup = new Error('abort failed');
+    const compose = vi.fn<CampaignContinuationHost['compose']>().mockRejectedValue(failed);
+    vi.spyOn(f.registry, 'abortLearningAuthorizationExecution').mockRejectedValue(cleanup);
+    const continuation = new CampaignContinuation(host(f, { compose }).value);
+    await expect(continuation.run(runInput(f, continuation)))
+      .rejects.toMatchObject({ cause: failed, errors: [failed, cleanup] });
+  });
+
   it('recovers an interrupted persisted origin without duplicating completed effects', async () => {
     const f = await fixture();
     const composeCalls: Array<{ requestKey: string; stageId: string }> = [];

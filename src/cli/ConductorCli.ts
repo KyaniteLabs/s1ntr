@@ -15,8 +15,18 @@ interface PlanLike { primary?: string; secondary?: string; ts?: string }
 export function runConductorCommand(cmdArgs: string[]): void {
   const cwd = process.cwd();
   const game = (name: string) => join(cwd, '.omx', 'atelier', 'game', name);
-  const readJson = <T>(name: string): T | null => {
-    try { return JSON.parse(readFileSync(game(name), 'utf8')) as T; } catch { return null; }
+  function unavailable(name: string, error: unknown): null | undefined {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
+    console.warn(`[conductor] Cannot read ${name}. ${error instanceof Error ? error.message : String(error)}`);
+    return undefined;
+  }
+  // A missing file is normal on first use. A damaged file cannot establish status.
+  const readJson = <T>(name: string): T | null | undefined => {
+    try {
+      const value: unknown = JSON.parse(readFileSync(game(name), 'utf8'));
+      if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Expected a JSON object.');
+      return value as T;
+    } catch (error) { return unavailable(name, error); }
   };
 
   if (cmdArgs[0] === 'check') {
@@ -24,8 +34,8 @@ export function runConductorCommand(cmdArgs: string[]): void {
     try {
       const lines = readFileSync(join(cwd, '.omx', 'atelier', 'lessons', 'trend.jsonl'), 'utf8')
         .split('\n').filter(l => l.trim());
-      lastRow = JSON.parse(lines[lines.length - 1]) as TrendRowLike;
-    } catch { /* no trend stream yet */ }
+      if (lines.length) lastRow = JSON.parse(lines[lines.length - 1]) as TrendRowLike;
+    } catch (error) { unavailable('trend.jsonl', error); }
     const verdict = lastRow ? checkIfPending(cwd, lastRow) : null;
     if (!verdict) console.log('[conductor] no pending plan in the turn window (nothing to check)');
     else console.log(`[conductor] adherence: ${verdict.adhered ? 'ADHERED' : 'MISSED'} declared=${JSON.stringify(verdict.declared)}`);
@@ -34,14 +44,17 @@ export function runConductorCommand(cmdArgs: string[]): void {
 
   // status (default)
   const state = readJson<StateLike>('conductor.state');
-  const paused = state?.enabled === false;
-  console.log(`[conductor] lane: ${paused ? 'PAUSED' : 'active'}${process.env.SINTER_CONDUCTOR_OFF === '1' ? ' (env kill switch SINTER_CONDUCTOR_OFF=1)' : ''}`);
-  if (paused) console.log(`[conductor] reason: ${state?.reason ?? 'unspecified'}`);
+  const killSwitch = process.env.SINTER_CONDUCTOR_OFF === '1';
+  const lane = killSwitch || state?.enabled === false ? 'PAUSED' : state === undefined ? 'unknown' : 'active';
+  console.log(`[conductor] lane: ${lane}${killSwitch ? ' (env kill switch SINTER_CONDUCTOR_OFF=1)' : ''}`);
+  if (state?.enabled === false) console.log(`[conductor] reason: ${state.reason ?? 'unspecified'}`);
   if (state && state.enabled !== false) console.log(`[conductor] sub-baseline streak: ${state.subBaselineStreak ?? 0}/2`);
   const count = readJson<{ wave?: string; used?: number }>('conductor-count.json');
-  console.log(`[conductor] budget: ${count && count.wave === new Date().toISOString().slice(0, 10) ? `${count.used ?? 0}/2` : '0/2'} combination turns today`);
+  const used = count?.wave === new Date().toISOString().slice(0, 10) ? count.used ?? 0 : 0;
+  console.log(`[conductor] budget: ${count === undefined ? 'unknown' : used + '/2'} combination turns today`);
   const last = readJson<PlanLike>('conductor-last.json');
-  console.log(`[conductor] last plan: ${last ? `${last.primary}+${last.secondary} @ ${last.ts}` : 'none pending'}`);
+  const plan = last ? `${last.primary}+${last.secondary} @ ${last.ts}` : last === null ? 'none pending' : 'unknown';
+  console.log(`[conductor] last plan: ${plan}`);
   const verdictsPath = game('conductor-verdicts.jsonl');
   if (existsSync(verdictsPath)) {
     const lines = readFileSync(verdictsPath, 'utf8').split('\n').filter(l => l.trim());

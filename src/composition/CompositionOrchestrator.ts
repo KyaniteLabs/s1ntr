@@ -836,7 +836,7 @@ export class CompositionOrchestrator {
         domain: DOMAIN_TO_WRAP[spec.domain] ?? 'p5',
         compositionForeground: sourceIndex > 0 && !AUDIO_DOMAINS.has(spec.domain),
       });
-    // Each layer ships as a data: URI iframe, where root-absolute /vendor/ script URLs
+    // Each layer ships as a self-contained sandboxed document, where root-absolute /vendor/ script URLs
     // resolve to nothing, so p5/three/tone/hydra never load and the layer renders
     // blank in any standalone composition.html. Inline the vendored libraries so the
     // composite is genuinely self-contained.
@@ -880,7 +880,7 @@ export class CompositionOrchestrator {
       frames.push(
         `      <iframe class="sinter-layer" data-layer-index="${layerIndex}" data-domain="${r.spec.domain}" ` +
         `data-opaque-background="${r.opaqueBackground === true}" data-base-opacity="${opacity}" allow="autoplay" ` +
-        `style="position:absolute;inset:0;border:0;${visualStyle}z-index:${z};" src="${dataUri}"></iframe>`,
+        `style="position:absolute;inset:0;border:0;${visualStyle}z-index:${z};" sandbox="allow-scripts" data-layer-src="${dataUri}"></iframe>`,
       );
       z++;
     }
@@ -893,7 +893,7 @@ export class CompositionOrchestrator {
       document.querySelectorAll('iframe.sinter-layer').forEach(function (f) {
         try { f.contentWindow && f.contentWindow.postMessage('sinter:start', '*'); } catch (e) {}
         // Re-poke the iframe so any deferred audio context can resume on this gesture.
-        var s = f.getAttribute('src'); f.setAttribute('src', s);
+        f.srcdoc = f.srcdoc;
       });
     });
   </script>`
@@ -970,6 +970,16 @@ export class CompositionOrchestrator {
   <main id="sinter-stage" role="img" aria-label="${safeTitle}">
 ${frames.join('\n')}
   </main>
+  <script>
+    // Some browser configurations reject data: navigations. Keep the encoded
+    // payload for layer export and regeneration. Preserve opaque origins via
+    // sandbox="allow-scripts" when loading the UTF-8 document as srcdoc.
+    document.querySelectorAll('iframe.sinter-layer[data-layer-src]').forEach(function (frame) {
+      var payload = frame.dataset.layerSrc.split(',')[1];
+      var bytes = Uint8Array.from(atob(payload), function (c) { return c.charCodeAt(0); });
+      frame.srcdoc = new TextDecoder().decode(bytes);
+    });
+  </script>
 ${stateBridge}
 ${startOverlay}
 </body>

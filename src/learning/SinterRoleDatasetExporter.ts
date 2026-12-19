@@ -106,6 +106,9 @@ export async function exportSinterRoleDatasets(options: RoleDatasetExportOptions
   const repoRoot = options.repoRoot ?? process.cwd();
   const sinterHome = options.sinterHome ?? path.join(homedir(), '.sinter');
   const maxDiagnosticRows = options.maxDiagnosticRows ?? 2000;
+  if (!Number.isSafeInteger(maxDiagnosticRows) || maxDiagnosticRows < 0) {
+    throw new Error('maxDiagnosticRows must be a non-negative integer');
+  }
   const includeArtifactText = options.includeArtifactText ?? false;
   const work: ManifestWork = { archiveRows: [], failureRows: [], preferenceRows: [] };
   const configuredLedger = options.selfImproveLedgerPath ?? process.env.SINTER_PROGRESS_LEDGER_PATH;
@@ -117,7 +120,8 @@ export async function exportSinterRoleDatasets(options: RoleDatasetExportOptions
   if (!configuredLedger) {
     try {
       await fs.access(runtimeLedger);
-    } catch {
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
       selfImproveLedger = legacyLedger;
     }
   }
@@ -136,6 +140,7 @@ export async function exportSinterRoleDatasets(options: RoleDatasetExportOptions
     'medium',
     ['Routing records are observational; counterfactual route quality is usually missing.'],
     maxDiagnosticRows,
+    work,
   );
   sourceSummaries[SOURCE_IDS.selfImproveLedger] = await summarizeJsonlFiles(
     [selfImproveLedger],
@@ -151,7 +156,8 @@ export async function exportSinterRoleDatasets(options: RoleDatasetExportOptions
     'docs/validation/rescore/*.jsonl',
     SOURCE_IDS.rescore,
     'high',
-    ['Rescore rows are high-value evaluator calibration labels.'],
+    ['Rescore rows require rendered admission before training.'],
+    row => appendRescoreEvaluatorRow(row, work, includeArtifactText),
   );
   sourceSummaries[SOURCE_IDS.lineage] = await summarizeJsonDir(
     path.join(sinterHome, 'lineage'),
@@ -209,10 +215,7 @@ export async function exportSinterRoleDatasets(options: RoleDatasetExportOptions
     maxDiagnosticRows,
   );
 
-  await appendRoutingEvaluatorRows(path.join(sinterHome, 'routing'), work);
-  await appendRescoreEvaluatorRows(path.join(repoRoot, 'docs', 'validation', 'rescore'), work);
-
-  const bundles = buildBundles(sourceSummaries);
+  const bundles = buildBundles(sourceSummaries, work);
   const manifest: RoleDatasetManifest = {
     schemaVersion: 1,
     createdAt: options.now ?? new Date().toISOString(),
@@ -248,67 +251,54 @@ async function writeJsonl(filePath: string, rows: unknown[]): Promise<void> {
   await fs.writeFile(filePath, body.length > 0 ? `${body}\n` : '');
 }
 
-async function appendRoutingEvaluatorRows(dirPath: string, work: ManifestWork): Promise<void> {
-  const files = await listFiles(dirPath, ['.json']);
-  for (const file of files) {
-    const data = await readJson(file);
-    const rows = Array.isArray(data) ? data : [];
-    for (const row of rows) {
-      const record = asRecord(row);
-      const score = numberValue(record.qualityScore);
-      work.archiveRows.push({
-        bundle_id: 'evaluator_system_quality_v0',
-        source: SOURCE_IDS.routing,
-        event_id: stableHash(row),
-        input: {
-          domain: stringValue(record.domain) ?? path.basename(file, '.json'),
-          model: stringValue(record.model),
-          timestamp: stringValue(record.timestamp),
-        },
-        label: {
-          kind: 'routing_quality_score',
-          score,
-          bucket: scoreBucket(score),
-          provenance: SOURCE_IDS.routing,
-        },
-      });
-    }
-  }
+function appendRoutingEvaluatorRow(row: unknown, file: string, work: ManifestWork): void {
+  const record = asRecord(row);
+  const score = numberValue(record.qualityScore);
+  work.archiveRows.push({
+    bundle_id: 'evaluator_system_quality_v0',
+    source: SOURCE_IDS.routing,
+    event_id: stableHash(row),
+    input: {
+      domain: stringValue(record.domain) ?? path.basename(file, '.json'),
+      model: stringValue(record.model),
+      timestamp: stringValue(record.timestamp),
+    },
+    label: {
+      kind: 'routing_quality_score',
+      score,
+      bucket: scoreBucket(score),
+      provenance: SOURCE_IDS.routing,
+    },
+  });
 }
 
-async function appendRescoreEvaluatorRows(dirPath: string, work: ManifestWork): Promise<void> {
-  const files = await listFiles(dirPath, ['.jsonl']);
-  for (const file of files) {
-    const text = await fs.readFile(file, 'utf8');
-    for (const line of text.split(/\r?\n/)) {
-      if (!line.trim()) continue;
-      const row = safeJsonParse(line);
-      if (!row) continue;
-      const record = asRecord(row);
-      const fresh = numberValue(record.fresh);
-      work.archiveRows.push({
-        bundle_id: 'evaluator_system_quality_v0',
-        source: SOURCE_IDS.rescore,
-        artifact_id: stringValue(record.id),
-        input: {
-          domain: stringValue(record.domain),
-          stored_score: numberValue(record.stored),
-          prompt: stringValue(record.prompt),
-          score_band: stringValue(record.scoreBand),
-          target_band: stringValue(record.targetBand),
-          output_path: stringValue(record.outputPath),
-        },
-        label: {
-          kind: stringValue(record.labelKind) ?? stringValue(record.kind) ?? 'rescore_quality_score',
-          score: fresh,
-          bucket: scoreBucket(fresh),
-          delta: numberValue(record.delta),
-          provenance: stringValue(record.provenance) ?? SOURCE_IDS.rescore,
-          reason: stringValue(record.reason),
-        },
-      });
-    }
-  }
+function appendRescoreEvaluatorRow(row: unknown, work: ManifestWork, includeArtifactText: boolean): void {
+  const record = asRecord(row);
+  const fresh = numberValue(record.fresh);
+  work.archiveRows.push({
+    bundle_id: 'evaluator_system_quality_v0',
+    source: SOURCE_IDS.rescore,
+    artifact_id: stringValue(record.id),
+    input: {
+      domain: stringValue(record.domain),
+      stored_score: numberValue(record.stored),
+      prompt: includeArtifactText ? stringValue(record.prompt) : undefined,
+      artifact_sha256: stringValue(record.artifactDigest) ?? stringValue(record.artifact_sha256),
+      render_measure: record.renderMeasure ?? record.render_measure,
+      score_band: stringValue(record.scoreBand),
+      target_band: stringValue(record.targetBand),
+      output_path: stringValue(record.outputPath),
+    },
+    label: {
+      kind: stringValue(record.labelKind) ?? stringValue(record.kind) ?? 'rescore_quality_score',
+      score: fresh,
+      bucket: scoreBucket(fresh),
+      delta: numberValue(record.delta),
+      provenance: stringValue(record.provenance) ?? SOURCE_IDS.rescore,
+      reason: stringValue(record.reason),
+      creative_label: record.creativeLabel ?? record.creative_label,
+    },
+  });
 }
 
 async function summarizeQualityArchive(filePath: string, includeArtifactText: boolean, work: ManifestWork): Promise<SourceSummary> {
@@ -419,7 +409,10 @@ async function summarizeRefs(refRoot: string, work: ManifestWork): Promise<Sourc
     summary.parsedRecords++;
     if (top === 'preference') {
       const action = rel.at(-1)?.replace(/\.json$/, '') ?? stringValue(asRecord(row).action) ?? 'unknown';
-      const artifactId = rel[1] ?? stringValue(asRecord(row).artifactId) ?? stringValue(asRecord(row).uri) ?? 'unknown';
+      // A session ref is a collection, and score gaps are machine-derived.
+      if (rel.length < 3 || rel[1] === 'session' || !['pin', 'favorite', 'branch', 'compost',
+        'more-like-this', 'less-like-this', 'reject', 'pairwise-a', 'pairwise-b'].includes(action)) continue;
+      const artifactId = rel.slice(1, -1).join('/').replace(/^sinter:\/artifact\//, 'sinter://artifact/');
       work.preferenceRows.push({
         bundle_id: 'simon_preference_v0',
         source: SOURCE_IDS.refs,
@@ -439,13 +432,19 @@ async function summarizeJsonArrayDir(
   trust: LabelStrength,
   notes: string[],
   maxRows: number,
+  work: ManifestWork,
 ): Promise<SourceSummary> {
   const summary = emptySummary(id, displayPath, trust, notes);
   const files = await listFiles(dirPath, ['.json']);
   summary.files = files.length;
   for (const file of files) {
     const data = await readJson(file);
-    const rows = Array.isArray(data) ? data : [];
+    if (!Array.isArray(data)) {
+      summary.notes.push('Skipped malformed routing file: ' + path.basename(file));
+      continue;
+    }
+    const rows = data;
+    for (const row of rows) appendRoutingEvaluatorRow(row, file, work);
     summary.records += rows.length;
     for (const row of rows.slice(0, Math.max(0, maxRows - summary.parsedRecords))) {
       const record = asRecord(row);
@@ -465,9 +464,10 @@ async function summarizeJsonlGlob(
   id: string,
   trust: LabelStrength,
   notes: string[],
+  onRow?: (row: unknown) => void,
 ): Promise<SourceSummary> {
   const files = await listFiles(dirPath, ['.jsonl']);
-  return summarizeJsonlFiles(files, displayPath, id, trust, notes);
+  return summarizeJsonlFiles(files, displayPath, id, trust, notes, onRow);
 }
 
 async function summarizeJsonlFiles(
@@ -476,6 +476,7 @@ async function summarizeJsonlFiles(
   id: string,
   trust: LabelStrength,
   notes: string[],
+  onRow?: (row: unknown) => void,
 ): Promise<SourceSummary> {
   const summary = emptySummary(id, displayPath, trust, notes);
   for (const file of files) {
@@ -487,6 +488,7 @@ async function summarizeJsonlFiles(
       summary.records++;
       const row = safeJsonParse(line);
       if (!row) continue;
+      onRow?.(row);
       summary.parsedRecords++;
       const record = asRecord(row);
       const domains = Array.isArray(record.targetedDomains) ? record.targetedDomains : [record.domain];
@@ -512,7 +514,7 @@ async function summarizeJsonDir(
   const summary = emptySummary(id, displayPath, trust, notes);
   const files = await listFiles(dirPath, ['.json', '.jsonl']);
   summary.files = files.length;
-  summary.records = files.length;
+  summary.records = files.filter(file => !file.endsWith('.jsonl')).length;
   for (const file of files.slice(0, maxRows)) {
     if (file.endsWith('.jsonl')) {
       const text = await fs.readFile(file, 'utf8');
@@ -540,24 +542,23 @@ function summarizeGenericRecord(summary: SourceSummary, row: unknown): void {
   summary.labels[label] = (summary.labels[label] ?? 0) + 1;
 }
 
-function buildBundles(sources: Record<string, SourceSummary>): RoleBundleSummary[] {
+function buildBundles(sources: Record<string, SourceSummary>, work: ManifestWork): RoleBundleSummary[] {
   const archive = sources[SOURCE_IDS.qualityArchive]?.records ?? 0;
-  const rescore = sources[SOURCE_IDS.rescore]?.records ?? 0;
   const routing = sources[SOURCE_IDS.routing]?.records ?? 0;
-  const failures = sources[SOURCE_IDS.failures]?.records ?? 0;
+  const failures = work.failureRows.length;
   const selfImprove = sources[SOURCE_IDS.selfImproveLedger]?.records ?? 0;
-  const prefs = (sources[SOURCE_IDS.refs]?.labels.preference ?? 0) + (sources[SOURCE_IDS.preferences]?.records ?? 0);
+  const prefs = work.preferenceRows.length;
 
   return [
     {
       id: 'evaluator_system_quality_v0',
       role: 'evaluator_ranker',
       taskContract: 'prompt + artifact + optional render/failure evidence -> score bucket, pass/fail, failure class, or pairwise rank',
-      trainability: 'train_now_candidate',
+      trainability: work.archiveRows.length ? 'train_now_candidate' : 'capture_first',
       labelStrength: 'medium',
       sources: [SOURCE_IDS.qualityArchive, SOURCE_IDS.rescore, SOURCE_IDS.routing, SOURCE_IDS.failures],
       targets: ['score_bucket', 'pass_fail', 'failure_class', 'pairwise_score_gap'],
-      rowCountEstimate: archive + rescore + routing + failures,
+      rowCountEstimate: work.archiveRows.length,
       outputJsonl: 'bundles/evaluator_system_quality_v0.jsonl',
       leakagePolicy: 'Artifact text is included only when includeArtifactText=true; raw reasoning/thinking is excluded.',
       risks: ['circular evaluator labels', 'known bad visual admissions', 'score/rubric drift'],
@@ -567,7 +568,7 @@ function buildBundles(sources: Record<string, SourceSummary>): RoleBundleSummary
       id: 'failure_triage_v0',
       role: 'harness_diagnostic',
       taskContract: 'generation attempt metadata + error/code context -> failure type and next diagnostic action',
-      trainability: 'train_now_candidate',
+      trainability: failures ? 'train_now_candidate' : 'capture_first',
       labelStrength: 'high',
       sources: [SOURCE_IDS.failures, SOURCE_IDS.selfImproveLedger],
       targets: ['failure_type', 'next_action', 'broken_not_broken'],
@@ -689,7 +690,8 @@ async function exists(filePath: string): Promise<boolean> {
   try {
     await fs.access(filePath);
     return true;
-  } catch {
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
     return false;
   }
 }
@@ -697,7 +699,8 @@ async function exists(filePath: string): Promise<boolean> {
 async function readJson(filePath: string): Promise<unknown | null> {
   try {
     return safeJsonParse(await fs.readFile(filePath, 'utf8'));
-  } catch {
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
     return null;
   }
 }

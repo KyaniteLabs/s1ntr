@@ -4,7 +4,8 @@ import { join } from 'node:path';
 
 import { describe, expect, it, vi } from 'vitest';
 
-import { FileGenerationCheckpointStore } from '../../../src/runtime-core/GenerationCheckpoints.js';
+import { Logger } from '../../../src/utils/Logger.js';
+import { FileGenerationCheckpointStore, requestSettingsFingerprint } from '../../../src/runtime-core/GenerationCheckpoints.js';
 import { createLiminalProductionEffects } from '../../../src/runtime-core/LiminalProductionEffects.js';
 
 vi.mock('../../../src/generators/DomainTeaching.js', () => ({ buildDomainTeaching: () => '' }));
@@ -86,6 +87,8 @@ describe('generation checkpoints', () => {
   // Sol G05: the same provider/model label under a changed endpoint or thinking budget is a different request.
   it.each([
     ['endpoint', { baseUrl: 'http://127.0.0.1:1111/v1' }, { baseUrl: 'http://127.0.0.1:2222/v1' }],
+    ['case-sensitive endpoint', { baseUrl: 'https://example.test/A' }, { baseUrl: 'https://example.test/a' }],
+    ['API path override', { endpointPath: '/first' }, { endpointPath: '/second' }],
     ['thinking', { thinking: { enabled: true, budgetTokens: 1000 } }, { thinking: { enabled: false } }],
     ['max tokens', { maxTokens: 2000 }, { maxTokens: 9000 }],
   ])('a changed %s never reuses the old reply', async (_name, before, after) => {
@@ -112,5 +115,57 @@ describe('generation checkpoints', () => {
     const second = vi.fn().mockResolvedValueOnce({ success: true, code: repaired });
     await effectsWith(second, store, seat).generate(request());
     expect(second).toHaveBeenCalledTimes(1);
+  });
+
+  it('normalizes host names but keeps query and custom seat case', () => {
+    const fingerprint = (baseUrl: string) => requestSettingsFingerprint({ baseUrl });
+    expect(fingerprint('https://EXAMPLE.test/A/')).toBe(fingerprint('https://example.test/A'));
+    expect(fingerprint('https://example.test?a=X')).not.toBe(fingerprint('https://example.test?a=x'));
+    expect(fingerprint('cli://SeatA')).not.toBe(fingerprint('cli://Seata'));
+  });
+
+  it('never overwrites another writer’s staging file for the same checkpoint', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'gen-ckp-'));
+    const store = new FileGenerationCheckpointStore(dir);
+    const replies = Array.from({ length: 16 }, (_, n) => ({
+      identity: 'fake/seat', kind: 'primary', savedAt: 'now', code: String(n).repeat(4000 + n),
+    }));
+    await Promise.all(replies.map(reply => store.save('same', reply)));
+    expect(replies).toContainEqual(await store.load('same'));
+    expect(readdirSync(dir)).toEqual(['same.json']);
+  });
+
+  it('does not turn an unreadable checkpoint into a paid retry', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'gen-ckp-'));
+    const store = new FileGenerationCheckpointStore(join(dir, 'x.json', 'checkpoints'));
+    const { writeFileSync } = await import('node:fs');
+    writeFileSync(join(dir, 'x.json'), 'not a directory');
+    const generate = vi.fn().mockResolvedValue({ success: true, code: repaired });
+    await expect(effectsWith(generate, store).generate(request())).rejects.toMatchObject({ code: 'ENOTDIR' });
+    expect(generate).not.toHaveBeenCalled();
+  });
+
+  it('warns on checkpoint write and cleanup failures without losing the artifact', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'gen-ckp-'));
+    const store = new FileGenerationCheckpointStore(dir);
+    vi.spyOn(store, 'save').mockRejectedValue(new Error('disk full'));
+    vi.spyOn(store, 'remove').mockRejectedValue(new Error('disk locked'));
+    const warn = vi.spyOn(Logger, 'warn').mockImplementation(() => {});
+    try {
+      const generate = vi.fn().mockResolvedValue({ success: true, code: repaired });
+      expect((await effectsWith(generate, store).generate(request())).source).toBe(repaired);
+      expect(warn.mock.calls.flat().join(' ')).toMatch(/save.*checkpoint/i);
+      expect(warn.mock.calls.flat().join(' ')).toMatch(/remove.*checkpoint/i);
+    } finally { warn.mockRestore(); }
+  });
+
+  it('preserves the model library declaration outside the code fence across a failed turn', async () => {
+    const store = new FileGenerationCheckpointStore(mkdtempSync(join(tmpdir(), 'gen-ckp-')));
+    const saved = vi.spyOn(store, 'save');
+    const generate = vi.fn().mockResolvedValueOnce({ success: true, code: source,
+      explanation: 'A sketch\nlibraries: culori' }).mockRejectedValueOnce(new Error('transport down'));
+    await expect(effectsWith(generate, store).generate(request())).rejects.toThrow('transport down');
+    const key = saved.mock.calls[0][0];
+    expect(await store.load(key)).toMatchObject({ explanation: 'A sketch\nlibraries: culori' });
   });
 });

@@ -98,8 +98,7 @@ export function hydrateLatestTasteModel(host: TuiBridgeService): boolean {
     try {
       const weights = service.loadLatestModel();
       if (!weights) return false;
-      host.gardener.loadTasteModel(weights);
-      return true;
+      return host.gardener.loadTasteModel(weights);
     } catch (err) {
       Logger.debug('TuiBridgeService', 'Taste model hydration unavailable:', err);
       return false;

@@ -33,7 +33,7 @@ beforeAll(async () => {
     generate: ({ index }) => LIVELY_HTML.replace('</body>', `<!-- piece ${index} --></body>`),
     judge: () => ({ ...goodJudgeReply(0.8), reasoning: 'Confident orbiting trails with rich colour' }),
   });
-  env = fakeProviderEnv(fake, { home: path.join(work, 'home'), stateRoot: path.join(work, 'state') });
+  env = fakeProviderEnv(fake, { projectRoot: proj, home: path.join(work, 'home'), stateRoot: path.join(work, 'state') });
 });
 afterAll(async () => { await fake.close(); rmSync(work, { recursive: true, force: true }); });
 

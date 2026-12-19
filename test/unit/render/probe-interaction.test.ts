@@ -13,6 +13,21 @@ describe('probeInteraction (#1629)', () => {
     await expect(probeInteraction()).resolves.toEqual({ actions: 1, stateChanged: true, target: 'control' });
   });
 
+  it('observes a native disclosure without asking for an idle animation', async () => {
+    document.body.innerHTML = '<details><summary>Curlew</summary>A shorebird</details>';
+    await expect(probeInteraction()).resolves.toEqual({ actions: 1, stateChanged: true, target: 'control' });
+    expect(document.querySelector('details')!.open).toBe(true);
+  });
+
+  it('uses an inactive tab when the first tab is already selected', async () => {
+    document.body.innerHTML = '<button role="tab" aria-selected="true">A</button>'
+      + '<button role="tab" aria-selected="false">B</button><p>A</p>';
+    document.querySelector('[aria-selected="false"]')!.addEventListener('click', () => {
+      document.querySelector('p')!.textContent = 'B';
+    });
+    await expect(probeInteraction()).resolves.toEqual({ actions: 1, stateChanged: true, target: 'control' });
+  });
+
   it('still clicks an HTML button', async () => {
     document.body.innerHTML = '<button id="b">go</button>';
     document.getElementById('b')!.addEventListener('click', e => { (e.target as HTMLElement).textContent = 'done'; });

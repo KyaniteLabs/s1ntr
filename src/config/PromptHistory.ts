@@ -1,6 +1,8 @@
 import fs from 'fs/promises';
 import path from 'path';
 import os from 'os';
+import { writeFileAtomic } from '../utils/atomicWrite.js';
+import { withFileLock } from '../utils/fileLock.js';
 import { Logger } from '../utils/Logger.js';
 
 interface HistoryEntry {
@@ -51,34 +53,37 @@ export class PromptHistory {
   /**
    * Load history from file
    */
-  private async loadData(): Promise<HistoryData> {
+  private async loadData(forUpdate = false): Promise<HistoryData> {
     try {
       const content = await fs.readFile(this.filePath, 'utf-8');
       const parsed = JSON.parse(content) as unknown;
       
       if (!this.isValidHistoryData(parsed)) {
-        Logger.warn('PromptHistory', 'Invalid history data structure, using defaults');
-        return { recent: [], favorites: [] };
+        throw new Error('Invalid history data structure');
       }
       
       return parsed;
     } catch (err) {
       // First run: no history file yet is normal, not a warning with a stack trace.
       if ((err as NodeJS.ErrnoException)?.code === 'ENOENT') return { recent: [], favorites: [] };
+      if (forUpdate) throw err;
       Logger.warn('PromptHistory', 'Failed to load history, using defaults:', err);
       return { recent: [], favorites: [] };
     }
   }
 
   /**
-   * Save history to file
+   * Update both lists under a single lock shared with other CLI processes.
    * @throws Error if save fails
    */
-  private async saveData(data: HistoryData): Promise<void> {
+  private async update(mutate: (data: HistoryData) => boolean): Promise<void> {
     try {
       const dir = path.dirname(this.filePath);
       await fs.mkdir(dir, { recursive: true });
-      await fs.writeFile(this.filePath, JSON.stringify(data, null, 2));
+      await withFileLock(this.filePath + '.lock', async () => {
+        const data = await this.loadData(true);
+        if (mutate(data)) await writeFileAtomic(this.filePath, JSON.stringify(data, null, 2), { mode: 0o600 });
+      });
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Unknown error';
       throw new Error(`Failed to save prompt history: ${message}`, { cause: error });
@@ -89,23 +94,12 @@ export class PromptHistory {
    * Add a prompt to recent history
    */
   async add(prompt: string): Promise<void> {
-    const data = await this.loadData();
-    
-    // Remove if already exists (will re-add at top)
-    data.recent = data.recent.filter(e => e.prompt !== prompt);
-    
-    // Add to top
-    data.recent.unshift({
-      prompt,
-      timestamp: Date.now()
-    });
-    
-    // Trim to max
-    if (data.recent.length > MAX_RECENT) {
+    await this.update(data => {
+      data.recent = data.recent.filter(e => e.prompt !== prompt);
+      data.recent.unshift({ prompt, timestamp: Date.now() });
       data.recent = data.recent.slice(0, MAX_RECENT);
-    }
-    
-    await this.saveData(data);
+      return true;
+    });
   }
 
   /**
@@ -128,11 +122,11 @@ export class PromptHistory {
    * Add a prompt to favorites
    */
   async addFavorite(prompt: string): Promise<void> {
-    const data = await this.loadData();
-    if (!data.favorites.includes(prompt)) {
+    await this.update(data => {
+      if (data.favorites.includes(prompt)) return false;
       data.favorites.push(prompt);
-      await this.saveData(data);
-    }
+      return true;
+    });
   }
 
   /**
@@ -147,9 +141,11 @@ export class PromptHistory {
    * Remove a prompt from favorites
    */
   async removeFavorite(prompt: string): Promise<void> {
-    const data = await this.loadData();
-    data.favorites = data.favorites.filter(f => f !== prompt);
-    await this.saveData(data);
+    await this.update(data => {
+      if (!data.favorites.includes(prompt)) return false;
+      data.favorites = data.favorites.filter(f => f !== prompt);
+      return true;
+    });
   }
 
 }

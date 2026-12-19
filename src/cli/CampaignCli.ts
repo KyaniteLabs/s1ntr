@@ -231,7 +231,13 @@ export async function runCampaignCliJourney(
     return Object.freeze({ admission, projection: service.project(admission), result,
       ownerReviews, ...(closure ? { closure } : {}) });
   } catch (error) {
-    await service.releaseUnusedFunding(admission).catch(() => undefined);
+    try {
+      await service.releaseUnusedFunding(admission);
+    } catch (releaseError) {
+      const reason = error instanceof Error ? error.message : String(error);
+      const detail = releaseError instanceof Error ? releaseError.message : String(releaseError);
+      throw new AggregateError([error, releaseError], `${reason}. Campaign funding release failed: ${detail}`, { cause: error });
+    }
     throw error;
   }
 }

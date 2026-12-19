@@ -10,7 +10,6 @@
  */
 
 import type { CompositionEngine } from './CompositionEngine.js';
-import { Logger } from '../utils/Logger.js';
 import {
   SinterProject,
   SinterProjectV1,
@@ -18,23 +17,13 @@ import {
   Animation,
   LayerMask,
   Asset,
-  AssetType,
 } from './types.js';
 import { fetchValidated, getAllowedHostsFromEnv } from '../security/UrlValidator.js';
 
-/** Minimal JSZip interface for optional dynamic import */
-interface JSZipLike {
-  new (): {
-    file(name: string, data: string | Uint8Array): void;
-    generateAsync(options: { type: 'blob'; compression: 'DEFLATE' }): Promise<Blob>;
-  };
-  loadAsync(data: Blob): Promise<{
-    file(name: string): {
-      async(type: 'string'): Promise<string>;
-      async(type: 'uint8array'): Promise<Uint8Array>;
-    } | null;
-  }>;
-}
+// Bound decoded project data, including inline assets. Allow room for
+// ZIP framing and uncompressible deflate blocks above this on disk.
+const MAX_PROJECT_BYTES = 128 * 1024 * 1024;
+const MAX_ARCHIVE_BYTES = MAX_PROJECT_BYTES + 1024 * 1024;
 
 /** Export options for project serialization */
 export interface ExportOptions {
@@ -190,97 +179,42 @@ export class ProjectSerializer {
     };
   }
 
-  /**
-   * Export project to ZIP format.
-   * Returns a Blob containing the ZIP archive.
-   */
+  /** One portable ZIP entry. Embedded assets already live in project.json. */
   async exportToZip(project: SinterProject): Promise<Blob> {
-    // For browser environment, use JSZip if available
-    if (typeof window !== 'undefined') {
-      try {
-        // Dynamic import of optional jszip dependency
-        // SECURITY: Module path constructed to avoid compile-time resolution while preventing code injection
-        const moduleName = 'js' + 'zip';
-        const JSZip = await import(/* webpackIgnore: true */ moduleName)
-          .then((m) => (m.default || m) as JSZipLike)
-          .catch(() => null);
-        if (!JSZip) throw new Error('JSZip not available');
-        const zip = new JSZip();
-
-        // Add project.json
-        zip.file('project.json', JSON.stringify(project, null, 2));
-
-        // Add embedded assets
-        if (project.assets) {
-          for (const asset of project.assets) {
-            if (asset.data) {
-              // Decode base64 and add to ZIP
-              const binaryData = Uint8Array.from(atob(asset.data), c => c.charCodeAt(0));
-              const extension = this.getAssetExtension(asset.type);
-              zip.file(`assets/${asset.id}.${extension}`, binaryData);
-            }
-          }
-        }
-
-        return await zip.generateAsync({ type: 'blob', compression: 'DEFLATE' });
-      } catch (err) {
-        Logger.debug('ProjectSerializer', 'JSZip export failed, using fallback:', err);
-      }
-    }
-
-    // Node.js or fallback: create a simple ZIP-like structure
-    return this.createFallbackZip(project);
+    const { zipSync } = await import('fflate');
+    const validation = this.validateProject(project);
+    if (!validation.valid) throw new Error(`Invalid project: ${validation.errors?.join(', ')}`);
+    const data = new TextEncoder().encode(JSON.stringify(project));
+    if (data.byteLength > MAX_PROJECT_BYTES) throw new Error('Project exceeds size limit');
+    const bytes = zipSync({ 'project.json': data });
+    return new Blob([new Uint8Array(bytes)], { type: 'application/zip' });
   }
 
-  /**
-   * Import project from ZIP format.
-   */
+  /** Also read JSON blobs emitted by the legacy Node export, even with a ZIP MIME type. */
   async importFromZip(zip: Blob): Promise<SinterProject> {
-    // For browser environment, use JSZip if available
-    if (typeof window !== 'undefined') {
-      try {
-        // Dynamic import of optional jszip dependency
-        // SECURITY: Module path constructed to avoid compile-time resolution while preventing code injection
-        const moduleName = 'js' + 'zip';
-        const JSZip = await import(/* webpackIgnore: true */ moduleName)
-          .then((m) => (m.default || m) as JSZipLike)
-          .catch(() => null);
-        if (!JSZip) throw new Error('JSZip not available');
-        const zipContent = await JSZip.loadAsync(zip);
-
-        // Read project.json
-        const projectFile = zipContent.file('project.json');
-        if (!projectFile) {
-          throw new Error('ZIP archive missing project.json');
-        }
-
-        const projectJson = await projectFile.async('string');
-        const project = JSON.parse(projectJson) as SinterProject;
-
-        // Load embedded assets
-        if (project.assets) {
-          for (const asset of project.assets) {
-            const extension = this.getAssetExtension(asset.type);
-            const assetFile = zipContent.file(`assets/${asset.id}.${extension}`);
-            if (assetFile && !asset.data) {
-              const binaryData = await assetFile.async('uint8array');
-              asset.data = btoa(String.fromCharCode(...binaryData));
-            }
-          }
-        }
-
-        return project;
-      } catch (error) {
-        if (error instanceof Error && error.message.includes('project.json')) {
-          throw error;
-        }
-        // Fall through to fallback
-      }
+    if (zip.size > MAX_ARCHIVE_BYTES) throw new Error('Project archive exceeds size limit');
+    const bytes = new Uint8Array(await zip.arrayBuffer());
+    let data = bytes;
+    if (bytes[0] === 0x50 && bytes[1] === 0x4b) {
+      const { unzipSync } = await import('fflate');
+      let found = false;
+      const entries = unzipSync(bytes, {
+        filter(entry) {
+          if (entry.name !== 'project.json') return false;
+          if (found) throw new Error('ZIP archive contains duplicate project.json entries');
+          if (entry.originalSize > MAX_PROJECT_BYTES) throw new Error('Project exceeds size limit');
+          found = true;
+          return true;
+        },
+      });
+      if (!found) throw new Error('ZIP archive missing project.json');
+      data = new Uint8Array(entries['project.json']);
     }
-
-    // Fallback: try to parse as JSON directly
-    const text = await zip.text();
-    return JSON.parse(text) as SinterProject;
+    if (data.byteLength > MAX_PROJECT_BYTES) throw new Error('Project exceeds size limit');
+    const project = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(data)) as SinterProject;
+    const validation = this.validateProject(project);
+    if (!validation.valid) throw new Error(`Invalid project: ${validation.errors?.join(', ')}`);
+    return project;
   }
 
   /**
@@ -419,34 +353,6 @@ export class ProjectSerializer {
     }
 
     return null;
-  }
-
-  /**
-   * Create a fallback ZIP-like blob for non-browser environments.
-   */
-  private createFallbackZip(project: SinterProject): Blob {
-    // In Node.js, return JSON as a blob
-    // The archiver package could be used for real ZIP support
-    const json = JSON.stringify(project, null, 2);
-    return new Blob([json], { type: 'application/zip' });
-  }
-
-  /**
-   * Get file extension for asset type.
-   */
-  private getAssetExtension(type: AssetType): string {
-    switch (type) {
-      case 'image':
-        return 'png';
-      case 'audio':
-        return 'mp3';
-      case 'font':
-        return 'woff2';
-      case 'data':
-        return 'json';
-      default:
-        return 'bin';
-    }
   }
 }
 

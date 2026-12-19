@@ -214,9 +214,13 @@ function buildContext(profile: RepoIndexLiteProfile): RepoIndexLiteContext {
 // Repo paths a brief names outright ("Files likely involved: src/llm/LLMClient.ts, ...").
 const NAMED_REPO_FILE = /\b(?:src|test|bin|scripts)\/[\w./-]*\w\.(?:ts|tsx|js|mjs|cjs|py|json)\b/g;
 
+/** Replayed guidance can name unrelated files and media. Only the request defines the task. */
+export function withoutLearnedAdaptations(description: string): string {
+  return description.split('\n').filter(line => !/^\s*-\s*\[adaptation:/.test(line)).join('\n');
+}
+
 export function localizeBoundedSelfImprovement(description: string): RepoIndexLiteContext {
-  // A replayed brief can already contain learned guidance, including file names.
-  const request = description.split('\n').filter(line => !/^\s*-\s*\[adaptation:/.test(line)).join('\n');
+  const request = withoutLearnedAdaptations(description);
   const keywordContext = localizeByKeyword(request);
   const named = dedupeFiles(request.match(NAMED_REPO_FILE) ?? []);
   if (named.length === 0) return keywordContext;

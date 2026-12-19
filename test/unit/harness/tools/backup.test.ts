@@ -31,6 +31,16 @@ describe('backup utilities', () => {
   });
 
   describe('createBackup', () => {
+    it('keeps simultaneous backups separate even for identical basenames', async () => {
+      const clock = vi.spyOn(Date, 'now').mockReturnValue(123);
+      try {
+        const [a, b] = await Promise.all([createBackup('a/start.ts'), createBackup('b/start.ts')]);
+        expect(a.backupPath).not.toEqual(b.backupPath);
+        await restoreBackup(a.backupPath!);
+        expect(fs.copyFile).toHaveBeenCalledWith(a.backupPath, 'start.ts');
+      } finally { clock.mockRestore(); }
+    });
+
     it('creates backup successfully', async () => {
       const result = await createBackup('/project/src/awesome.ts');
       expect(result.success).toBe(true);

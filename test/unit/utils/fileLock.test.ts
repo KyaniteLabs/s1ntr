@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { mkdtemp, rm, writeFile, utimes, access } from 'node:fs/promises';
+import { renameSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { withFileLock, withFileLockSync } from '../../../src/utils/fileLock.js';
@@ -55,6 +56,26 @@ describe('withFileLock', () => {
   it('surfaces errors other than an existing lock', async () => {
     await expect(withFileLock(join(dir, 'missing', 'x.lock'), async () => 1))
       .rejects.toThrow(/ENOENT/);
+  });
+
+  it('does not evict a live owner when its callback takes longer than staleMs', async () => {
+    await withFileLock(lock, async () => {
+      const old = new Date(Date.now() - 60_000);
+      await utimes(lock, old, old);
+      const opts = { staleMs: 10, timeoutMs: 20 };
+      await expect(withFileLock(lock, async () => 0, opts)).rejects.toThrow('FILE_LOCK_TIMEOUT');
+      expect(() => withFileLockSync(lock, () => 0, opts)).toThrow('FILE_LOCK_TIMEOUT');
+    });
+  });
+
+  it.each(['sync', 'async'])('does not delete a successor lock on %s release', async mode => {
+    const replace = () => {
+      renameSync(lock, lock + '.old');
+      writeFileSync(lock, '5555555\n');
+    };
+    if (mode === 'sync') withFileLockSync(lock, replace);
+    else await withFileLock(lock, async () => { replace(); });
+    expect(await exists(lock)).toBe(true);
   });
 
   describe('withFileLockSync', () => {

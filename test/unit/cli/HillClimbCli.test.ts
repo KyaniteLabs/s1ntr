@@ -225,3 +225,12 @@ describe('bin/sinter hillclimb', () => {
     expect(stdout).toBe('accept\n');
   });
 });
+
+it('keeps caller-supplied command output separate from process-wide handlers', async () => {
+  const output = { log: vi.fn(), error: vi.fn() };
+  await runHillClimbCommand(['calibrate', writeSamples(), 'domain=p5'], undefined, output);
+  expect(output.log).toHaveBeenCalledTimes(1);
+  expect(output.error).toHaveBeenCalled();
+  expect(out).toEqual([]);
+  expect(err).toEqual([]);
+});

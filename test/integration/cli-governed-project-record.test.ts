@@ -30,7 +30,7 @@ beforeAll(async () => {
   });
   await new Promise<void>(r => naming.listen(0, '127.0.0.1', r));
   const namingUrl = `http://127.0.0.1:${(naming.address() as AddressInfo).port}/`;
-  env = { ...fakeProviderEnv(fake, { home: path.join(work, 'home'), stateRoot: path.join(work, 'state') }),
+  env = { ...fakeProviderEnv(fake, { projectRoot: proj, home: path.join(work, 'home'), stateRoot: path.join(work, 'state') }),
     ELIXIS_NAMING_URL: namingUrl, ELIXIS_URL: namingUrl, ELIXIS_HOME: path.join(work, 'no-elixis') };
   // one accepted piece, then one the judge rejects
   judgeScore = 0.8;

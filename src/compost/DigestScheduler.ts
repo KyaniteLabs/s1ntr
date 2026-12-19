@@ -6,9 +6,12 @@ import { CompostMill } from './CompostMill.js';
 import { Logger } from '../utils/Logger.js';
 
 export class DigestScheduler {
+  private revision = 0;
   private timer: ReturnType<typeof setTimeout> | null = null;
 
   schedule(mill: CompostMill, mode: 'manual' | 'daily' | 'weekly'): void {
+    this.cancel();
+    const revision = this.revision;
     if (mode === 'manual') return;
 
     const ms = mode === 'daily'
@@ -30,7 +33,8 @@ export class DigestScheduler {
           return;
         }
       }
-      // Reschedule
+      // Cancellation or replacement during the awaited digest supersedes this run.
+      if (revision !== this.revision) return;
       this.timer = setTimeout(() => void run(), ms);
     };
 
@@ -38,7 +42,8 @@ export class DigestScheduler {
   }
 
   cancel(): void {
-    if (this.timer) {
+    this.revision++;
+    if (this.timer !== null) {
       clearTimeout(this.timer);
       this.timer = null;
     }

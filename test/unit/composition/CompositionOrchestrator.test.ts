@@ -75,6 +75,8 @@ describe('CompositionOrchestrator standalone composite', () => {
           code: 'function setup(){createCanvas(200,200);}function draw(){circle(100,100,50);}' }],
       });
       expect(result.successCount).toBe(1);
+      expect(result.html).toMatch(/<iframe[^>]*sandbox="allow-scripts"[^>]*data-layer-src=/);
+      expect(result.html).not.toMatch(/<iframe[^>]*\ssrc="data:/);
       const b64 = [...result.html.matchAll(/src="data:text\/html;base64,([^"]+)"/g)].map((m) => m[1]);
       expect(b64.length).toBeGreaterThan(0);
       const frame = Buffer.from(b64[0], 'base64').toString('utf8');
