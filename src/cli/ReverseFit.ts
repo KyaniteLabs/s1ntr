@@ -18,24 +18,37 @@ export function shouldFit(domain: string | undefined, brief: ReverseBrief | null
 export type AudioRenderer = (code: string, domain: string, durationSec: number) => Promise<RenderedAudio>;
 
 /** Real-time capture of the piece in a headless browser (run on a machine that may run browsers). */
-export const renderAudioWithBrowser: AudioRenderer = async (code, domain, durationSec) => {
+export const renderAudioWithBrowser: AudioRenderer = (code, domain, durationSec) =>
+  captureAudioWithBrowser(code, domain, durationSec, false);
+
+/** Compare may read untrusted exported artifacts; never execute them in the standard renderer. */
+export const renderOfflineAudioWithBrowser: AudioRenderer = (code, domain, durationSec) =>
+  captureAudioWithBrowser(code, domain, durationSec, true);
+
+async function captureAudioWithBrowser(code: string, domain: string, durationSec: number,
+  offline: boolean): Promise<RenderedAudio> {
   const { HeadlessRenderer } = await import('../render/HeadlessRenderer.js');
-  const renderer = new HeadlessRenderer();
+  const renderer = new HeadlessRenderer(offline);
   try {
     await renderer.initialize();
     const stabilizationTime = Math.ceil(durationSec * 1000) + 1500;
     const result = await renderer.render(code, { domain: domain as 'tone' | 'strudel',
+      ...(offline ? { networkPolicy: 'isolated' as const } : {}),
       stabilizationTime, timeout: stabilizationTime + 30000,
       // Capture and audio readback can take several times the requested duration.
       maximumDurationMs: Math.max(60000, stabilizationTime * 4) });
-    if (!result.audio?.success) {
+    if (offline && (!result.containment?.networkIsolated || !result.containment.permissionsDenied
+      || !result.containment.cleanupSucceeded || !result.containment.assetDigests?.length)) {
+      throw new Error('EDITION_AUDIO_CONTAINMENT_REQUIRED: comparison needs an isolated, sandboxed browser with pinned local assets');
+    }
+    if (!result.audio?.success || (offline && (!result.success || result.errors.length > 0))) {
       throw new Error(`REVERSE_RENDER_FAILED: ${domain}: ${result.audio?.error ?? result.error ?? 'no audio was captured'}`);
     }
     return { samples: result.audio.samples, sampleRate: result.audio.sampleRate };
   } finally {
     await renderer.close();
   }
-};
+}
 
 export interface ReverseFitInput<Take extends { sourcePath: string } = { sourcePath: string }> {
   readonly domain: string;

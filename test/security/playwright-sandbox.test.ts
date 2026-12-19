@@ -131,6 +131,17 @@ describe('Playwright Chromium sandbox', () => {
     });
   }
 
+  it('does not fall back in strict mode even when the host opts out by default', async () => {
+    vi.stubEnv('LIMINAL_DISABLE_SANDBOX', 'true');
+    const restore = onPlatform('linux');
+    try {
+      const chromium = fakeChromium(new Error(SANDBOX_FAILED));
+      await expect(launchPlaywrightChromium(chromium, {}, { requireSandbox: true }))
+        .rejects.toThrow('Chromium sandboxing failed');
+      expect(chromium.calls).toEqual([{ chromiumSandbox: true }]);
+    } finally { restore(); }
+  });
+
   it('the src helper names the same sandbox-failure pattern it matches', () => {
     const text = readFileSync(path.join(repoRoot, helperFiles[0]!), 'utf8');
     expect(text).toContain('NO_USABLE_SANDBOX');

@@ -553,6 +553,8 @@ export class HeadlessRenderer {
     return HeadlessRenderer.instance;
   }
 
+  constructor(private readonly strictOffline = false) {}
+
   preflightSandbox(code: string, options: RenderOptions): RenderSandboxPreflight {
     if (options.networkPolicy !== 'isolated') {
       throw new Error('RENDER_SANDBOX_NETWORK_ISOLATION_REQUIRED');
@@ -607,13 +609,16 @@ export class HeadlessRenderer {
           throw missingChromiumError();
         }
         // Launch sandboxed unless LIMINAL_DISABLE_SANDBOX=true (containerized/CI).
-        const disableSandbox = process.env.LIMINAL_DISABLE_SANDBOX === 'true';
+        const disableSandbox = !this.strictOffline && process.env.LIMINAL_DISABLE_SANDBOX === 'true';
         const { chromium } = await import('playwright');
+        const args = getChromeArgs({ forceDisableSandbox: disableSandbox });
         this.browser = await launchPlaywrightChromium(chromium, {
           headless: true,
           executablePath,
-          args: getChromeArgs({ forceDisableSandbox: disableSandbox }),
-        });
+          args: this.strictOffline
+            ? args.filter(arg => !arg.startsWith('--disable-features=')).concat('--host-resolver-rules=MAP * ~NOTFOUND')
+            : args,
+        }, { requireSandbox: this.strictOffline });
         const launched = this.browser;
         if (typeof launched.on === 'function') {
           launched.on('disconnected', () => {
@@ -874,10 +879,16 @@ export class HeadlessRenderer {
         throw new Error('Browser context not initialized');
       }
 
+      if (this.strictOffline && opts.networkPolicy !== 'isolated') {
+        throw new Error('RENDER_SANDBOX_NETWORK_ISOLATION_REQUIRED');
+      }
       if (opts.networkPolicy === 'isolated') {
         if (!this.browser) throw new Error('Browser not initialized');
         ownedContext = await HeadlessRenderer.newRenderContext(this.browser);
         hold.context = ownedContext;
+        if (this.strictOffline) {
+          await ownedContext.routeWebSocket('**/*', socket => socket.close());
+        }
         signal.throwIfAborted();
         containment.permissionsDenied = false;
         await ownedContext.clearPermissions();
@@ -901,9 +912,12 @@ export class HeadlessRenderer {
       const guardsInstalled = await this.installContainmentGuards(page,
         { ...opts, maximumTimers: timerLimit }, ownedContext);
       containment.routeInstalled = await this.installLocalAssetFallbacks(ownedContext ?? page, opts.networkPolicy,
-        () => { containment.blockedRequests++; }, digest => assetDigests.add(digest));
+        () => { containment.blockedRequests++; }, digest => assetDigests.add(digest), this.strictOffline);
       containment.networkIsolated = opts.networkPolicy === 'isolated'
         && containment.routeInstalled && guardsInstalled;
+      if (this.strictOffline && !containment.networkIsolated) {
+        throw new Error('RENDER_SANDBOX_CONTAINMENT_REQUIRED');
+      }
       containment.timeoutEnforced = Number.isFinite(opts.timeout) && opts.timeout > 0;
 
       // Set viewport size
@@ -1283,7 +1297,7 @@ export class HeadlessRenderer {
   private async installLocalAssetFallbacks(target: Page | BrowserContext,
     policy: 'assets-only' | 'isolated' = 'assets-only',
     onBlocked: () => void = () => undefined,
-    onAsset: (digest: string) => void = () => undefined): Promise<boolean> {
+    onAsset: (digest: string) => void = () => undefined, offline = false): Promise<boolean> {
     if (typeof target.route !== 'function') return false;
 
     await target.route('**/*', async (route) => {
@@ -1320,7 +1334,7 @@ export class HeadlessRenderer {
         // Deny-by-default: generated artifact code must not reach arbitrary
         // hosts. Only the explicit CDN allowlist (and inert/loopback schemes)
         // may continue; everything else is aborted and logged.
-        if (!isAllowedRenderRequestUrl(url, policy)) {
+        if ((offline && /^https?:/i.test(url)) || !isAllowedRenderRequestUrl(url, policy)) {
           onBlocked();
           Logger.warn('HeadlessRenderer', `Blocked off-allowlist request: ${url}`);
           await route.abort('blockedbyclient').catch((abortErr) => {

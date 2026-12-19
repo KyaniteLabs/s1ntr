@@ -331,9 +331,9 @@ vi.mock('../../../src/fs/SinterFS.js', () => ({
 
 vi.mock('../../../src/git/GitIntegration.js', () => ({
   GitIntegration: class {
-    startRun = vi.fn(async () => 'test-branch');
+    startRun = vi.fn(async () => ({ isErr: () => false }));
     commitIteration = vi.fn(async () => {});
-    endRun = vi.fn(async () => {});
+    endRun = vi.fn(async () => ({ isErr: () => false }));
     getStatus = vi.fn(() => ({ enabled: false }));
   },
 }));

@@ -1,7 +1,7 @@
 import { randomBytes, randomInt } from 'node:crypto';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { renderAudioWithBrowser } from '../cli/ReverseFit.js';
+import { renderOfflineAudioWithBrowser } from '../cli/ReverseFit.js';
 import type { LiminalCommandResult } from '../runtime-core/LiminalCommandService.js';
 import { artifact, verifyPair } from './Artifact.js';
 import { wav } from './Audio.js';
@@ -32,7 +32,7 @@ async function present(work: Art) {
   if (domain === 'textgen' || domain === 'ascii') {
     media.push(data('text/plain', Buffer.from(work.source)));
   } else if (domain === 'strudel' || domain === 'tone') {
-    const audio = await renderAudioWithBrowser(work.source, domain, 8);
+    const audio = await renderOfflineAudioWithBrowser(work.source, domain, 8);
     media.push(data('audio/wav', wav(audio.samples, audio.sampleRate)));
   } else if (domain === 'datamosh') {
     const mp4 = readFileSync(join(dir, 'mosh.mp4'));

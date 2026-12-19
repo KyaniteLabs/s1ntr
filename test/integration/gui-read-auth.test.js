@@ -47,6 +47,14 @@ describe('Studio read auth with a token set', () => {
     }
   });
 
+  it('marks private dashboard data as non-cacheable', async () => {
+    const res = await realFetch(url('/api/progress/data?panels=1'), {
+      headers: { Authorization: `Bearer ${TOKEN}` },
+    });
+    await res.body?.cancel();
+    expect(res.headers.get('cache-control')).toBe('private, no-store');
+  });
+
   it('refuses a token passed in the query string', async () => {
     const res = await realFetch(url(`/api/config?token=${TOKEN}`));
     await res.body?.cancel();

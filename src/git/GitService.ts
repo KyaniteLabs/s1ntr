@@ -191,8 +191,8 @@ export class GitService {
   // ── Stash operations ───────────────────────────────
 
   /** Stash current changes */
-  async stash(message?: string): Promise<void> {
-    const args = message ? ['push', '-m', message] : ['push'];
+  async stash(message?: string, includeUntracked = false): Promise<void> {
+    const args = ['push', ...(includeUntracked ? ['--include-untracked'] : []), ...(message ? ['-m', message] : [])];
     await this.git.stash(args);
     Logger.info('GitService', 'Stashed changes');
   }
@@ -201,6 +201,12 @@ export class GitService {
   async stashPop(ref?: string): Promise<void> {
     await this.git.stash(ref ? ['pop', ref] : ['pop']);
     Logger.info('GitService', 'Popped stash');
+  }
+
+  /** Restore the exact stash commit and index without changing the stash reflog. */
+  async stashApply(hash: string): Promise<void> {
+    if (!/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(hash)) throw new Error('A full stash object ID is required');
+    await this.git.stash(['apply', '--index', hash]);
   }
 
   /** List all stashes with full hash + message */

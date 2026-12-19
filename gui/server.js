@@ -566,10 +566,6 @@ function isCrossSiteWrite(headers, allowedHosts) {
 const STUDIO_SESSION_COOKIE = 'sinter_studio_session';
 
 /** Routes that show or change private Studio data. The app shell stays public. */
-function isPrivateStudioPath(pathname) {
-  return pathname.startsWith('/api/') || pathname === '/progress' || pathname === '/preview';
-}
-
 /** One cookie's value from a Cookie header, or null. */
 function readCookie(header, name) {
   if (typeof header !== 'string') return null;
@@ -708,20 +704,24 @@ export function createApp(configPath, port = 5174, options = {}) {
   const guiToken = process.env.SINTER_GUI_TOKEN ?? process.env.LIMINAL_GUI_TOKEN;
   if (guiToken) {
     const sessionValue = crypto.createHmac('sha256', guiToken).update('sinter-studio-session-v1').digest('hex');
-    app.use((req, res, next) => {
-      const readOnly = req.method === 'GET' || req.method === 'HEAD';
-      // Every write needs the token; reads only on private paths.
-      if (readOnly && !isPrivateStudioPath(req.path)) return next();
-      const authHeader = req.headers['authorization'];
-      const bearerToken = authHeader && authHeader.startsWith('Bearer ') ? authHeader.slice(7) : null;
-      const bearerOk = bearerToken !== null && tokensMatch(bearerToken, guiToken);
+    const readOnly = req => req.method === 'GET' || req.method === 'HEAD';
+    const hasBearer = req => {
+      const authorization = req.headers.authorization;
+      return typeof authorization === 'string' && authorization.startsWith('Bearer ')
+        && tokensMatch(authorization.slice(7), guiToken);
+    };
+    // Match with Express itself, just like the handlers below. A separate raw
+    // pathname classifier can disagree with Express about which route matched.
+    app.use(['/api', '/progress', '/preview'], (req, res, next) => {
+      if (!readOnly(req)) return next();
+      res.setHeader('Cache-Control', 'private, no-store');
       const cookie = readCookie(req.headers.cookie, STUDIO_SESSION_COOKIE);
-      const cookieOk = readOnly && cookie !== null && tokensMatch(cookie, sessionValue);
-      if (!bearerOk && !cookieOk) {
-        res.status(401).json({ error: 'Unauthorized' });
-        return;
-      }
-      next();
+      if (hasBearer(req) || (cookie !== null && tokensMatch(cookie, sessionValue))) return next();
+      res.status(401).json({ error: 'Unauthorized' });
+    });
+    app.use((req, res, next) => {
+      if (readOnly(req) || hasBearer(req)) return next();
+      res.status(401).json({ error: 'Unauthorized' });
     });
     app.post('/api/auth/session', (req, res) => {
       const secure = req.secure ? '; Secure' : '';
