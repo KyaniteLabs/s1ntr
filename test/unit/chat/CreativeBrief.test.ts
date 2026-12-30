@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
-import { buildCreativeBrief } from '../../../src/chat/CreativeBrief.js';
-import type { InterviewAnswers } from '../../../src/chat/CreativeBrief.js';
+import { buildCreativeBrief } from '../../../src/conversation/CreativeBrief.js';
+import type { InterviewAnswers } from '../../../src/conversation/CreativeBrief.js';
 
 describe('CreativeBrief', () => {
   describe('buildCreativeBrief', () => {
@@ -88,7 +88,6 @@ describe('CreativeBrief', () => {
 
     it('sets swarm and archive learning to undefined', () => {
       const brief = buildCreativeBrief({ intent: 'test' });
-      expect(brief.useSwarm).toBeUndefined();
       expect(brief.useArchiveLearning).toBeUndefined();
       expect(brief.useCompostSeeds).toBeUndefined();
     });

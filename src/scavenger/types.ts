@@ -8,9 +8,4 @@ export interface ProjectDNA {
   extractedAt: string;
   sourcePath: string;
 }
-
-export interface ScavengerConfig {
-  scanPaths: string[];
-  outputDir?: string;
-  autoRegister?: boolean;
-}
+export interface ScavengerConfig { scanPaths: string[]; outputDir?: string; autoRegister?: boolean; }

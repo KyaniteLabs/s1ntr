@@ -1,11 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-
-export interface Wave7LeakFinding {
-  file: string;
-  rule: 'credential' | 'authorization' | 'private-path' | 'email';
-}
-
+export interface Wave7LeakFinding { file: string; rule: 'credential' | 'authorization' | 'private-path' | 'email'; }
 const RULES: Array<{ rule: Wave7LeakFinding['rule']; pattern: RegExp }> = [
   { rule: 'credential', pattern: /(?:^|[\s"'=:])(?:sk|key|token)-(?!effectiveness\b|id-untrusted\b)[a-z0-9_-]{12,}\b/i },
   { rule: 'authorization', pattern: /(?:\bauthorization\s*:\s*bearer(?:\s+|-)[a-z0-9._~+/-]{8,}\b|\b(?:api[-_]?key|password|secret)\s*[=:]\s*["'](?!\[REDACTED\]|\$\{)[^"']{8,}["'])/i },
@@ -14,7 +9,6 @@ const RULES: Array<{ rule: Wave7LeakFinding['rule']; pattern: RegExp }> = [
   { rule: 'private-path', pattern: /\/(?:Users|home)\/(?!<user>)[^/$\s"']+\// },
   { rule: 'email', pattern: /\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b/i },
 ];
-
 function filesUnder(target: string): string[] {
   const stat = fs.statSync(target);
   if (stat.isFile()) return [target];
@@ -23,7 +17,6 @@ function filesUnder(target: string): string[] {
     return entry.isDirectory() ? filesUnder(child) : entry.isFile() ? [child] : [];
   });
 }
-
 export function auditWave7Artifacts(targets: string[]): { passed: boolean; filesScanned: number; findings: Wave7LeakFinding[] } {
   const files = targets.flatMap(filesUnder).sort();
   const findings: Wave7LeakFinding[] = [];

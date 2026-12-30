@@ -1,5 +1,3 @@
-# Vendored from KyaniteLabs/.github scripts/self_description_check.py @ d99e9be1830d5e29d1d8f0ba1722997d3dd2184f (MIT).
-# Vendored so public CI needs no checkout of another repository; update by re-copying that file.
 """Layer 5 self-description check: a repository must describe itself consistently.
 
 Offline and stdlib-only, so it runs inside any CI job. The package manifest
@@ -20,20 +18,14 @@ applicable (no supported version source; do not adopt the check until the
 repository has one). Evidence lines name every source compared, so a pass is
 visible in CI logs.
 """
-
 from __future__ import annotations
-
 import argparse
 import ast
 import json
 import re
 import sys
 from pathlib import Path
-
 SEMVER = r"\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?(?![\w.])"
-# Manifests whose top-level "version" describes this package. A root
-# manifest.json is checked only when it is an MCPB/DXT manifest; browser
-# extensions and web app manifests version themselves independently.
 VERSIONED_MANIFESTS = (
     "mcpb/manifest.json",
     "gemini-extension.json",
@@ -45,24 +37,14 @@ INSTALL = re.compile(
     r"uv\s+(?:tool\s+install|add|pip\s+install)|npx|uvx)"
     r"((?:[ \t]+-{1,2}[\w-]+)*)[ \t]+(@?[\w./-]+)"
 )
-
-
-# "[Unreleased]" with anything after it, or a bare "Unreleased" alone or before a dash;
-# "Unreleased fixes" is an ordinary subsection title.
 UNRELEASED = re.compile(r"\[unreleased\]|unreleased\s*(?:$|[—–-])", re.I)
-
-
 class Unparseable(Exception):
     """A file exists but cannot be read as the expected structure."""
-
-
 def read_text(path: Path) -> str:
     try:
         return path.read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError) as exc:
         raise Unparseable(f"{path.name}: unreadable ({exc.__class__.__name__})") from None
-
-
 def load_json(path: Path) -> dict:
     try:
         data = json.loads(read_text(path))
@@ -71,8 +53,6 @@ def load_json(path: Path) -> dict:
     if not isinstance(data, dict):
         raise Unparseable(f"{path.name}: expected a JSON object, got {type(data).__name__}")
     return data
-
-
 def setup_call_keywords(text: str) -> dict[str, str]:
     """String keywords of the setup(...) call, ignoring every other call."""
     try:
@@ -99,8 +79,6 @@ def setup_call_keywords(text: str) -> dict[str, str]:
         if is_setup and "version" in keywords:
             found = keywords
     return found
-
-
 def package_source(root: Path) -> tuple[str, str, str] | None:
     """Return (name, version, source) from the first manifest that declares a version."""
     pkg = root / "package.json"
@@ -110,8 +88,7 @@ def package_source(root: Path) -> tuple[str, str, str] | None:
             return str(data.get("name") or ""), data["version"], "package.json"
     pyproject = root / "pyproject.toml"
     if pyproject.is_file():
-        import tomllib  # Python 3.11+; imported here so npm-only repos run on older Pythons.
-
+        import tomllib
         try:
             project = tomllib.loads(read_text(pyproject)).get("project", {})
         except tomllib.TOMLDecodeError:
@@ -126,8 +103,6 @@ def package_source(root: Path) -> tuple[str, str, str] | None:
         if "version" in keywords:
             return keywords.get("name", ""), keywords["version"], "setup.py"
     return None
-
-
 def package_bins(root: Path, name: str) -> set[str]:
     """Executable names the package declares; `npx <bin>` after install is valid."""
     pkg = root / "package.json"
@@ -139,8 +114,6 @@ def package_bins(root: Path, name: str) -> set[str]:
     if isinstance(bins, str):
         return {name.rsplit("/", 1)[-1]}
     return set()
-
-
 def strip_fences(text: str) -> str:
     """Drop fenced blocks; a fence closes only on the same character, at least as long."""
     kept, fence = [], None
@@ -153,8 +126,6 @@ def strip_fences(text: str) -> str:
         elif fence is None:
             kept.append(line)
     return "\n".join(kept)
-
-
 def changelog_findings(root: Path, name: str, version: str) -> tuple[list[str], list[str]]:
     path = root / "CHANGELOG.md"
     if not path.is_file():
@@ -181,8 +152,6 @@ def changelog_findings(root: Path, name: str, version: str) -> tuple[list[str], 
     elif released[0] != version:
         errors.append(f"CHANGELOG.md: newest released entry is {released[0]}, package is {version}")
     return errors, [f"CHANGELOG.md: newest released entry {released[0] if released else '-'}"]
-
-
 def manifest_findings(root: Path, version: str) -> tuple[list[str], list[str]]:
     errors, evidence = [], []
     server = root / "server.json"
@@ -216,13 +185,9 @@ def manifest_findings(root: Path, version: str) -> tuple[list[str], list[str]]:
         if value != version:
             errors.append(f"{rel} version is {value}, package is {version}")
     return errors, evidence
-
-
 def normalized(name: str) -> str:
     """Compare names the way registries do (PEP 503 style; npm names are lowercase)."""
     return re.sub(r"[-_.]+", "-", name).lower()
-
-
 def readme_findings(root: Path, name: str, version: str) -> tuple[list[str], list[str]]:
     path = root / "README.md"
     if not path.is_file() or not name:
@@ -241,8 +206,6 @@ def readme_findings(root: Path, name: str, version: str) -> tuple[list[str], lis
         if normalized(bare) != normalized(name) and not runs_bin and normalized(bare.rsplit("/", 1)[-1]) == base:
             errors.append(f"README.md installs '{bare}', package is '{name}'")
     return errors, [f"README.md: {len(pins)} version pin(s), {len(commands)} install/run command(s)"]
-
-
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("root", nargs="?", default=".", help="repository root (default: .)")
@@ -277,7 +240,5 @@ def main(argv: list[str] | None = None) -> int:
         print(f"self-description mismatch: {line}", file=sys.stderr)
     print(f"self-description: {'FAIL' if errors else 'OK'} ({len(errors)} mismatch(es))")
     return 1 if errors else 0
-
-
 if __name__ == "__main__":
     raise SystemExit(main())

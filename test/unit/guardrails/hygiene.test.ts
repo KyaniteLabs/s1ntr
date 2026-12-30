@@ -39,8 +39,18 @@ const { mockExec } = vi.hoisted(() => ({
   mockExec: vi.fn(),
 }));
 
+vi.mock('node:child_process', () => ({
+  exec: mockExec,
+  execFile: mockExec,
+}));
+
 vi.mock('child_process', () => ({
   exec: mockExec,
+  execFile: mockExec,
+}));
+
+vi.mock('node:util', () => ({
+  promisify: (fn: unknown) => fn,
 }));
 
 vi.mock('util', () => ({

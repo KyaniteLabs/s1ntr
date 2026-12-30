@@ -678,6 +678,33 @@ describe('TierBasedGenerator (expanded)', () => {
     });
   });
 
+  // ── Dual mandate stated once ───────────────────────────────────────
+  describe('dual mandate in the system prompt', () => {
+    const mandateCount = (systemPrompt: string): number =>
+      systemPrompt.split('DUAL MANDATE (standing)').length - 1;
+
+    it('states the standing dual mandate exactly once on a visual domain', async () => {
+      mockGenerateWithToolLoop.mockResolvedValueOnce(makeToolResult());
+      const gen = new TestGenerator('p5', mockLLM);
+      await gen.generate('test');
+
+      const { systemPrompt } = mockGenerateWithToolLoop.mock.calls[0][0];
+      expect(systemPrompt).toContain('FRAME COVERAGE');
+      expect(mandateCount(systemPrompt)).toBe(1);
+    });
+
+    it('states the standing dual mandate exactly once when the builder returns no system prompt', async () => {
+      mockDetectModelTier.mockReturnValue('tiny');
+      mockGenerateWithToolLoop.mockResolvedValueOnce(makeToolResult());
+      const gen = new TestGenerator('textgen', mockLLM);
+      await gen.generate('test');
+
+      const { systemPrompt } = mockGenerateWithToolLoop.mock.calls[0][0];
+      expect(systemPrompt).toContain('IMPROVE:');
+      expect(mandateCount(systemPrompt)).toBe(1);
+    });
+  });
+
   // ── Code-too-short validation ──────────────────────────────────────
   describe('code-too-short validation', () => {
     it('throws when generated code is less than 10 chars after stripping comments', async () => {
@@ -727,6 +754,30 @@ describe('TierBasedGenerator (expanded)', () => {
       expect(recoveryCall.userPrompt).toContain('Test validation failed');
       // The reply replaces the failed code whole, so the model must see it.
       expect(recoveryCall.userPrompt).toContain('INVALID code that triggers validation failure');
+    });
+
+    it('gives the repair call the first attempt maxTokens and strips the IMPROVE trailer', async () => {
+      mockGetConfig.mockReturnValue({ model: 'gpt-4o', baseUrl: 'http://test', maxTokens: 4096 });
+      mockGenerateWithToolLoop.mockResolvedValueOnce(makeToolResult({
+        content: 'INVALID first attempt',
+      }));
+      mockGenerateWithToolLoop.mockResolvedValueOnce(makeToolResult({
+        content: 'function setup() { createCanvas(400, 400); }\nIMPROVE: shorten the contract',
+      }));
+
+      mockHarnessClassifyFailure.mockReturnValue({
+        failureClass: 'wrong_domain',
+        evidence: 'Test validation failed',
+      });
+      mockHarnessBuildRepairPrompt.mockReturnValue('REGENERATE using required APIs');
+
+      const gen = new TestGenerator('p5', mockLLM);
+      const result = await gen.generate('test');
+
+      const [firstCall, repairCall] = mockGenerateWithToolLoop.mock.calls.map(call => call[0]);
+      expect(firstCall.maxTokens).toBe(4096);
+      expect(repairCall.maxTokens).toBe(4096);
+      expect(result).toBe('function setup() { createCanvas(400, 400); }');
     });
 
     it('throws when recovery also produces invalid code', async () => {

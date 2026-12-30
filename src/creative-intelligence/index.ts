@@ -66,7 +66,6 @@ export type {
   ProjectionDriftReport,
   ThesisPrincipleDisposition,
 } from './CreativeIntelligence.js';
-
 export {
   BOUNDED_REVISION_MAX,
   INTERACTIVE_ARTIFACT_SCHEMA,
@@ -77,22 +76,8 @@ export {
   inspectInteractiveArtifactIdentity,
   transitionInteractiveArtifactState,
 } from './InteractiveArtifact.js';
-
-export type {
-  BuildInteractiveArtifactOptions,
-  InteractiveArtifactIdentity,
-  InteractiveArtifactTrace,
-  InteractiveArtifactTraceStep,
-  InteractiveArtifactAction,
-} from './InteractiveArtifact.js';
-
-export {
-  MOTION_TEMPORAL_CONTRACTS,
-  MOTION_TEMPORAL_CONTRACT_IDS,
-  resolveMotionTemporalContract,
-  motionTemporalContractDigest,
-} from './temporal/MotionTemporalContracts.js';
-
+export type { BuildInteractiveArtifactOptions, InteractiveArtifactIdentity, InteractiveArtifactTrace, InteractiveArtifactTraceStep, InteractiveArtifactAction, } from './InteractiveArtifact.js';
+export { MOTION_TEMPORAL_CONTRACTS, MOTION_TEMPORAL_CONTRACT_IDS, resolveMotionTemporalContract, motionTemporalContractDigest, } from './temporal/MotionTemporalContracts.js';
 export {
   TEMPORAL_EVIDENCE_SCHEMA,
   TEMPORAL_EVIDENCE_VERSION,
@@ -104,16 +89,8 @@ export {
   temporalClockFingerprint,
   temporalEvidenceDigest,
 } from './temporal/TemporalEvidence.js';
-export {
-  DEFAULT_TEMPORAL_REVISIONS,
-  TEMPORAL_ARTIFACT_SCHEMA,
-  TEMPORAL_ARTIFACT_VERSION,
-  buildTemporalArtifact,
-} from './temporal/TemporalArtifact.js';
-export type {
-  TemporalArtifact,
-  TemporalArtifactOptions,
-} from './temporal/TemporalArtifact.js';
+export { DEFAULT_TEMPORAL_REVISIONS, TEMPORAL_ARTIFACT_SCHEMA, TEMPORAL_ARTIFACT_VERSION, buildTemporalArtifact, } from './temporal/TemporalArtifact.js';
+export type { TemporalArtifact, TemporalArtifactOptions, } from './temporal/TemporalArtifact.js';
 export type {
   TemporalClockIdentity,
   TemporalEvidence,
@@ -126,7 +103,6 @@ export type {
   TemporalSampleUnit,
   TemporalSamplingSchedule,
 } from './temporal/TemporalEvidence.js';
-
 export {
   CROSS_MODAL_ARTIFACT_SCHEMA,
   CROSS_MODAL_ARTIFACT_VERSION,

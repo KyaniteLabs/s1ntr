@@ -354,7 +354,8 @@ describe('HarnessMemory', () => {
         'HarnessMemory',
         expect.stringContaining('cleanup denied'),
       );
-      expect(fs.readFile).toHaveBeenCalledTimes(2);
+      // 3 calls from beforeEach (ENOENT + locked re-read + locked pre-save disk check), 1 call from mem.initialize().
+      expect(fs.readFile).toHaveBeenCalledTimes(4);
       expect(mem.getStatus().initialized).toBe(true);
     });
   });

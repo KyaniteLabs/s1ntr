@@ -1,7 +1,5 @@
 const DESCRIPTOR_OPEN = '<!--SINTER-META-DESCRIPTOR';
 const DESCRIPTOR_CLOSE = '-->';
-
-/** Remove only a leading descriptor so structural HTML validation sees the doctype. */
 export function stripLeadingMetaDescriptor(code: string): string {
   const open = code.indexOf(DESCRIPTOR_OPEN);
   if (open === -1) return code;

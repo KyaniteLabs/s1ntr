@@ -14,7 +14,6 @@ import {
 } from '../../../src/llm/providerFetch.js';
 import { LLMTimeoutError } from '../../../src/llm/errors.js';
 import { TIMEOUT_DEFAULT_MS, TIMEOUT_EVALUATOR_MS } from '../../../src/constants/limits.js';
-import { loadModelConfig } from '../../../src/llm/ModelConfig.js';
 import { LLMClient } from '../../../src/llm/LLMClient.js';
 import { bootstrapExecutorAuthority } from '../../../src/identity/executorAuthorityBootstrap.js';
 import * as urlValidator from '../../../src/security/UrlValidator.js';
@@ -58,29 +57,6 @@ describe('provider timeouts (#708): configuration', () => {
   it('ignores a malformed per-provider override', () => {
     vi.stubEnv('LIMINAL_OPENAI_TIMEOUT_MS', 'soon');
     expect(resolveProviderTimeoutMs('openai', 120_000)).toBe(120_000);
-  });
-
-  it('sizes role defaults for reasoning models', () => {
-    vi.stubEnv('LIMINAL_ALLOW_LOCALHOST', 'true');
-    vi.stubEnv('LIMINAL_LLM_BASE_URL', 'http://localhost:1234/v1');
-    vi.stubEnv('LIMINAL_LLM_MODEL', 'glm-5.3');
-    vi.stubEnv('LIMINAL_EVALUATOR_BASE_URL', 'http://localhost:1234/v1');
-    vi.stubEnv('LIMINAL_EVALUATOR_MODEL', 'glm-5.3-flash');
-    vi.stubEnv('LIMINAL_LLM_TIMEOUT', '');
-    vi.stubEnv('LIMINAL_HARNESS_TIMEOUT', '');
-    vi.stubEnv('LIMINAL_EVALUATOR_TIMEOUT', '');
-    const config = loadModelConfig();
-    expect(config.generation.timeout).toBe(TIMEOUT_DEFAULT_MS);
-    expect(config.harness.timeout).toBe(TIMEOUT_DEFAULT_MS);
-    expect(config.evaluator.timeout).toBe(TIMEOUT_EVALUATOR_MS);
-  });
-
-  it('still honours explicit role timeouts', () => {
-    vi.stubEnv('LIMINAL_ALLOW_LOCALHOST', 'true');
-    vi.stubEnv('LIMINAL_LLM_BASE_URL', 'http://localhost:1234/v1');
-    vi.stubEnv('LIMINAL_LLM_MODEL', 'glm-5.3');
-    vi.stubEnv('LIMINAL_LLM_TIMEOUT', '1500000');
-    expect(loadModelConfig().generation.timeout).toBe(1_500_000);
   });
 });
 

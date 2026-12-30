@@ -765,9 +765,9 @@ describe('Full-Loop Integration Tests', () => {
         galleryDir: testGalleryDir
       });
 
-      // After running
+      // After running, history remains and the loop itself is no longer active.
       expect(RalphLoop.getState().iteration).toBe(3);
-      expect(RalphLoop.isRunning()).toBe(true);
+      expect(RalphLoop.isRunning()).toBe(false);
       expect(RalphLoop.getState().history.length).toBe(3);
 
       // After reset

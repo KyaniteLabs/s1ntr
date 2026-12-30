@@ -138,18 +138,15 @@ describe('PromptBuilder.contractFor — single routing point', () => {
     expect(PromptBuilder.contractFor('p5', 'tiny')).toBe(P5_CRAFT_CONTRACT_COMPACT);
   });
 
-  it('falls back to the generic CRAFT_CONTRACT for every other domain (unchanged behavior)', () => {
+  it('falls back to the generic CRAFT_CONTRACT for domains without dedicated contracts', () => {
     for (const tier of ['flagship', 'medium', 'local', 'tiny'] as const) {
-      expect(PromptBuilder.contractFor('shader', tier)).toBe(
-        tier === 'local' || tier === 'tiny' ? CRAFT_CONTRACT_COMPACT : CRAFT_CONTRACT,
-      );
-      expect(PromptBuilder.contractFor('tone', tier)).toBe(
-        tier === 'local' || tier === 'tiny' ? CRAFT_CONTRACT_COMPACT : CRAFT_CONTRACT,
-      );
-      expect(PromptBuilder.contractFor('strudel', tier)).toBe(
-        tier === 'local' || tier === 'tiny' ? CRAFT_CONTRACT_COMPACT : CRAFT_CONTRACT,
-      );
       expect(PromptBuilder.contractFor('processing', tier)).toBe(
+        tier === 'local' || tier === 'tiny' ? CRAFT_CONTRACT_COMPACT : CRAFT_CONTRACT,
+      );
+      expect(PromptBuilder.contractFor('kinetic', tier)).toBe(
+        tier === 'local' || tier === 'tiny' ? CRAFT_CONTRACT_COMPACT : CRAFT_CONTRACT,
+      );
+      expect(PromptBuilder.contractFor('dataviz', tier)).toBe(
         tier === 'local' || tier === 'tiny' ? CRAFT_CONTRACT_COMPACT : CRAFT_CONTRACT,
       );
     }
@@ -172,7 +169,7 @@ describe('PromptBuilder.contractFor — single routing point', () => {
 });
 
 describe('PromptBuilder craft wiring', () => {
-  const ctx = { userRequest: 'a tide pool', domain: 'shader' };
+  const ctx = { userRequest: 'a tide pool', domain: 'processing' };
 
   it('flagship and medium tiers carry the full contract', () => {
     for (const model of ['claude-opus-4-5', 'gpt-5']) {
@@ -218,8 +215,8 @@ describe('PromptBuilder craft wiring', () => {
     expect(built.system).toContain('</svg>');
   });
 
-  it('default domains (shader, tone, …) still get the generic contract', () => {
-    for (const domain of ['shader', 'tone', 'strudel', 'processing']) {
+  it('domains without a dedicated contract (processing, kinetic, …) still get the generic contract', () => {
+    for (const domain of ['processing', 'kinetic', 'dataviz']) {
       const built = new PromptBuilder({ baseUrl: '', model: 'claude-opus-4-5' }).build({
         userRequest: 'a tide pool',
         domain,
@@ -229,6 +226,7 @@ describe('PromptBuilder craft wiring', () => {
       expect(built.system).not.toContain('domain="svg"');
       expect(built.system).not.toContain('domain="three"');
       expect(built.system).not.toContain('domain="p5"');
+      expect(built.system).not.toContain('domain="glsl"');
     }
   });
 

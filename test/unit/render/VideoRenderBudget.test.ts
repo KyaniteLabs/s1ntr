@@ -10,8 +10,8 @@ const mockLaunch = vi.hoisted(() => vi.fn(async () => ({
   process: () => ({ pid: 424242 }),
   close: mockClose,
   newPage: async () => ({
-    setViewport: async () => {}, setRequestInterception: async () => {},
-    evaluateOnNewDocument: async () => {}, on: () => {}, goto: async () => {},
+    setViewportSize: async () => {}, route: async () => {},
+    addInitScript: async () => {}, on: () => {}, goto: async () => {},
     waitForFunction: () => new Promise(() => {}), // never settles
     evaluate: () => new Promise(() => {}),
     $: async () => ({ screenshot: async () => new Uint8Array([1]) }),
@@ -19,7 +19,7 @@ const mockLaunch = vi.hoisted(() => vi.fn(async () => ({
 })));
 const mockExecuteRenderJob = vi.hoisted(() => vi.fn((..._a: unknown[]) => new Promise<void>(() => {})));
 
-vi.mock('puppeteer', () => ({ default: { launch: mockLaunch } }));
+vi.mock('playwright', () => ({ chromium: { launch: mockLaunch } }));
 vi.mock('@hyperframes/producer', () => ({
   createRenderJob: (c: unknown) => c,
   executeRenderJob: mockExecuteRenderJob,

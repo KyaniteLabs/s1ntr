@@ -1,210 +1,91 @@
-/**
- * CompositionOrchestrator — the end-to-end "combine outputs" path.
- *
- * Sinter's core is not just generating single-domain pieces; it is *layering*
- * them into mixed works. The pieces existed (per-domain generators + the
- * composition engine/adapters/blendModes) but nothing connected them: there was
- * no way to take a layer spec, generate each layer, and assemble one runnable
- * layered artifact.
- *
- * This orchestrator does exactly that:
- *   1. generate each layer's code via the existing generator registry, and
- *   2. assemble the layers into a single standalone HTML where each layer is an
- *      isolated full-stage iframe stacked by z-order with a CSS blend mode and
- *      opacity (so a shader background, p5 particles, and a Tone.js audio bed
- *      can play together as one work).
- *
- * Iframes give each layer its own global scope (p5/THREE/hydra all define
- * colliding globals) and `mix-blend-mode` on the iframe element blends it with
- * the layers behind it.
- */
-
 import { generatorRegistry } from '../generators/GeneratorRegistry.js';
 import { registerAllGenerators } from '../generators/registerGenerators.js';
 import { HTMLWrapper, type Domain as WrapDomain } from '../utils/htmlWrapper.js';
+import { resolveActiveHauteAtelierTheme } from '../config/HauteAtelierThemes.js';
 import type { DomainType, BlendMode } from './types.js';
-import {
-  buildCompositionBrief,
-  buildLayerPrompt,
-  paintsOpaqueBackground,
-} from './LayerContract.js';
+import { buildCompositionBrief, buildLayerPrompt, paintsOpaqueBackground, } from './LayerContract.js';
 import { capLayerBrightness, exceedsWashoutBudget } from './BlendBudget.js';
-import {
-  measureCompositeHtml,
-  verdictFromMeasure,
-  layersToDemote,
-  gateEnabled,
-  DEMOTED_OPACITY_FACTOR,
-  type CompositeGateReport,
-} from './CompositeRenderGate.js';
+import { CompositeRenderTimeoutError, measureCompositeHtml, verdictFromMeasure, layersToDemote, gateEnabled, DEMOTED_OPACITY_FACTOR, type CompositeGateReport, } from './CompositeRenderGate.js';
 import { LLMClient, withProviderAttemptGuard } from '../llm/LLMClient.js';
 import { Logger } from '../utils/Logger.js';
 import { creativeThesisIdentity, embedCreativeThesisIdentity, MUSIC_SOUND_SUPPORTED_CONTRACT_IDS, validateCreativeThesis, type CreativeThesis } from '../creative-intelligence/CreativeIntelligence.js';
-import type {
-  CompositionGraphExecutionPlan,
-  CompositionGraphControl,
-  GraphExecutionReceipt,
-  GraphExecutionOptions,
-} from './CompositionGraph.js';
+import type { CompositionGraphExecutionPlan, CompositionGraphControl, GraphExecutionReceipt, GraphExecutionOptions, } from './CompositionGraph.js';
 import { executeCompositionGraph } from './CompositionGraph.js';
-import {
-  buildInteractiveArtifact,
-  type BuildInteractiveArtifactOptions,
-  type InteractiveArtifactTrace,
-} from '../creative-intelligence/InteractiveArtifact.js';
+import { buildInteractiveArtifact, type BuildInteractiveArtifactOptions, type InteractiveArtifactTrace, } from '../creative-intelligence/InteractiveArtifact.js';
 import { compileMusicCreativeThesis, generateMusic } from '../music/generateMusic.js';
 import type { MusicSoundEvidence } from '../music/MusicSoundArtifact.js';
-import {
-  GenerationAttemptLedger,
-  type GenerationFailureProjection,
-} from '../runtime-core/generationAttemptSink.js';
+import { GenerationAttemptLedger, type GenerationFailureProjection, } from '../runtime-core/generationAttemptSink.js';
 import type { GenerationAttemptTelemetryContext } from '../telemetry/generationAttemptEvent.js';
 import { answerJson } from '../llm/ModelOutput.js';
 import { inlineVendorAssets } from '../utils/vendorAssets.js';
 import type { HybridPlan } from './hybrid/HybridPlan.js';
 import type { HybridProjectBuild } from './hybrid/HybridProject.js';
 import type { HybridGenerationEvidence } from './hybrid/HybridGeneration.js';
-
 export interface CompositionGenerationContext {
   runId: string;
   candidateId: string;
   ledger: GenerationAttemptLedger;
-  /** #716 supplies this host-signed binding after its API lands. */
   executorReservationDigest?: string;
   campaignFundingReservationDigest?: string;
   readonly primaryAttemptIds?: Readonly<Record<string, string>>;
   readonly recoveryAttemptIds?: Readonly<Record<string, string>>;
-  /** Host-owned campaign boundary for one graph-node provider attempt. */
-  readonly runProviderStage?: <T>(
-    input: { readonly nodeId: string; readonly attempt: number },
-    operation: () => Promise<T>,
-  ) => Promise<T>;
+  readonly runProviderStage?: <T>(input: { readonly nodeId: string; readonly attempt: number }, operation: () => Promise<T>,) => Promise<T>;
 }
-
-/** One requested layer in a composition. */
-export interface CompositionLayerSpec {
-  /** Creative domain for this layer. */
-  domain: DomainType;
-  /** Prompt describing what this layer should be. */
-  prompt: string;
-  /** Pre-existing code for this layer. When set, the layer is used AS-IS and not
-   *  regenerated — this is how an existing work is kept as the base while new
-   *  layers are generated on top of it. */
-  code?: string;
-  /** CSS blend mode used to composite this layer over the ones below it. */
-  blendMode?: BlendMode;
-  /** Layer opacity, 0..1. */
-  opacity?: number;
-}
-
-/** A full composition request. */
+export interface CompositionLayerSpec { domain: DomainType; prompt: string; code?: string; blendMode?: BlendMode; opacity?: number; }
 export interface CompositionSpec {
   title?: string;
-  /** CSS background for the stage behind all layers. */
   background?: string;
-  /** Canonical thesis compiled by CreativeRunCoordinator. */
   creativeThesis?: CreativeThesis;
-  /** Provider-attempt cap compiled from a CompositionGraph budget. */
   maxProviderCalls?: number;
-  /** Planned graph semantics retained through Studio/CLI lowering. */
   executionPlan?: CompositionGraphExecutionPlan;
-  /** Required deterministic runtime operations for advanced graph semantics. */
   executionContext?: GraphExecutionOptions;
-  /** Deterministic no-browser lanes may explicitly suppress measured rendering. */
   renderGate?: boolean;
   signal?: AbortSignal;
-  /** Coordinator-owned durable telemetry and graph-wide recovery authority. */
   generationContext?: CompositionGenerationContext;
   layers: CompositionLayerSpec[];
 }
-
 export interface ComposedLayer {
   domain: DomainType;
   prompt: string;
   blendMode: BlendMode;
   opacity: number;
   codeLength: number;
-  /** The layer's generated source (improvement loops carry it into the next loop; kept layers reuse it byte-for-byte). */
   code?: string;
-  /** True if a generator produced code; false if the layer failed to generate. */
   generated: boolean;
   error?: string;
-  /** True if a FOREGROUND layer painted an opaque full-canvas background (seam risk; contract violation). */
   opaqueBackground?: boolean;
-  /** True when the seam guard ACTED on an opaqueBackground foreground layer
-   *  (forced its blend to a brightening mode so its opaque band no longer
-   *  hard-occludes the layers beneath). */
   seamGuarded?: boolean;
-  /** Standalone runtime artifact used by layer-plan export and targeted regeneration. */
   artifactHtml?: string;
   audioEvidence?: MusicSoundEvidence;
 }
-
 export interface CompositionResult {
   html: string;
-  /** Set by the hybrid path (SINTER_HYBRID_LAYERS=1): what S1NTR chose, and why. */
   hybridPlan?: HybridPlan;
-  /** Set with hybridPlan: the composition organs' record (engine project, masks, beat animations). */
   hybridBuild?: HybridProjectBuild;
-  /** Set with hybridPlan: how the layers were generated (LayerSequencer.generateLayers, evidence for the manifest). */
   hybridGeneration?: HybridGenerationEvidence;
   title: string;
   background: string;
   layers: ComposedLayer[];
-  /** Layers that generated successfully. */
   successCount: number;
-  /** Measured-frame gate report (washout/crush detection + blend remediation).
-   *  Absent when the gate is disabled or no visual layer generated. */
   renderGate?: CompositeGateReport;
   creativeThesis?: CreativeThesis;
   creativeEvidence?: {
     rationale: string;
     selectedRows: readonly string[];
-    /** Declared form/typography design targets drawn from the thesis plan.
-     *  NOT measured at runtime — kept distinct from `gateEvidence.measured`. */
     declaredTargets: readonly { rowId: string; metric: string; target: string }[];
-    /** Observed whole-frame render-gate evidence and blend-mode remediation.
-     *  Distinct from `declaredTargets`: the gate measures overall luminance,
-     *  not the per-row scale/spacing/contrast targets. Undefined when the
-     *  gate was skipped (e.g. Puppeteer unavailable) or no visual layer ran. */
-    gateEvidence?: {
-      measured: { meanLuminance: number; brightnessStd: number; verdict: string };
-      /** Honest blend-remediation accounting. `attempts` is 1 if a retry was
-       *  tried, 0 otherwise (a measurement is NOT a revision attempt). */
-      remediation: { maxAttempts: 1; attempts: number; applied: boolean };
-    };
+    gateEvidence?: { measured: { meanLuminance: number; brightnessStd: number; verdict: string }; remediation: { maxAttempts: 1; attempts: number; applied: boolean }; };
   };
   graphExecution?: GraphExecutionReceipt;
   audioEvidence?: readonly MusicSoundEvidence[];
-  /** Canonical projection returned unchanged to CLI and Studio callers. */
   failureProjection?: GenerationFailureProjection;
 }
-
-export type GeneratedLayerResult = {
-  spec: CompositionLayerSpec;
-  code: string;
-  generated: boolean;
-  error?: string;
-  opaqueBackground?: boolean;
-  seamGuarded?: boolean;
-  audioEvidence?: MusicSoundEvidence;
-};
-
-/** Domains that produce audio rather than a visual — they need a start gesture. */
+export type GeneratedLayerResult = { spec: CompositionLayerSpec; code: string; generated: boolean; error?: string; opaqueBackground?: boolean; seamGuarded?: boolean; audioEvidence?: MusicSoundEvidence; };
 const AUDIO_DOMAINS = new Set<DomainType>(['tone', 'strudel', 'music']);
-
-/** Keywords that signal the brief wants a deterministic audio layer. */
-const AUDIO_BRIEF_KEYWORDS = [
-  'music', 'sound', 'audio', 'tone', 'strudel', 'beat', 'rhythm', 'melody',
-  'harmony', 'chord', 'synth', 'drone', 'drum', 'percussion', 'bass', 'tempo',
-  'sonic', 'oscillator', 'midi', 'lo-fi', 'ambient sound',
-];
-
+const AUDIO_BRIEF_KEYWORDS = [ 'music', 'sound', 'audio', 'tone', 'strudel', 'beat', 'rhythm', 'melody', 'harmony', 'chord', 'synth', 'drone', 'drum', 'percussion', 'bass', 'tempo', 'sonic', 'oscillator', 'midi', 'lo-fi', 'ambient sound', ];
 function briefInvitesAudio(prompt: string): boolean {
   const lower = prompt.toLowerCase();
   return AUDIO_BRIEF_KEYWORDS.some((keyword) => lower.includes(keyword));
 }
-
 const layerStateBridge = (sourceIndex: number): string => `<script>(function(){
 window.sinterCompositionState={time:0,sequence:0,pointer:{x:.5,y:.5,down:false}};
 window.sinterCausalInput=0;window.sinterSignal={beat:0,beats:0};window.sinterControl={};window.__sinterErrors=[];
@@ -219,7 +100,7 @@ if(e.source===parent&&e.data&&e.data.type==='sinter:causal'&&Number.isFinite(e.d
 e.data.value>=0&&e.data.value<=1){window.sinterCausalInput=e.data.value;
 document.documentElement.style.setProperty('--sinter-causal-input',String(e.data.value));
 document.querySelectorAll('audio').forEach(function(a){a.volume=e.data.value});
-try{if(window.Tone&&window.Tone.getDestination)window.Tone.getDestination().volume.value=-18*(1-e.data.value)}catch(_){}
+try{if(window.Tone&&window.Tone.getDestination)window.Tone.getDestination().volume.value=-18*(1-e.data.value)}catch (err) { console.debug('[sinter] best-effort step failed (src/composition/CompositionOrchestrator.ts):', err); }
 dispatchEvent(new CustomEvent('sinter:causal',{detail:e.data}));return}
 if(e.source!==parent||!e.data||e.data.type!=='sinter:state'||!s||Object.keys(s).length!==3||
 !Number.isFinite(s.time)||s.time<0||!Number.isInteger(s.sequence)||s.sequence<0||
@@ -231,43 +112,49 @@ parent.postMessage({type:'sinter:causal-output',layerIndex:${sourceIndex},value:
 ['pointermove','pointerdown','pointerup'].forEach(function(t){addEventListener(t,function(e){
 parent.postMessage({type:'sinter:input',inputType:t,x:e.clientX/Math.max(1,innerWidth),
 y:e.clientY/Math.max(1,innerHeight)},'*')},{passive:true})})})();</script>`;
-
-/** Map a composition DomainType to its generator-registry entry name. */
-const DOMAIN_TO_ENTRY: Record<string, string> = {
-  p5: 'p5',
-  three: 'three',
-  shader: 'shader',
-  tone: 'tone',
-  music: 'tone',
-  strudel: 'strudel',
-  hydra: 'hydra',
-  ascii: 'ascii',
-  html: 'html',
-  glsl: 'shader',
-  svg: 'svg',
-  kinetic: 'kinetic',
-  nbe: 'nbe',
-  custom: 'custom',
+const DOMAIN_TO_ENTRY: Record<string, string> = { p5: 'p5', three: 'three', shader: 'shader', tone: 'tone', music: 'tone', strudel: 'strudel', hydra: 'hydra', ascii: 'ascii', html: 'html', glsl: 'shader', svg: 'svg', kinetic: 'kinetic', nbe: 'nbe', freeform: 'custom', custom: 'custom', };
+export class ComposeSpecError extends Error {
+  constructor(message: string) {
+    super(`Invalid compose spec: ${message}`);
+    this.name = 'ComposeSpecError';
+  }
+}
+const describe = (value: unknown): string => {
+  if (value === null) return 'null';
+  if (Array.isArray(value)) return 'an array';
+  const type = typeof value;
+  return type === 'undefined' ? 'undefined' : `${/^[aeiou]/.test(type) ? 'an' : 'a'} ${type}`;
 };
-
-/** Map a composition DomainType to the HTMLWrapper Domain. */
-const DOMAIN_TO_WRAP: Record<string, WrapDomain> = {
-  p5: 'p5',
-  three: 'three',
-  shader: 'shader',
-  tone: 'tone',
-  music: 'tone',
-  strudel: 'strudel',
-  hydra: 'hydra',
-  ascii: 'ascii',
-  html: 'html',
-  glsl: 'shader',
-  svg: 'svg',
-  kinetic: 'html',
-  nbe: 'html',
-  custom: 'custom',
-};
-
+export function assertLegacyComposeSpec(spec: unknown): void {
+  if (spec === null || typeof spec !== 'object' || Array.isArray(spec)) {
+    throw new ComposeSpecError(`the spec must be an object, not ${describe(spec)}`);
+  }
+  if (Array.isArray((spec as { nodes?: unknown }).nodes)) return;
+  const { layers } = spec as { layers?: unknown };
+  if (!Array.isArray(layers) || layers.length === 0) {
+    throw new ComposeSpecError(`layers: expected a non-empty array of layers, not ${describe(layers)}`);
+  }
+  layers.forEach((layer: unknown, i: number) => {
+    if (layer === null || typeof layer !== 'object' || Array.isArray(layer)) {
+      throw new ComposeSpecError(`layers[${i}]: expected an object, not ${describe(layer)}`);
+    }
+    const { domain, code, prompt } = layer as { domain?: unknown; code?: unknown; prompt?: unknown };
+    if (typeof domain !== 'string' || !Object.hasOwn(DOMAIN_TO_ENTRY, domain)) {
+      throw new ComposeSpecError(`layers[${i}].domain: ${JSON.stringify(domain) ?? describe(domain)} is not a known layer domain `
+        + `(${Object.keys(DOMAIN_TO_ENTRY).join(', ')})`);
+    }
+    if (code !== undefined && typeof code !== 'string') {
+      throw new ComposeSpecError(`layers[${i}].code: expected a string, not ${describe(code)}`);
+    }
+    if (prompt !== undefined && typeof prompt !== 'string') {
+      throw new ComposeSpecError(`layers[${i}].prompt: expected a string, not ${describe(prompt)}`);
+    }
+    if (!(typeof code === 'string' && code.trim()) && !(typeof prompt === 'string' && prompt.trim())) {
+      throw new ComposeSpecError(`layers[${i}]: needs a prompt or code`);
+    }
+  });
+}
+const DOMAIN_TO_WRAP: Record<string, WrapDomain> = { p5: 'p5', three: 'three', shader: 'shader', tone: 'tone', music: 'tone', strudel: 'strudel', hydra: 'hydra', ascii: 'ascii', html: 'html', glsl: 'shader', svg: 'svg', kinetic: 'html', nbe: 'html', freeform: 'freeform', custom: 'custom', };
 function createProviderCallGuard(maxProviderCalls?: number): (() => void) | undefined {
   if (maxProviderCalls === undefined) return undefined;
   let providerCalls = 0;
@@ -278,14 +165,11 @@ function createProviderCallGuard(maxProviderCalls?: number): (() => void) | unde
     providerCalls += 1;
   };
 }
-
 function assertMaterializedControl(control: CompositionGraphControl): void {
-  if (control.from.port !== 'causal-output' || control.from.type !== 'number'
-    || control.to.port !== 'causal-input' || control.to.type !== 'number') {
+  if (control.from.port !== 'causal-output' || control.from.type !== 'number' || control.to.port !== 'causal-input' || control.to.type !== 'number') {
     throw new Error(`Composition control ${control.id} is not supported by the production runtime`);
   }
 }
-
 function preflightMusicLayer(layer: CompositionLayerSpec): void {
   if (!AUDIO_DOMAINS.has(layer.domain) && layer.domain !== 'music') return;
   try {
@@ -294,7 +178,6 @@ function preflightMusicLayer(layer: CompositionLayerSpec): void {
     throw new Error(`Unsupported music/sound layer prompt for ${layer.domain}`);
   }
 }
-
 function compositionThesis(spec: CompositionSpec): CreativeThesis | undefined {
   const hasDeterministicMusic = spec.layers.some((layer) => AUDIO_DOMAINS.has(layer.domain));
   if (!hasDeterministicMusic) {
@@ -305,81 +188,44 @@ function compositionThesis(spec: CompositionSpec): CreativeThesis | undefined {
     [spec.title, ...spec.layers.map((layer) => `${layer.domain}: ${layer.prompt}`)].filter(Boolean).join('\n'),
   );
   const identity = creativeThesisIdentity(validateCreativeThesis(thesis));
-  if (!(MUSIC_SOUND_SUPPORTED_CONTRACT_IDS as readonly string[]).includes(identity.principleId)) {
-    throw new Error('Composition Creative Thesis is incompatible with deterministic music/sound evidence');
-  }
+  if (!(MUSIC_SOUND_SUPPORTED_CONTRACT_IDS as readonly string[]).includes(identity.principleId)) { throw new Error('Composition Creative Thesis is incompatible with deterministic music/sound evidence'); }
   return thesis;
 }
-
 export class CompositionOrchestrator {
-  /** Production seam for deterministic interaction/accessibility compositions. */
   static composeInteractiveArtifact(
-    creativeThesis: CreativeThesis,
-    options: BuildInteractiveArtifactOptions,
-  ): { readonly html: string; readonly trace: InteractiveArtifactTrace } {
-    return buildInteractiveArtifact(creativeThesis, options);
-  }
-
-  /**
-   * Generate every layer and assemble a standalone layered HTML document.
-   * Layers are generated concurrently; failures degrade gracefully (the layer
-   * is dropped from the stack but recorded in the result).
-   */
-  static async compose(spec: CompositionSpec): Promise<CompositionResult> {
-    return this.composeInternal(spec);
-  }
-
+    creativeThesis: CreativeThesis, options: BuildInteractiveArtifactOptions,
+  ): { readonly html: string; readonly trace: InteractiveArtifactTrace } { return buildInteractiveArtifact(creativeThesis, options); }
+  static async compose(spec: CompositionSpec): Promise<CompositionResult> { return this.composeInternal(spec); }
   static async executeDeterministic(
     spec: Omit<CompositionSpec, 'maxProviderCalls' | 'renderGate'>,
-  ): Promise<CompositionResult> {
-    return this.composeInternal({ ...spec, maxProviderCalls: 0, renderGate: false });
-  }
-
+  ): Promise<CompositionResult> { return this.composeInternal({ ...spec, maxProviderCalls: 0, renderGate: false }); }
   private static async composeInternal(spec: CompositionSpec): Promise<CompositionResult> {
-    if (!spec.layers || spec.layers.length === 0) {
-      throw new Error('CompositionOrchestrator: spec must contain at least one layer');
-    }
-    if (spec.generationContext?.runProviderStage && !spec.executionPlan) {
-      throw new Error('CompositionOrchestrator: governed provider stages require an execution plan');
-    }
+    if (!spec.layers || spec.layers.length === 0) { throw new Error('CompositionOrchestrator: spec must contain at least one layer'); }
+    if (spec.generationContext?.runProviderStage && !spec.executionPlan) { throw new Error('CompositionOrchestrator: governed provider stages require an execution plan'); }
     const creativeThesis = compositionThesis(spec);
     for (const layer of spec.layers) preflightMusicLayer(layer);
     await registerAllGenerators();
-
     const title = spec.title ?? 'Sinter Composition';
     const background = spec.background ?? '#000';
     const compositionBrief = buildCompositionBrief(spec.layers);
-    // The graph budget counts logical nodes. Only the host-governed stage
-    // runner may admit a separately signed recovery provider call.
     const guardedProviderCalls = spec.maxProviderCalls === undefined
       ? undefined
-      : spec.generationContext?.runProviderStage
-        ? spec.maxProviderCalls * (spec.executionPlan?.retry.maxAttempts ?? 1)
-        : spec.maxProviderCalls;
+      : spec.generationContext?.runProviderStage ? spec.maxProviderCalls * (spec.executionPlan?.retry.maxAttempts ?? 1) : spec.maxProviderCalls;
     const providerCallGuard = createProviderCallGuard(guardedProviderCalls);
     let graphExecution: GraphExecutionReceipt | undefined;
     const results = spec.executionPlan
       ? await this.generatePlannedLayers({ ...spec, creativeThesis }, compositionBrief, providerCallGuard, (receipt) => { graphExecution = receipt; })
-      : await Promise.all(spec.layers.map((layer, index) =>
-        this.generateLayer(layer, index, spec.background, compositionBrief, creativeThesis, providerCallGuard, undefined, spec.generationContext)));
-
-    const html = await this.assemble(title, background, results, results.map(r => r.code), creativeThesis,
-      spec.executionPlan);
-
-    // Measured-frame gate: what is actually ON SCREEN decides, not the spec.
-    // Washed-out or crushed frames get one blend-demoted re-assembly (same
-    // generated art, safer compositing); the better-measuring variant wins.
+      : await Promise.all(spec.layers.map((layer, index) => this.generateLayer(layer, index, spec.background, compositionBrief, creativeThesis, providerCallGuard, undefined, spec.generationContext, undefined, spec.maxProviderCalls === 0)));
+    const html = await this.assemble(title, background, results, results.map(r => r.code), creativeThesis, spec.executionPlan);
     let finalHtml = html;
     let renderGate: CompositeGateReport | undefined;
     const hasVisualLayer = results.some(r => r.generated && r.code && !AUDIO_DOMAINS.has(r.spec.domain));
     if (spec.renderGate !== false && gateEnabled() && hasVisualLayer) {
-      const gated = await this.runRenderGate(title, background, results, html, creativeThesis,
-        spec.executionPlan);
+      const gated = await this.runRenderGate(title, background, results, html, creativeThesis, spec.executionPlan);
       finalHtml = gated.html;
       renderGate = gated.report;
     }
     finalHtml = this.embedGraphEvidence(finalHtml, spec.executionPlan, graphExecution);
-
     const layers: ComposedLayer[] = await Promise.all(results.map(async (r, index) => ({
       domain: r.spec.domain,
       prompt: r.spec.prompt,
@@ -401,20 +247,12 @@ export class CompositionOrchestrator {
       declaredTargets: plan.declaredTargets,
       gateEvidence: renderGate?.measure ? {
         measured: { meanLuminance: renderGate.measure.meanLuminance, brightnessStd: renderGate.measure.brightnessStd ?? 0, verdict: renderGate.verdict as string },
-        // Honest accounting: one remediation attempt if a retry was tried,
-        // independent of whether the original measurement recorded a non-ok
-        // verdict. A measurement alone is NOT a revision attempt.
         remediation: { maxAttempts: 1 as const, attempts: renderGate.remediation ? 1 : 0, applied: renderGate.remediation?.applied === true },
       } : undefined,
     } : undefined;
-
     const failureProjection = spec.generationContext
-      ? await spec.generationContext.ledger.failureProjection(
-        spec.generationContext.runId,
-        spec.generationContext.candidateId,
-      )
+      ? await spec.generationContext.ledger.failureProjection(spec.generationContext.runId, spec.generationContext.candidateId,)
       : undefined;
-
     return {
       html: finalHtml,
       title,
@@ -429,12 +267,8 @@ export class CompositionOrchestrator {
       failureProjection,
     };
   }
-
   private static async generatePlannedLayers(
-    spec: CompositionSpec,
-    compositionBrief: string,
-    providerCallGuard: (() => void) | undefined,
-    onReceipt: (receipt: GraphExecutionReceipt) => void,
+    spec: CompositionSpec, compositionBrief: string, providerCallGuard: (() => void) | undefined, onReceipt: (receipt: GraphExecutionReceipt) => void,
   ): Promise<GeneratedLayerResult[]> {
     const results: Array<GeneratedLayerResult | undefined> = new Array(spec.layers.length);
     const attempts = new Map<string, GenerationAttemptTelemetryContext>();
@@ -442,8 +276,7 @@ export class CompositionOrchestrator {
       for (const control of spec.executionPlan?.controls ?? []) assertMaterializedControl(control);
     }
     const executionContext = spec.executionPlan?.controls.length
-      ? { ...spec.executionContext,
-          onControl: spec.executionContext?.onControl ?? (() => {}) }
+      ? { ...spec.executionContext, onControl: spec.executionContext?.onControl ?? (() => {}) }
       : spec.executionContext;
     const execution = await executeCompositionGraph(spec.executionPlan!, async (node, context) => {
       const existingAttemptTelemetry = attempts.get(node.id);
@@ -457,17 +290,13 @@ export class CompositionOrchestrator {
           attemptId: spec.generationContext.primaryAttemptIds?.[node.id],
         })
         : undefined);
-      if (!existingAttemptTelemetry && attemptTelemetry) {
-        attempts.set(node.id, attemptTelemetry);
-      }
+      if (!existingAttemptTelemetry && attemptTelemetry) { attempts.set(node.id, attemptTelemetry); }
       const generate = () => this.generateLayer(
         node.layer, node.sourceIndex, spec.background, compositionBrief, spec.creativeThesis,
-        providerCallGuard, context.signal, spec.generationContext, attemptTelemetry,
+        providerCallGuard, context.signal, spec.generationContext, attemptTelemetry, spec.maxProviderCalls === 0,
       );
       const result = spec.generationContext?.runProviderStage
-        ? await spec.generationContext.runProviderStage(
-            { nodeId: node.id, attempt: context.attempt }, generate,
-          )
+        ? await spec.generationContext.runProviderStage({ nodeId: node.id, attempt: context.attempt }, generate,)
         : await generate();
       results[node.sourceIndex] = result;
       if (!result.generated) throw new Error(result.error ?? `Layer ${node.id} failed`);
@@ -491,17 +320,10 @@ export class CompositionOrchestrator {
       } : undefined,
     });
     onReceipt(execution);
-    // Array#map skips holes. Graph cancellation can leave source-index slots
-    // sparse, so materialize every slot before downstream assembly.
-    return Array.from(results, (result, index) => result ?? {
-      spec: spec.layers[index], code: '', generated: false, error: 'Composition graph execution cancelled',
-    });
+    return Array.from(results, (result, index) => result ?? { spec: spec.layers[index], code: '', generated: false, error: 'Composition graph execution cancelled', });
   }
-
   private static embedGraphEvidence(
-    html: string,
-    plan?: CompositionGraphExecutionPlan,
-    receipt?: GraphExecutionReceipt,
+    html: string, plan?: CompositionGraphExecutionPlan, receipt?: GraphExecutionReceipt,
   ): string {
     if (!plan || !receipt) return html;
     const payload = JSON.stringify({ schema: 'sinter.composition-graph', schemaVersion: '2.0',
@@ -511,13 +333,6 @@ export class CompositionOrchestrator {
       bridges: plan.bridges, receipt }).replace(/</g, '\\u003c');
     return html.replace('</body>', `<script id="sinter-graph-evidence" type="application/json">${payload}</script>\n</body>`);
   }
-
-  /**
-   * Render-measure the assembled composite; on a washout/too-dark verdict,
-   * demote the offending non-base blend modes to 'normal' (at reduced
-   * opacity), re-assemble, and keep whichever frame measures better. Never
-   * throws — a gate failure degrades to the unmeasured composite.
-   */
   private static async runRenderGate(
     title: string,
     background: string,
@@ -530,86 +345,51 @@ export class CompositionOrchestrator {
       const measure = await measureCompositeHtml(html);
       const verdict = verdictFromMeasure(measure);
       if (verdict === 'ok') return { report: { verdict, measure }, html };
-
       const blendModes = results.map(r => (r.generated ? (r.spec.blendMode ?? 'normal') : 'normal'));
       const demote = layersToDemote(verdict, blendModes);
       if (demote.length === 0) {
         Logger.warn('CompositionOrchestrator', `[render-gate] ${verdict} frame (mean lum ${measure.meanLuminance.toFixed(2)}) but no demotable blend layer — keeping as-is`);
         return { report: { verdict, measure }, html };
       }
-
-      const demoted = results.map((r, i) => (demote.includes(i)
-        ? { ...r, spec: { ...r.spec, blendMode: 'normal' as BlendMode, opacity: (r.spec.opacity ?? 1) * DEMOTED_OPACITY_FACTOR } }
-        : r));
-      const retryHtml = await this.assemble(title, background, demoted, demoted.map(r => r.code),
-        creativeThesis, executionPlan);
+      const demoted = results.map((r, i) => (demote.includes(i) ? { ...r, spec: { ...r.spec, blendMode: 'normal' as BlendMode, opacity: (r.spec.opacity ?? 1) * DEMOTED_OPACITY_FACTOR } } : r));
+      const retryHtml = await this.assemble(title, background, demoted, demoted.map(r => r.code), creativeThesis, executionPlan);
       const measureAfter = await measureCompositeHtml(retryHtml);
       const verdictAfter = verdictFromMeasure(measureAfter);
-      // A muddy frame is already mid-luminance, so distance-from-0.5 cannot
-      // judge the retry — the spread (brightnessStd) is what mud lacks.
       const applied = verdictAfter === 'ok'
         || (verdict === 'muddy'
           ? (measureAfter.brightnessStd ?? 0) > (measure.brightnessStd ?? 0)
           : Math.abs(measureAfter.meanLuminance - 0.5) < Math.abs(measure.meanLuminance - 0.5));
       Logger.info('CompositionOrchestrator', `[render-gate] ${verdict} (lum ${measure.meanLuminance.toFixed(2)}, std ${(measure.brightnessStd ?? 0).toFixed(1)}) → demoted layers [${demote.join(',')}] → ${verdictAfter} (lum ${measureAfter.meanLuminance.toFixed(2)}, std ${(measureAfter.brightnessStd ?? 0).toFixed(1)}); ${applied ? 'kept demoted variant' : 'kept original'}`);
-      return {
-        report: { verdict, measure, remediation: { demotedLayers: demote, verdictAfter, measureAfter, applied } },
-        html: applied ? retryHtml : html,
-      };
+      return { report: { verdict, measure, remediation: { demotedLayers: demote, verdictAfter, measureAfter, applied } }, html: applied ? retryHtml : html, };
     } catch (error) {
+      if (error instanceof Error && (error as { code?: unknown }).code === 'COMPOSITE_RENDER_TIMEOUT') {
+        const frame = results.flatMap((r, i) => (r.generated && r.code && !AUDIO_DOMAINS.has(r.spec.domain) ? [`layer ${i} (${r.spec.domain})`] : []))
+          .join(', ') || 'no layer';
+        throw new CompositeRenderTimeoutError((error as CompositeRenderTimeoutError).timeoutMs, frame);
+      }
       const message = error instanceof Error && error.message ? error.message : String(error);
       Logger.warn('CompositionOrchestrator', `[render-gate] unavailable: ${message}`);
-      // Never synthesize a passing verdict: consumers score 'ok' as 1 with a
-      // clean admission. An unmeasured frame is 'unavailable', not quality.
       return { report: { verdict: 'unavailable', skipped: message }, html };
     }
   }
-
-  /**
-   * Compose from a single natural-language idea: an LLM decomposes it into a
-   * layer spec (which domains, what each layer is, blend modes), then the layers
-   * are generated and assembled. This is the conversational entry to the
-   * "combine outputs" capability.
-   */
   static async composeFromPrompt(prompt: string, llm?: LLMClient): Promise<CompositionResult> {
     const spec = await this.decomposePrompt(prompt, llm);
     return this.compose(spec);
   }
-
-  /**
-   * Generate ONE layer through the same governed path compose() uses (generator registry, provider
-   * call ledger, seam guard, deterministic music), returning the code and the seam-guarded spec.
-   * LayerSequencer.generateLayers drives this per layer for the layered build; vendor inlining
-   * happens when the generated code is assembled and wrapped.
-   */
   static async generateGovernedLayer(
     spec: CompositionLayerSpec,
     index: number,
-    context: {
-      layers: readonly CompositionLayerSpec[];
-      background?: string;
-      creativeThesis?: CreativeThesis;
-      generationContext?: CompositionGenerationContext;
-      signal?: AbortSignal;
-    },
+    context: { layers: readonly CompositionLayerSpec[]; background?: string; creativeThesis?: CreativeThesis; generationContext?: CompositionGenerationContext; signal?: AbortSignal; },
   ): Promise<GeneratedLayerResult> {
     preflightMusicLayer(spec);
     await registerAllGenerators();
-    return this.generateLayer(spec, index, context.background, buildCompositionBrief([...context.layers]),
-      context.creativeThesis, undefined, context.signal, context.generationContext);
+    return this.generateLayer(spec, index, context.background, buildCompositionBrief([...context.layers]), context.creativeThesis, undefined, context.signal, context.generationContext);
   }
-
-  /** Generate one source-indexed layer without touching any sibling. */
   static async regenerateLayer(
-    spec: CompositionLayerSpec,
-    sourceIndex: number,
-    stageBackground?: string,
-    creativeThesis?: CreativeThesis,
+    spec: CompositionLayerSpec, sourceIndex: number, stageBackground?: string, creativeThesis?: CreativeThesis,
   ): Promise<ComposedLayer> {
     preflightMusicLayer(spec);
-    const executionThesis = AUDIO_DOMAINS.has(spec.domain)
-      ? compositionThesis({ creativeThesis, layers: [spec] })
-      : creativeThesis;
+    const executionThesis = AUDIO_DOMAINS.has(spec.domain) ? compositionThesis({ creativeThesis, layers: [spec] }) : creativeThesis;
     if (executionThesis) validateCreativeThesis(executionThesis);
     await registerAllGenerators();
     const result = await this.generateLayer(spec, sourceIndex, stageBackground, undefined, executionThesis);
@@ -624,26 +404,14 @@ export class CompositionOrchestrator {
       opaqueBackground: result.opaqueBackground,
       seamGuarded: result.seamGuarded,
       audioEvidence: result.audioEvidence,
-      artifactHtml: result.generated
-        ? await this.wrapLayer(result.spec, result.code, sourceIndex, executionThesis)
-        : undefined,
+      artifactHtml: result.generated ? await this.wrapLayer(result.spec, result.code, sourceIndex, executionThesis) : undefined,
     };
   }
-
-  /** Use an LLM to turn a free-form idea into a validated CompositionSpec. */
   static async decomposePrompt(prompt: string, llm?: LLMClient): Promise<CompositionSpec> {
     const client = llm ?? new LLMClient({ role: 'studio' });
-    // Only invite an audio layer when the brief itself signals audio intent.
-    // Models like GLM-5.2 reliably emit tone/strudel when invited, which then
-    // fails compositionThesis because visual briefs compile to principleIds
-    // outside MUSIC_SOUND_SUPPORTED_CONTRACT_IDS (#865).
     const invitesAudio = briefInvitesAudio(prompt);
-    const domains = invitesAudio
-      ? '"shader","three","p5","hydra","ascii","html","tone","strudel"'
-      : '"shader","three","p5","hydra","ascii","html"';
-    const audioLayerHint = invitesAudio
-      ? ', and an optional audio layer (tone/strudel) last'
-      : '';
+    const domains = invitesAudio ? '"shader","three","p5","hydra","ascii","html","tone","strudel"' : '"shader","three","p5","hydra","ascii","html"';
+    const audioLayerHint = invitesAudio ? ', and an optional audio layer (tone/strudel) last' : '';
     const system =
       'You are a composition planner for a creative-coding studio. Break a creative idea ' +
       'into the layers needed to stack into one piece. Reply with ONLY strict JSON ' +
@@ -665,8 +433,6 @@ export class CompositionOrchestrator {
       'composite out to white.';
     const res = await client.generate(system, `Idea: ${prompt}`);
     const spec = this.parseSpec(res.code ?? '', prompt);
-    // Cap cumulative brightening so multiple stacked screen/lighten layers don't wash
-    // the composite out to white (#619 caveat). Excess bright layers have opacity capped.
     if (exceedsWashoutBudget(spec.layers)) {
       const before = spec.layers.map((l) => l.opacity);
       spec.layers = capLayerBrightness(spec.layers);
@@ -676,17 +442,8 @@ export class CompositionOrchestrator {
     Logger.info('CompositionOrchestrator', `Decomposed prompt into ${spec.layers.length} layers: ${spec.layers.map(l => l.domain).join(', ')}`);
     return spec;
   }
-
-  /**
-   * Parse and sanitize an LLM decomposition into a valid CompositionSpec.
-   * Tolerant of markdown fences; clamps opacity, validates domains/blend modes,
-   * and falls back to a single p5 layer if nothing usable is found.
-   */
   static parseSpec(raw: string, originalPrompt: string): CompositionSpec {
     const validDomains = new Set<DomainType>(Object.keys(DOMAIN_TO_ENTRY) as DomainType[]);
-    // The full BlendMode union — 'difference'/'exclusion' are valid CSS mix-blend
-    // modes (supported by blendModes.ts + the BlendBudget table) and must NOT be
-    // silently dropped to 'normal'; dropping them loses a deliberate creative choice.
     const validBlends = new Set<BlendMode>(['normal', 'screen', 'multiply', 'overlay', 'lighten', 'darken', 'difference', 'exclusion']);
     let parsed: unknown;
     try {
@@ -694,9 +451,7 @@ export class CompositionOrchestrator {
       const start = json.indexOf('{');
       const end = json.lastIndexOf('}');
       parsed = JSON.parse(start >= 0 && end > start ? json.slice(start, end + 1) : json);
-    } catch {
-      parsed = null;
-    }
+    } catch { parsed = null; }
     const obj = (parsed && typeof parsed === 'object') ? parsed as Record<string, unknown> : {};
     const rawLayers = Array.isArray(obj.layers) ? obj.layers : [];
     const layers: CompositionLayerSpec[] = [];
@@ -714,17 +469,13 @@ export class CompositionOrchestrator {
         opacity: Number.isFinite(opacityNum) ? Math.min(1, Math.max(0, opacityNum)) : 1,
       });
     }
-    if (layers.length === 0) {
-      // Decomposition failed — degrade to a single sketch of the whole idea.
-      layers.push({ domain: 'p5', prompt: originalPrompt, blendMode: 'normal', opacity: 1 });
-    }
+    if (layers.length === 0) { layers.push({ domain: 'p5', prompt: originalPrompt, blendMode: 'normal', opacity: 1 }); }
     return {
       title: typeof obj.title === 'string' && obj.title.trim() ? obj.title.trim() : 'Sinter Composition',
       background: typeof obj.background === 'string' && obj.background.trim() ? obj.background.trim() : '#05070f',
       layers,
     };
   }
-
   private static async generateLayer(
     spec: CompositionLayerSpec,
     index: number,
@@ -735,7 +486,13 @@ export class CompositionOrchestrator {
     signal?: AbortSignal,
     generationContext?: CompositionGenerationContext,
     suppliedAttempt?: GenerationAttemptTelemetryContext,
+    preferGovernedAudio = false,
   ): Promise<GeneratedLayerResult> {
+    const forceGovernedAudio = AUDIO_DOMAINS.has(spec.domain) && !generationContext?.runProviderStage && preferGovernedAudio;
+    if (spec.code && spec.code.trim() && !forceGovernedAudio) {
+      const opaqueBackground = index > 0 && paintsOpaqueBackground(spec.code, spec.domain);
+      return { spec, code: spec.code, generated: true, opaqueBackground };
+    }
     if (AUDIO_DOMAINS.has(spec.domain) && !generationContext?.runProviderStage) {
       try {
         if (!creativeThesis) throw new Error('Deterministic music layer requires a canonical composition Creative Thesis');
@@ -752,13 +509,6 @@ export class CompositionOrchestrator {
         Logger.warn('CompositionOrchestrator', `Deterministic music layer ${index} failed: ${message}`);
         return { spec, code: '', generated: false, error: message };
       }
-    }
-    // Pre-existing code stays byte-for-byte unchanged outside a frozen campaign.
-    // Governed audio reaches its registered LLM generator so the required stage
-    // can debit and settle the exact provider allocation.
-    if (spec.code && spec.code.trim()) {
-      const opaqueBackground = index > 0 && paintsOpaqueBackground(spec.code, spec.domain);
-      return { spec, code: spec.code, generated: true, opaqueBackground };
     }
     const entryName = DOMAIN_TO_ENTRY[spec.domain];
     if (!entryName) {
@@ -778,19 +528,10 @@ export class CompositionOrchestrator {
           campaignFundingReservationDigest: generationContext.campaignFundingReservationDigest,
         })
         : undefined);
-      // Base layer (z=1) may paint an opaque full-stage background — anchored to the
-      // spec's declared background when one exists (F18); every foreground layer is
-      // told to render on a transparent canvas so lower layers show through.
       const isBase = index === 0;
       const raw = await withProviderAttemptGuard(
         providerCallGuard,
-        async () => entry.generate(buildLayerPrompt(spec.prompt, {
-          isBase,
-          domain: spec.domain,
-          stageBackground,
-          compositionBrief,
-          creativeThesis,
-        }), {
+        async () => entry.generate(buildLayerPrompt(spec.prompt, { isBase, domain: spec.domain, stageBackground, compositionBrief, creativeThesis, }), {
           signal,
           attemptTelemetry,
           attemptLedger: generationContext?.ledger,
@@ -800,18 +541,10 @@ export class CompositionOrchestrator {
       );
       const code = typeof raw === 'string' ? raw : raw.code;
       Logger.info('CompositionOrchestrator', `Layer ${index} (${spec.domain}) generated ${code.length} chars`);
-      // Deterministic guard: flag a foreground layer that violated the contract.
       const opaqueBackground = !isBase && paintsOpaqueBackground(code, spec.domain);
       let actedSpec = spec;
       let seamGuarded = false;
       if (opaqueBackground) {
-        // ACT on the detected seam (do not just observe): a foreground layer's
-        // opaque full-canvas band hard-occludes everything beneath it under a
-        // 'normal'/'multiply'/'darken'/'overlay' blend, producing the visible
-        // seam. Force a brightening blend ('screen') so the opaque band adds
-        // light instead of occluding — the seam disappears without regenerating
-        // the art. Brightening blends ('screen'/'lighten') already let lower
-        // layers through, so leave those untouched.
         const blend = spec.blendMode ?? 'normal';
         if (blend !== 'screen' && blend !== 'lighten') {
           actedSpec = { ...spec, blendMode: 'screen' };
@@ -828,30 +561,16 @@ export class CompositionOrchestrator {
       return { spec, code: '', generated: false, error: message };
     }
   }
-
   private static async wrapLayer(spec: CompositionLayerSpec, code: string, sourceIndex: number, creativeThesis?: CreativeThesis): Promise<string> {
     const rawHtml = spec.domain === 'music' && /^<!DOCTYPE html>/i.test(code.trim())
       ? code
-      : HTMLWrapper.wrap(code, {
-        domain: DOMAIN_TO_WRAP[spec.domain] ?? 'p5',
-        compositionForeground: sourceIndex > 0 && !AUDIO_DOMAINS.has(spec.domain),
-      });
-    // Each layer ships as a data: URI iframe, where root-absolute /vendor/ script URLs
-    // resolve to nothing, so p5/three/tone/hydra never load and the layer renders
-    // blank in any standalone composition.html. Inline the vendored libraries so the
-    // composite is genuinely self-contained.
-    // Bridge first: vendored library bodies contain literal '</head>' strings that
-    // a later replace would hit instead of the document head.
+      : HTMLWrapper.wrap(code, { domain: DOMAIN_TO_WRAP[spec.domain] ?? 'p5', compositionForeground: sourceIndex > 0 && !AUDIO_DOMAINS.has(spec.domain), });
     const bridged = rawHtml.includes('</head>')
       ? rawHtml.replace('</head>', `${layerStateBridge(sourceIndex)}\n</head>`)
       : `${layerStateBridge(sourceIndex)}\n${rawHtml}`;
-    // Thesis identity BEFORE inlining: the embed rewrites the first <head>/<body> tag it finds, and an
-    // inlined p5 body contains the literal string "<body>" (it would be rewritten, breaking the library).
     const identified = creativeThesis ? embedCreativeThesisIdentity(bridged, creativeThesis) : bridged;
     return inlineVendorAssets(identified);
   }
-
-  /** Build the composite HTML: stacked, blended iframes — one per generated layer. */
   private static async assemble(
     title: string,
     background: string,
@@ -864,7 +583,6 @@ export class CompositionOrchestrator {
     const safeTitle = esc(title);
     const hasAudio = results.some((r) => r.generated && AUDIO_DOMAINS.has(r.spec.domain));
     const frames: string[] = [];
-
     let z = 1;
     for (const [layerIndex, r] of results.entries()) {
       if (!r.generated || !r.code) continue;
@@ -873,7 +591,6 @@ export class CompositionOrchestrator {
       const isAudio = AUDIO_DOMAINS.has(r.spec.domain);
       const layerHtml = await this.wrapLayer(r.spec, r.code, layerIndex, creativeThesis);
       const dataUri = `data:text/html;base64,${Buffer.from(layerHtml, 'utf-8').toString('base64')}`;
-      // Audio layers are invisible but must stay in the DOM to keep playing.
       const visualStyle = isAudio
         ? 'width:1px;height:1px;opacity:0;pointer-events:none;'
         : `width:100%;height:100%;mix-blend-mode:${blend};opacity:${opacity};`;
@@ -884,28 +601,27 @@ export class CompositionOrchestrator {
       );
       z++;
     }
-
+    const activeTheme = resolveActiveHauteAtelierTheme();
+    const audioDomainList = JSON.stringify([...AUDIO_DOMAINS]);
     const startOverlay = hasAudio
-      ? `  <button id="sinter-start" aria-label="Start composition" style="position:fixed;inset:0;z-index:9999;border:0;background:rgba(0,0,0,0.55);color:#fff;font:600 18px system-ui,sans-serif;cursor:pointer">▶ Click to start (audio)</button>
+      ? `  <button id="sinter-start" aria-label="Start composition" style="position:fixed;inset:0;z-index:9999;border:0;background:color-mix(in srgb, ${activeTheme.tokens.bgDeep} 72%, transparent);color:${activeTheme.tokens.text};font:600 16px/1.4 ${activeTheme.spec.fontBody};cursor:pointer;display:grid;place-items:center"><span style="padding:14px 22px;border-radius:${activeTheme.spec.radiusPanelPx}px;background:${activeTheme.tokens.slab1};border:1px solid ${activeTheme.tokens.lineStrong};border-bottom:2px solid ${activeTheme.tokens.collarBottomAccent};box-shadow:${activeTheme.tokens.rabbetShadow}">▶ Click to start (audio)</span></button>
   <script>
     document.getElementById('sinter-start').addEventListener('click', function () {
       this.remove();
+      var audioDomains = ${audioDomainList};
       document.querySelectorAll('iframe.sinter-layer').forEach(function (f) {
-        try { f.contentWindow && f.contentWindow.postMessage('sinter:start', '*'); } catch (e) {}
-        // Re-poke the iframe so any deferred audio context can resume on this gesture.
-        var s = f.getAttribute('src'); f.setAttribute('src', s);
+        try { f.contentWindow && f.contentWindow.postMessage('sinter:start', '*'); } catch (err) { console.debug('[sinter] best-effort step failed (src/composition/CompositionOrchestrator.ts):', err); }
+        // Re-poke audio iframes only so deferred audio contexts resume without resetting visual layers.
+        if (audioDomains.indexOf(f.getAttribute('data-domain')) !== -1) {
+          var s = f.getAttribute('src'); f.setAttribute('src', s);
+        }
       });
     });
   </script>`
       : '';
-
     const nodeIndex = new Map(executionPlan?.nodes.map(node => [node.id, node.sourceIndex]) ?? []);
     const causalControls = (executionPlan?.controls ?? []).filter(control =>
-      control.from.port === 'causal-output' && control.from.type === 'number'
-      && control.to.port === 'causal-input' && control.to.type === 'number').map(control => ({
-      id: control.id, from: nodeIndex.get(control.from.nodeId), to: nodeIndex.get(control.to.nodeId),
-      scale: control.scale ?? 1, offset: control.offset ?? 0,
-    })).filter(control => control.from !== undefined && control.to !== undefined);
+      control.from.port === 'causal-output' && control.from.type === 'number' && control.to.port === 'causal-input' && control.to.type === 'number').map(control => ({ id: control.id, from: nodeIndex.get(control.from.nodeId), to: nodeIndex.get(control.to.nodeId), scale: control.scale ?? 1, offset: control.offset ?? 0, })).filter(control => control.from !== undefined && control.to !== undefined);
     const causalJson = JSON.stringify(causalControls).replace(/</g, '\\u003c');
     const stateBridge = `<script>
   (function () {
@@ -948,11 +664,9 @@ export class CompositionOrchestrator {
     requestAnimationFrame(publish);
   })();
   </script>`;
-
     const safeBackground = /^(?:#[0-9a-fA-F]{3,8}|(?:rgb|rgba|hsl|hsla)\([0-9.,%\s/+-]+\)|[a-zA-Z]{1,24})$/.test(background.trim())
       ? background.trim()
-      : '#05070f';
-
+      : activeTheme.tokens.bgDeep;
     const html = `<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -978,14 +692,6 @@ ${startOverlay}
     return creativeThesis ? embedCreativeThesisIdentity(html, creativeThesis) : html;
   }
 }
-
-/**
- * Execute an already-materialized composition without provider calls or a
- * browser render gate. Candidate search uses this production primitive so its
- * internal executions do not masquerade as additional user compose requests.
- */
 export function executeDeterministicComposition(
   spec: Omit<CompositionSpec, 'maxProviderCalls' | 'renderGate'>,
-): Promise<CompositionResult> {
-  return CompositionOrchestrator.executeDeterministic(spec);
-}
+): Promise<CompositionResult> { return CompositionOrchestrator.executeDeterministic(spec); }

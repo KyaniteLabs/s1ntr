@@ -3,7 +3,6 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-
 const root = process.cwd();
 const temporary = fs.mkdtempSync(path.join(os.tmpdir(), 'sinter-wave7-pack-'));
 try {
@@ -18,15 +17,12 @@ try {
   const run = spawnSync(process.execPath, [bin, '--help'], { cwd: installRoot, encoding: 'utf8' });
   if (run.status !== 0) throw new Error(`packed sinter --help failed: ${run.stderr}`);
   const help = run.stdout;
-  // Renders inline these vendored files; a tarball without them cannot render.
   const packageDir = path.dirname(path.dirname(bin));
   const vendorModule = pathToFileURL(path.join(packageDir, 'dist', 'utils', 'vendorAssets.js')).href;
   const { VENDOR_ASSETS, readVendorAsset } = await import(vendorModule);
   const vendorAssets = Object.values(VENDOR_ASSETS);
   const missingVendor = [];
-  for (const asset of vendorAssets) {
-    await readVendorAsset(asset).catch(() => missingVendor.push(asset));
-  }
+  for (const asset of vendorAssets) { await readVendorAsset(asset).catch(() => missingVendor.push(asset)); }
   const helpOk = help.includes('a tool for coding art') && help.includes('organism <inspect|react|context>');
   const passed = helpOk && vendorAssets.length > 0 && missingVendor.length === 0;
   console.log(JSON.stringify({ gate: 'packed-install-smoke', passed, helpOk, vendorAssets: vendorAssets.length, missingVendor, tarball: path.basename(tarballName) }));

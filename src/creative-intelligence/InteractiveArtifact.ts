@@ -1,105 +1,29 @@
 import { createHash } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
-
-import {
-  CREATIVE_PRINCIPLE_MANIFEST,
-  CreativeThesis,
-  CREATIVE_THESIS_SCHEMA,
-  CREATIVE_THESIS_VERSION,
-  compileCreativeThesis,
-  resolveCreativePrinciple,
-  validateCreativeThesis,
-} from './CreativeIntelligence.js';
-
-/**
- * W8-09 interaction / accessibility artifacts.
- *
- * A deterministic, no-spend HTML artifact builder. The artifact binds the
- * exact thesis identity, selected principle IDs, input event, prior state,
- * next state, runtime identity, and bounded revision count into a single
- * identity record. Browser execution is forbidden by the W8-09 brief — all
- * verification is done via deterministic HTML parsing of the emitted string.
- */
-
+import { CREATIVE_PRINCIPLE_MANIFEST, CreativeThesis, CREATIVE_THESIS_SCHEMA, CREATIVE_THESIS_VERSION, compileCreativeThesis, resolveCreativePrinciple, validateCreativeThesis, } from './CreativeIntelligence.js';
 export const INTERACTIVE_ARTIFACT_SCHEMA = 'sinter.interactive-artifact' as const;
 export const INTERACTIVE_ARTIFACT_VERSION = 1 as const;
-
-/**
- * Hard-coded maximum number of bounded attribution revisions. Aesthetic
- * scoring cannot waive this bound; the brief makes one revision attributable,
- * never more.
- */
 export const BOUNDED_REVISION_MAX = 1 as const;
-
 export interface InteractiveArtifactIdentity {
-  /** SHA-256 digest of the rendered artifact body. */
   readonly artifactDigest: string;
-  /** Thesis identity fields bound verbatim from the chosen Creative Thesis. */
   readonly thesisId: string;
   readonly principleIds: readonly string[];
-  /** Stable runtime identity: which procedural epoch generated the artifact. */
   readonly runtimeId: string;
-  /** Number of bounded attribution revisions applied so far. */
   readonly revisionsApplied: number;
 }
-
-export interface InteractiveArtifactTraceStep {
-  /** Stable input event symbol (e.g. "key:Enter", "key:Tab", "key:Escape"). */
-  readonly input: string;
-  /** State before the input was applied. */
-  readonly priorState: string;
-  /** State after the input was applied. */
-  readonly nextState: string;
-}
-
-export interface InteractiveArtifactTrace {
-  readonly identity: InteractiveArtifactIdentity;
-  readonly steps: readonly InteractiveArtifactTraceStep[];
-}
-
+export interface InteractiveArtifactTraceStep { readonly input: string; readonly priorState: string; readonly nextState: string; }
+export interface InteractiveArtifactTrace { readonly identity: InteractiveArtifactIdentity; readonly steps: readonly InteractiveArtifactTraceStep[]; }
 export type InteractiveArtifactAction = 'primary' | 'secondary' | 'escape' | 'reduce-motion';
-
 export function transitionInteractiveArtifactState(state: string, action: InteractiveArtifactAction): string {
   if (action === 'primary') return state === 'primary-activated' ? 'rest' : 'primary-activated';
   if (action === 'secondary') return state === 'toggle-pressed' ? 'rest' : 'toggle-pressed';
   if (action === 'reduce-motion') return 'reduced-variant';
   return 'rest';
 }
-
-export interface BuildInteractiveArtifactOptions {
-  /** Specified request key for the artifact instance — used inside the runtime identity. */
-  readonly runtimeSeed: string;
-  /** Number of bounded revisions (0..BOUNDED_REVISION_MAX). Defaults to 0. */
-  readonly revisionsApplied?: number;
-  /**
-   * Explicit selection of W8-09 principle IDs to bind into the artifact
-   * identity, in addition to the thesis's selected principle. Every entry
-   * must be a supported contract id in the CreativeIntelligence manifest;
-   * unknown ids are silently dropped to keep the artifact identity honest.
-   */
-  readonly selectedPrincipleIds?: readonly string[];
-}
-
-/**
- * Build a deterministic, no-spend interactive HTML artifact. The artifact is
- * driven entirely from the supplied Creative Thesis and the bounded-revision
- * counter; it does not launch a browser, run an LLM, or perform any network
- * I/O.
- *
- * Returned identity covers:
- *  - exact artifact digest (sha256 over the rendered body, excluding the
- *    artifact-id meta tag),
- *  - exact thesis identity (thesisId + selected principleIds),
- *  - exact bounded-revision count (must remain <= BOUNDED_REVISION_MAX).
- */
-export function buildInteractiveArtifact(thesis: CreativeThesis, options: BuildInteractiveArtifactOptions): {
-  readonly html: string;
-  readonly trace: InteractiveArtifactTrace;
-} {
+export interface BuildInteractiveArtifactOptions { readonly runtimeSeed: string; readonly revisionsApplied?: number; readonly selectedPrincipleIds?: readonly string[]; }
+export function buildInteractiveArtifact(thesis: CreativeThesis, options: BuildInteractiveArtifactOptions): { readonly html: string; readonly trace: InteractiveArtifactTrace; } {
   const validated = validateCreativeThesis(thesis);
-  if (validated.disposition !== 'supported') {
-    throw new Error('Interactive artifact requires a supported Creative Thesis');
-  }
+  if (validated.disposition !== 'supported') { throw new Error('Interactive artifact requires a supported Creative Thesis'); }
   const revisions = options.revisionsApplied ?? 0;
   if (!Number.isInteger(revisions) || revisions < 0) {
     throw new Error(`Interactive artifact revisionsApplied must be a non-negative integer (got ${String(options.revisionsApplied)})`);
@@ -107,16 +31,8 @@ export function buildInteractiveArtifact(thesis: CreativeThesis, options: BuildI
   if (revisions > BOUNDED_REVISION_MAX) {
     throw new Error(`Interactive artifact exceeds bounded revision maximum (${BOUNDED_REVISION_MAX})`);
   }
-
-  const principleIdsFromThesis = validated.principles
-    .filter((principle) => principle.disposition === 'selected')
-    .map((principle) => principle.principleId);
-
-  // Explicit selections merge with the thesis selection. De-duplicate while
-  // preserving order: explicit selections first, then thesis-derived ones.
-  const explicit = (options.selectedPrincipleIds ?? [])
-    .filter((id): id is string => typeof id === 'string')
-    .filter((id) => CREATIVE_PRINCIPLE_MANIFEST.contracts[id] !== undefined);
+  const principleIdsFromThesis = validated.principles .filter((principle) => principle.disposition === 'selected') .map((principle) => principle.principleId);
+  const explicit = (options.selectedPrincipleIds ?? []) .filter((id): id is string => typeof id === 'string') .filter((id) => CREATIVE_PRINCIPLE_MANIFEST.contracts[id] !== undefined);
   const seenIds = new Set<string>();
   const principleIds: string[] = [];
   for (const id of [...explicit, ...principleIdsFromThesis]) {
@@ -126,11 +42,7 @@ export function buildInteractiveArtifact(thesis: CreativeThesis, options: BuildI
     }
   }
   if (principleIds.length === 0) principleIds.push(validated.principles[0].principleId);
-
   const supportsReducedMotion = principleIds.includes('reduced-motion');
-
-  // Exercise the same reducer encoded into the emitted event handlers. This is
-  // executable behavior evidence, not a separately invented trace vocabulary.
   const baseState = 'rest';
   const steps: InteractiveArtifactTraceStep[] = [];
   let currentState = baseState;
@@ -142,22 +54,9 @@ export function buildInteractiveArtifact(thesis: CreativeThesis, options: BuildI
   exercise('primary.click', 'primary');
   exercise('secondary.click', 'secondary');
   exercise('document.keydown:Escape', 'escape');
-  if (supportsReducedMotion) {
-    exercise('media.prefers-reduced-motion:change', 'reduce-motion');
-  }
-
+  if (supportsReducedMotion) { exercise('media.prefers-reduced-motion:change', 'reduce-motion'); }
   const principleListAttr = principleIds.join(',');
-
-  const html = renderInteractiveArtifactHtml({
-    thesis: validated,
-    principleIds,
-    principleListAttr,
-    supportsReducedMotion,
-    finalState: currentState,
-    runtimeSeed: options.runtimeSeed,
-    revisionsApplied: revisions,
-  });
-
+  const html = renderInteractiveArtifactHtml({ thesis: validated, principleIds, principleListAttr, supportsReducedMotion, finalState: currentState, runtimeSeed: options.runtimeSeed, revisionsApplied: revisions, });
   const unsignedBody = `<!doctype html>
 <html lang="en">
 <head>
@@ -193,7 +92,6 @@ ${html}
     'name="sinter-interactive-artifact-digest" content=""',
     `name="sinter-interactive-artifact-digest" content="${artifactDigest}"`,
   );
-
   const identity: InteractiveArtifactIdentity = {
     artifactDigest,
     thesisId: validated.thesisId,
@@ -201,16 +99,8 @@ ${html}
     runtimeId: `runtime-${options.runtimeSeed}`,
     revisionsApplied: revisions,
   };
-
-  return {
-    html: body,
-    trace: {
-      identity,
-      steps,
-    },
-  };
+  return { html: body, trace: { identity, steps, }, };
 }
-
 interface RenderInputs {
   readonly thesis: CreativeThesis;
   readonly principleIds: readonly string[];
@@ -220,21 +110,10 @@ interface RenderInputs {
   readonly runtimeSeed: string;
   readonly revisionsApplied: number;
 }
-
 function renderInteractiveArtifactHtml(inputs: RenderInputs): string {
   const { thesis, principleIds, principleListAttr, supportsReducedMotion, finalState, runtimeSeed, revisionsApplied } = inputs;
-  const buttonAttrs = [
-    'type="button"',
-    'aria-label="Activate primary subject"',
-    'aria-pressed="false"',
-    'data-control="primary"',
-  ].filter(Boolean).join(' ');
-  const toggleAttrs = [
-    'type="button"',
-    'aria-label="Toggle secondary control"',
-    'aria-pressed="false"',
-    'data-control="secondary"',
-  ].filter(Boolean).join(' ');
+  const buttonAttrs = ['type="button"', 'aria-label="Activate primary subject"', 'aria-pressed="false"', 'data-control="primary"',].filter(Boolean).join(' ');
+  const toggleAttrs = ['type="button"', 'aria-label="Toggle secondary control"', 'aria-pressed="false"', 'data-control="secondary"',].filter(Boolean).join(' ');
   return `
 <main data-sinter-creative-thesis-id="${htmlEscape(thesis.thesisId)}"
       data-creative-principle-id="${htmlEscape(principleIds[0] ?? 'unbound')}"
@@ -271,11 +150,9 @@ function renderInteractiveArtifactHtml(inputs: RenderInputs): string {
   })();
 </script>`;
 }
-
 function htmlEscape(value: string): string {
   return value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 }
-
 function digestCanonicalArtifact(html: string): string {
   const canonical = html.replace(
     /(<meta\s+name="sinter-interactive-artifact-digest"\s+content=")[^"]*(")/i,
@@ -283,12 +160,6 @@ function digestCanonicalArtifact(html: string): string {
   );
   return createHash('sha256').update(canonical).digest('hex');
 }
-
-/**
- * Identity-only inspection helper used by tests and the CLI proof. Returns the
- * bounded artifact identity as it appears in the meta tags of the rendered
- * HTML. Browser execution is not required: this is a deterministic string parse.
- */
 export function inspectInteractiveArtifactIdentity(html: string): InteractiveArtifactIdentity {
   const schema = matchMeta(html, 'sinter-interactive-artifact-schema');
   if (schema !== INTERACTIVE_ARTIFACT_SCHEMA) {
@@ -299,44 +170,23 @@ export function inspectInteractiveArtifactIdentity(html: string): InteractiveArt
     throw new Error(`Interactive artifact version mismatch: expected ${INTERACTIVE_ARTIFACT_VERSION}, got ${version ?? '<absent>'}`);
   }
   const artifactDigest = matchMeta(html, 'sinter-interactive-artifact-digest');
-  if (!artifactDigest || artifactDigest.length !== 64) {
-    throw new Error('Interactive artifact digest missing or wrong shape');
-  }
-  if (digestCanonicalArtifact(html) !== artifactDigest) {
-    throw new Error('Interactive artifact digest does not match canonical rendered body');
-  }
+  if (!artifactDigest || artifactDigest.length !== 64) { throw new Error('Interactive artifact digest missing or wrong shape'); }
+  if (digestCanonicalArtifact(html) !== artifactDigest) { throw new Error('Interactive artifact digest does not match canonical rendered body'); }
   const thesisId = matchMeta(html, 'sinter-creative-thesis-id');
   if (!thesisId) throw new Error('Interactive artifact missing thesis id');
-  const principleIds = (matchMeta(html, 'sinter-interactive-artifact-principle-ids') ?? '')
-    .split(',').map((s) => s.trim()).filter(Boolean);
+  const principleIds = (matchMeta(html, 'sinter-interactive-artifact-principle-ids') ?? '') .split(',').map((s) => s.trim()).filter(Boolean);
   const runtimeId = `runtime-${matchMeta(html, 'sinter-interactive-artifact-runtime') ?? ''}`;
   const revisionsApplied = Number(matchMeta(html, 'sinter-interactive-artifact-revisions') ?? '0');
-  if (!Number.isInteger(revisionsApplied) || revisionsApplied < 0) {
-    throw new Error('Interactive artifact revisions applied is not a non-negative integer');
-  }
-  return {
-    artifactDigest,
-    thesisId,
-    principleIds,
-    runtimeId,
-    revisionsApplied,
-  };
+  if (!Number.isInteger(revisionsApplied) || revisionsApplied < 0) { throw new Error('Interactive artifact revisions applied is not a non-negative integer'); }
+  return { artifactDigest, thesisId, principleIds, runtimeId, revisionsApplied, };
 }
-
 function matchMeta(html: string, name: string): string | null {
   const re = new RegExp(`<meta\\s+name="${name}"\\s+content="([^"]*)"`, 'i');
   const match = re.exec(html);
   return match ? match[1] : null;
 }
-
-/**
- * Re-export: bind evidence by exact expected identity. The helper is the
- * single entry point tests should reach through. It asserts digests, ids,
- * revisions, and bounded bound, then returns the parsed identity.
- */
 export function assertInteractiveArtifactIdentity(
-  html: string,
-  expected: InteractiveArtifactIdentity,
+  html: string, expected: InteractiveArtifactIdentity,
 ): InteractiveArtifactIdentity {
   const observed = inspectInteractiveArtifactIdentity(html);
   if (!isDeepStrictEqual(observed, expected)) {
@@ -344,22 +194,11 @@ export function assertInteractiveArtifactIdentity(
   }
   return observed;
 }
-
-/** Convenience: compile a Creative Thesis and build the artifact in one step. */
 export function buildInteractiveArtifactFromBrief(
-  brief: string,
-  options: BuildInteractiveArtifactOptions & { requestedPrinciples?: readonly string[] } = { runtimeSeed: 'default' },
+  brief: string, options: BuildInteractiveArtifactOptions & { requestedPrinciples?: readonly string[] } = { runtimeSeed: 'default' },
 ): { html: string; trace: InteractiveArtifactTrace; thesis: CreativeThesis } {
   const thesis = compileCreativeThesis(brief, { requestedPrinciples: options.requestedPrinciples });
-  // Determine the supported selected principles from the explicit request
-  // list. The thesis keeps its single selected principle for run-replay;
-  // the artifact binds the full set for evidence reach.
-  const supportedRequestedIds = (options.requestedPrinciples ?? [])
-    .map((id) => resolveCreativePrinciple(id)?.identity.id)
-    .filter((id): id is string => id !== undefined);
-  const built = buildInteractiveArtifact(thesis, {
-    ...options,
-    selectedPrincipleIds: supportedRequestedIds.length > 0 ? supportedRequestedIds : options.selectedPrincipleIds,
-  });
+  const supportedRequestedIds = (options.requestedPrinciples ?? []) .map((id) => resolveCreativePrinciple(id)?.identity.id) .filter((id): id is string => id !== undefined);
+  const built = buildInteractiveArtifact(thesis, { ...options, selectedPrincipleIds: supportedRequestedIds.length > 0 ? supportedRequestedIds : options.selectedPrincipleIds, });
   return { ...built, thesis };
 }

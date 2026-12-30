@@ -4,19 +4,19 @@ import { getWorkbenchMode, shouldRenderLegacyPanel, WORKBENCH_MODES } from '../.
 describe('workbenchState', () => {
   it('maps old tabs into unified workbench modes', () => {
     expect(getWorkbenchMode('create').id).toBe('generate');
-    expect(getWorkbenchMode('cockpit').id).toBe('generate');
+    expect(getWorkbenchMode('cockpit').id).toBe('cockpit');
     expect(getWorkbenchMode('liveMusic').id).toBe('generate');
     expect(getWorkbenchMode('improve').id).toBe('improve');
     expect(getWorkbenchMode('live').id).toBe('review');
-    expect(getWorkbenchMode('curator').id).toBe('review');
     expect(getWorkbenchMode('compost').id).toBe('evolve');
     expect(getWorkbenchMode('activity').id).toBe('observe');
     expect(getWorkbenchMode('config').id).toBe('settings');
     expect(WORKBENCH_MODES.map((mode) => mode.id)).toEqual([
       'generate',
-      'campaign',
       'showcase',
       'settings',
+      'campaign',
+      'cockpit',
       'improve',
       'review',
       'evolve',
@@ -26,12 +26,12 @@ describe('workbenchState', () => {
 
   it('makes Create the front door, Gallery + Settings the user surface, operator modes flagged', () => {
     expect(WORKBENCH_MODES[0]).toMatchObject({ id: 'generate', label: 'Create' });
-    expect(WORKBENCH_MODES[1]).toMatchObject({ id: 'campaign', label: 'Campaign' });
-    expect(WORKBENCH_MODES[2]).toMatchObject({ id: 'showcase', label: 'Gallery' });
+    expect(WORKBENCH_MODES[1]).toMatchObject({ id: 'showcase', label: 'Gallery' });
+    expect(WORKBENCH_MODES[2]).toMatchObject({ id: 'settings', label: 'Settings' });
     expect(getWorkbenchMode('unknown-tab')).toMatchObject({ id: 'generate' });
     // The engine's surfaces are flagged operator and hidden from the user GUI.
     expect(WORKBENCH_MODES.filter((mode) => mode.operator).map((mode) => mode.id))
-      .toEqual(['improve', 'review', 'evolve', 'observe']);
+      .toEqual(['campaign', 'cockpit', 'improve', 'review', 'evolve', 'observe']);
   });
 
   it('keeps primary generate out of the legacy panel while preserving migration panels', () => {

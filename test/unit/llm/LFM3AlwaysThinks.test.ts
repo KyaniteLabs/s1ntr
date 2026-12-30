@@ -110,3 +110,11 @@ it('leaves other models alone', async () => {
   expect(body.max_tokens).toBe(400);
   expect(body.messages[0].content).toBe('Code only');
 });
+
+it('keeps thinking enabled at full budget even when logprobs are requested (#1627 vs #1677)', async () => {
+  const { body } = await send('LFM3-VL-2B', { maxTokens: 16, logprobs: true, topLogprobs: 10 });
+  expect(body.chat_template_kwargs).toEqual({ enable_thinking: true });
+  expect(body.thinking_budget_tokens).toBe(LFM3_THINK_BUDGET);
+  expect(body.logprobs).toBe(true);
+  expect(body.top_logprobs).toBe(10);
+});

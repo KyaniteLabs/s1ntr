@@ -1,5 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import { createContext, runInContext } from 'node:vm';
+import sharp from 'sharp';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Page } from 'playwright';
 import { HeadlessRenderer } from '../../../src/render/HeadlessRenderer.js';
@@ -54,43 +55,41 @@ function fakeCanvas(frame: Frame, kind: 'webgl' | '2d') {
   };
 }
 
-function pageShowing(frame: Frame, kind: 'webgl' | '2d' = 'webgl'): Page {
-  const canvas = fakeCanvas(frame, kind);
-  vi.stubGlobal('document', { querySelector: (sel: string) => (sel === 'canvas' ? canvas : null) });
-  vi.stubGlobal('window', { addEventListener: () => {} });
-  vi.stubGlobal('requestAnimationFrame', (cb: () => void) => setTimeout(cb, 0) as unknown as number);
-  vi.stubGlobal('cancelAnimationFrame', (id: number) => clearTimeout(id));
+async function screenshotPageShowing(frame: Frame): Promise<Page> {
+  const png = await sharp(Buffer.from(frame), { raw: { width: W, height: H, channels: 4 } }).png().toBuffer();
+  const screenshot = vi.fn().mockResolvedValue(png);
   return {
-    exposeFunction: vi.fn().mockResolvedValue(undefined),
-    evaluate: vi.fn(async (fn: (arg?: unknown) => unknown, arg?: unknown) => fn(arg)),
-    waitForTimeout: vi.fn((ms: number) => new Promise((r) => setTimeout(r, Math.min(ms, 5)))),
+    locator: (sel: string) => {
+      if (sel !== 'canvas') throw new Error(`unexpected selector ${sel}`);
+      return { first: () => ({ screenshot }) };
+    },
   } as unknown as Page;
 }
 
-const firstFrame = (page: Page, timeout = 200) =>
+const firstFrame = (page: Page, timeout = 150) =>
   (new HeadlessRenderer() as unknown as {
-    waitForFirstFrame: (p: Page, t: number) => Promise<boolean>;
-  }).waitForFirstFrame(page, timeout);
+    waitForLitCanvasScreenshot: (p: Page, t: number) => Promise<boolean>;
+  }).waitForLitCanvasScreenshot(page, timeout);
 
 afterEach(() => vi.unstubAllGlobals());
 
 describe('hydra first-frame gate', () => {
   it('sees a sketch whose center is black (ring, shape scrolled aside)', async () => {
-    expect(await firstFrame(pageShowing(light(blackFrame(), 2, 3)))).toBe(true);
+    expect(await firstFrame(await screenshotPageShowing(light(blackFrame(), 2, 3)))).toBe(true);
   });
 
   it('sees a one-pixel line on the top row', async () => {
     const frame = blackFrame();
     for (let x = 0; x < W; x++) light(frame, x, 0);
-    expect(await firstFrame(pageShowing(frame))).toBe(true);
+    expect(await firstFrame(await screenshotPageShowing(frame))).toBe(true);
   });
 
   it('sees an off-center pixel on a 2d canvas', async () => {
-    expect(await firstFrame(pageShowing(light(blackFrame(), W - 1, H - 1), '2d'))).toBe(true);
+    expect(await firstFrame(await screenshotPageShowing(light(blackFrame(), W - 1, H - 1)))).toBe(true);
   });
 
   it('still reports an all-black canvas as blank', async () => {
-    expect(await firstFrame(pageShowing(blackFrame()))).toBe(false);
+    expect(await firstFrame(await screenshotPageShowing(blackFrame()), 120)).toBe(false);
   });
 });
 
@@ -112,4 +111,31 @@ describe('first-frame probe in the page', () => {
     });
     expect(await runInContext(`(${src})(500)`, page)).toBe(true);
   }, 70_000);
+
+  it('inlines preserveDrawingBuffer hook into setContent HTML for canvas domains', async () => {
+    const page = {
+      setViewportSize: vi.fn().mockResolvedValue(undefined),
+      on: vi.fn(),
+      setContent: vi.fn().mockResolvedValue(undefined),
+      waitForFunction: vi.fn().mockResolvedValue(undefined),
+      waitForTimeout: vi.fn().mockResolvedValue(undefined),
+      close: vi.fn().mockResolvedValue(undefined),
+      exposeFunction: vi.fn().mockResolvedValue(undefined),
+      evaluate: vi.fn().mockResolvedValue(true),
+    } as unknown as Page;
+    const renderer = new HeadlessRenderer() as HeadlessRenderer & {
+      context: { newPage: () => Promise<Page> };
+      initialize: () => Promise<void>;
+      waitForLitCanvasScreenshot: (p: Page, t: number) => Promise<boolean>;
+      captureScreenshot: () => Promise<{ buffer: Buffer; width: number; height: number; success: boolean }>;
+    };
+    renderer.context = { newPage: vi.fn().mockResolvedValue(page) };
+    renderer.initialize = vi.fn().mockResolvedValue(undefined);
+    renderer.waitForLitCanvasScreenshot = vi.fn().mockResolvedValue(true);
+    renderer.captureScreenshot = vi.fn().mockResolvedValue({ buffer: Buffer.from([1]), width: 100, height: 100, success: true });
+
+    await renderer.render('void main(){gl_FragColor=vec4(1.0);}', { domain: 'glsl', waitForStabilization: false });
+    const html = vi.mocked(page.setContent).mock.calls[0]?.[0] ?? '';
+    expect(html).toContain('preserveDrawingBuffer:true');
+  });
 });

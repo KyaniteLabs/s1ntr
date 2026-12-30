@@ -446,7 +446,8 @@ describe('ArtistReviewExperience', () => {
 
       const hostileOpen = await fetch(
         `${server.address}/api/tui/session/${sessionId}/transfer-promotion/open`, {
-          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          method: 'POST', headers: { 'Content-Type': 'application/json',
+            Authorization: 'Bearer owner-auth' },
           body: JSON.stringify({ treatmentHtml: '<html>caller evidence</html>' }),
         },
       );

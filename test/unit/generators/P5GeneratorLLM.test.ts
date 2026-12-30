@@ -50,7 +50,7 @@ vi.mock('../../../src/config/RoleConfig.js', () => ({
 import { P5GeneratorLLM } from '../../../src/generators/p5/P5GeneratorLLM.js';
 import { GenerationError } from '../../../src/errors/GenerationError.js';
 
-const SOUND_NOTE = '\\nContext: \nNote: The user wants sound/audio. Include Web Audio API (AudioContext, createOscillator) or p5.sound.';
+const SOUND_NOTE = '\nContext: \nNote: The user wants sound/audio. Include Web Audio API (AudioContext, createOscillator) or p5.sound.';
 
 const VALID_LLM_RESPONSE = {
   code: 'function setup() { createCanvas(400, 400); } function draw() {}',

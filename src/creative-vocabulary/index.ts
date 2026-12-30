@@ -6,3 +6,4 @@ export * from './CinematicLanguageEngine.js';
 export * from './CreativeWritingEngine.js';
 export * from './CreativeVocabularyRegistry.js';
 export * from './LibraryCards.js';
+export * from './ParametricDesignSpace.js';

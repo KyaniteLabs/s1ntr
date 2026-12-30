@@ -62,12 +62,87 @@ describe('mountSandboxFrame', () => {
     expect(frame.state.hacked).toBeUndefined();
   });
 
+  it('rejects __proto__, constructor, and prototype keys without swapping state prototype (#1988)', () => {
+    const frame = mountSandboxFrame(attachedContainer(), { ...OPTS, settleTimeoutMs: 0 });
+    const payload = JSON.parse(
+      '{"mouseX":42,"__proto__":{"pwned":1},"constructor":{"prototype":{"polluted":true}},"prototype":{"x":1},"nested":{"ok":7,"__proto__":{"deepPwned":1}}}',
+    ) as Record<string, unknown>;
+    frameReports({ iframe: frame.iframe } as never, payload);
+
+    expect(Object.getPrototypeOf(frame.state)).toBe(Object.prototype);
+    expect(frame.state.mouseX).toBe(42);
+    expect((frame.state as Record<string, unknown>).pwned).toBeUndefined();
+    expect(({} as Record<string, unknown>).pwned).toBeUndefined();
+    expect(({} as Record<string, unknown>).polluted).toBeUndefined();
+    expect(Object.prototype.hasOwnProperty.call(frame.state, '__proto__')).toBe(false);
+    expect(Object.prototype.hasOwnProperty.call(frame.state, 'constructor')).toBe(false);
+    expect(Object.prototype.hasOwnProperty.call(frame.state, 'prototype')).toBe(false);
+    expect(typeof frame.state.hasOwnProperty).toBe('function');
+    expect(Reflect.apply(frame.state.hasOwnProperty, frame.state, ['mouseX'])).toBe(true);
+    expect(Object.keys(frame.state)).toEqual(['mouseX', 'nested']);
+    expect(frame.state.nested).toEqual({ ok: 7 });
+    expect(Object.getPrototypeOf(frame.state.nested)).toBe(Object.prototype);
+    expect((frame.state.nested as Record<string, unknown>).deepPwned).toBeUndefined();
+    expect(JSON.stringify(frame.state)).toBe('{"mouseX":42,"nested":{"ok":7}}');
+    frame.destroy();
+  });
+
   it('removes the frame and stops listening on destroy', () => {
     const container = attachedContainer();
     const frame = mountGuardedFrame(container, [], OPTS);
     expect(container.querySelectorAll('iframe')).toHaveLength(1);
     frame.destroy();
     expect(container.querySelector('iframe')).toBeNull();
+  });
+});
+
+describe('sanitizeStateValue keeps shared references', () => {
+  it('returns the same sanitized copy for an object referenced from two keys', () => {
+    const frame = mountSandboxFrame(attachedContainer(), { ...OPTS, settleTimeoutMs: 0 });
+    const shared = { ok: 1, nested: { deep: 2 } };
+    frameReports({ iframe: frame.iframe } as never, { top: { a: shared, b: shared } });
+    const top = frame.state.top as Record<string, unknown>;
+    expect(top.a).toEqual({ ok: 1, nested: { deep: 2 } });
+    expect(top.b).toEqual({ ok: 1, nested: { deep: 2 } });
+    expect(top.b).toBe(top.a);
+    expect(top.a).not.toBe(shared);
+    expect((top.a as Record<string, unknown>).nested).toBe((top.b as Record<string, unknown>).nested);
+    frame.destroy();
+  });
+
+  it('still reports undefined at the back edge of a cycle', () => {
+    const frame = mountSandboxFrame(attachedContainer(), { ...OPTS, settleTimeoutMs: 0 });
+    const node: Record<string, unknown> = { name: 'loop' };
+    node.self = node;
+    const arr: unknown[] = [1];
+    arr.push(arr);
+    frameReports({ iframe: frame.iframe } as never, { node, arr });
+    const copy = frame.state.node as Record<string, unknown>;
+    expect(Object.keys(copy)).toEqual(['name', 'self']);
+    expect(copy.self).toBeUndefined();
+    expect(frame.state.arr).toHaveLength(2);
+    expect(frame.state.arr).toEqual([1, undefined]);
+    frame.destroy();
+  });
+
+  it('strips unsafe keys inside a shared object', () => {
+    const frame = mountSandboxFrame(attachedContainer(), { ...OPTS, settleTimeoutMs: 0 });
+    const shared = JSON.parse(
+      '{"ok":1,"__proto__":{"pwned":1},"constructor":{"x":1},"prototype":{"y":1}}',
+    ) as Record<string, unknown>;
+    frameReports({ iframe: frame.iframe } as never, { top: { a: shared, b: shared } });
+    const top = frame.state.top as Record<string, unknown>;
+    for (const key of ['a', 'b']) {
+      const copy = top[key] as Record<string, unknown>;
+      expect(copy).toEqual({ ok: 1 });
+      expect(Object.getPrototypeOf(copy)).toBe(Object.prototype);
+      expect(Object.prototype.hasOwnProperty.call(copy, '__proto__')).toBe(false);
+      expect(Object.prototype.hasOwnProperty.call(copy, 'constructor')).toBe(false);
+      expect(Object.prototype.hasOwnProperty.call(copy, 'prototype')).toBe(false);
+    }
+    expect(({} as Record<string, unknown>).pwned).toBeUndefined();
+    expect(top.b).toBe(top.a);
+    frame.destroy();
   });
 });
 

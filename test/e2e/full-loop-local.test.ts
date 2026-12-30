@@ -13,10 +13,8 @@ import path from 'path';
 import os from 'os';
 import { run } from '../../src/index.js';
 import { getEffectiveConfig } from '../../src/config/ConfigLoader.js';
-import { LLMClient } from '../../src/llm/LLMClient.js';
 import { metaHarness } from '../../src/harness/MetaHarnessIntegration.js';
 
-const LLM_REQUEST_TIMEOUT_MS = 20000;
 const E2E_TIMEOUT_MS = 120000; // full loop with 2 iterations can be slow
 
 function restoreEnv(backup: Record<string, string | undefined>) {
@@ -37,30 +35,31 @@ function backupEnv(keys: string[]): Record<string, string | undefined> {
   return out;
 }
 
-/** Same skip pattern as dual-llm.test.ts: Ollama not running or unreachable → skip. */
-async function isOllamaReachable(): Promise<boolean> {
+/** Same skip pattern as dual-llm.test.ts: Ollama not running or model missing → skip. */
+async function ollamaSkipReason(): Promise<string | null> {
   const config = await getEffectiveConfig();
-  if (config.provider !== 'ollama') return false;
-  const client = new LLMClient({
-    provider: config.provider,
-    baseUrl: config.baseUrl,
-    model: config.model,
-  });
+  if (config.provider !== 'ollama') return `Configured provider is '${config.provider}', not 'ollama'`;
+  const baseUrl = (config.baseUrl || 'http://localhost:11434').replace(/\/v1\/?$/, '').replace(/\/+$/, '');
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), LLM_REQUEST_TIMEOUT_MS);
+  const timeout = setTimeout(() => controller.abort(), 5000);
   try {
-    const response = await client.generateP5Sketch('simple blue circle', undefined, controller.signal);
-    clearTimeout(timeout);
-    if (!response.success) {
-      const reason = response.error || 'unknown';
-      if (/connection|refused|unreachable|timeout|404/i.test(reason)) return false;
+    const res = await fetch(`${baseUrl}/api/tags`, { signal: controller.signal });
+    if (!res.ok) return `Ollama /api/tags returned HTTP ${res.status}`;
+    const body = await res.json() as { models?: Array<{ name?: string }> };
+    const names = (body.models ?? []).map((m) => m.name ?? '');
+    const wanted = config.model || '';
+    if (wanted && !names.some((n) => n === wanted || n.startsWith(`${wanted}:`))) {
+      return `Ollama reachable but model '${wanted}' is not pulled`;
     }
-    return response.success === true;
+    return null;
   } catch (err) {
-    clearTimeout(timeout);
     const msg = err instanceof Error ? err.message : String(err);
-    if (/ECONNREFUSED|ENOTFOUND|ETIMEDOUT|fetch failed|AbortError|404/i.test(msg)) return false;
+    if (/ECONNREFUSED|ENOTFOUND|ETIMEDOUT|fetch failed|AbortError|aborted/i.test(msg)) {
+      return `Ollama not reachable at ${baseUrl} (${msg})`;
+    }
     throw err;
+  } finally {
+    clearTimeout(timeout);
   }
 }
 
@@ -88,13 +87,11 @@ describe('E2E full loop (local Ollama)', () => {
     restoreEnv(envBackup);
   });
 
-  test('run() full loop: result.code, iterations >= 1, setup/draw, output files exist', async () => {
+  test('run() full loop: result.code, iterations >= 1, setup/draw, output files exist', async (ctx) => {
     const startTime = Date.now();
-    const reachable = await isOllamaReachable();
-    if (!reachable) {
-      console.warn(
-        'Skipping E2E full-loop-local: Ollama not running or unreachable (connection refused, 404, or timeout).'
-      );
+    const skipReason = await ollamaSkipReason();
+    if (skipReason) {
+      ctx.skip(skipReason);
       return;
     }
 
@@ -106,7 +103,7 @@ describe('E2E full loop (local Ollama)', () => {
     let result: Awaited<ReturnType<typeof run>>;
     let testPassed = false;
     let testError: string | undefined;
-    
+
     try {
       result = await run(prompt, {
         maxIterations: 2,
@@ -125,21 +122,10 @@ describe('E2E full loop (local Ollama)', () => {
       const htmlExists = await fs.access(result.htmlPath!).then(() => true).catch(() => false);
       expect(jsExists).toBe(true);
       expect(htmlExists).toBe(true);
-      
+
       testPassed = true;
     } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      testError = msg;
-      if (
-        /ECONNREFUSED|ENOTFOUND|ETIMEDOUT|fetch failed|AbortError|connection|refused|unreachable|404/i.test(
-          msg
-        )
-      ) {
-        console.warn(
-          'Skipping E2E full-loop-local: Ollama became unreachable during run (' + msg + ').'
-        );
-        return;
-      }
+      testError = err instanceof Error ? err.message : String(err);
       throw err;
     } finally {
       // Report test result to Meta-Harness

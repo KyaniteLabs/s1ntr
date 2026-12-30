@@ -1,13 +1,7 @@
 import { readFileSync, writeFileSync } from 'node:fs';
-
-import {
-  calibrateAcceptance, decideStep, pairOracle, parseCalibration, runHillClimb,
-  type DecisionOracle, type HillClimbPorts, type OracleSample,
-} from '../atelier/HillClimb.js';
+import { calibrateAcceptance, decideStep, pairOracle, parseCalibration, runHillClimb, type DecisionOracle, type HillClimbPorts, type OracleSample, } from '../atelier/HillClimb.js';
 import { mulberry32 } from '../atelier/PromptOrgan.js';
 import { buildProductionPorts, DEFAULT_RUBRIC, runLiveClimb, type LiveRunOptions } from './HillClimbLive.js';
-
-// Options are name=value words: bin/sinter's global parser rejects --flags it does not own.
 const USAGE = [
   'usage: sinter hillclimb calibrate <steps.jsonl> domain=<name> [alpha-accept=0.1] [alpha-miss=0.1] [delta=0.1] [out=<file>]',
   '       sinter hillclimb decide <p> <calibration.json>',
@@ -15,17 +9,7 @@ const USAGE = [
   '       sinter hillclimb run <start.js> brief=<text> oracle-url=<d1 url> out=<steps.jsonl> [oracle-model=LiquidAI/d1-2B]',
   '                            [steps=50] [patience=10] [seed=1] [judges=3] [calibration=<file>] [rubric=<text>] [temperature=<t>]',
 ].join('\n');
-
-/** Positional arguments and name=value options each subcommand takes; anything else is a usage error. */
-const ARGS: Readonly<Record<string, { positional: number; names: readonly string[] }>> = {
-  calibrate: { positional: 1, names: ['domain', 'alpha-accept', 'alpha-miss', 'delta', 'out'] },
-  decide: { positional: 2, names: [] },
-  simulate: { positional: 0, names: ['seeds', 'calibration-runs', 'steps', 'patience', 'oracle-noise', 'seed'] },
-  run: { positional: 1, names: ['brief', 'oracle-url', 'oracle-model', 'out', 'steps', 'patience', 'seed', 'judges',
-    'calibration', 'rubric', 'temperature'] },
-};
-
-/** Check the words after the subcommand; returns the problem, or null when they fit. */
+const ARGS: Readonly<Record<string, { positional: number; names: readonly string[] }>> = { calibrate: { positional: 1, names: ['domain', 'alpha-accept', 'alpha-miss', 'delta', 'out'] }, decide: { positional: 2, names: [] }, simulate: { positional: 0, names: ['seeds', 'calibration-runs', 'steps', 'patience', 'oracle-noise', 'seed'] }, run: { positional: 1, names: ['brief', 'oracle-url', 'oracle-model', 'out', 'steps', 'patience', 'seed', 'judges', 'calibration', 'rubric', 'temperature'] }, };
 export function checkHillClimbArgs(cmdArgs: readonly string[]): string | null {
   const spec = ARGS[cmdArgs[0] ?? ''];
   if (!spec) return `unknown subcommand: ${cmdArgs[0] ?? '(none)'}`;
@@ -41,90 +25,62 @@ export function checkHillClimbArgs(cmdArgs: readonly string[]): string | null {
   }
   return null;
 }
-
 export interface SimulationOptions {
   readonly seeds: number;
-  /** Fully verified climbs of `steps` steps that feed the calibration. */
   readonly calibrationRuns: number;
   readonly steps: number;
-  /** Plateau patience of every simulated climb (a finite value, as a real run must use). */
   readonly patience: number;
-  /** Standard deviation of the synthetic oracle's error, in units of one proposal step. */
   readonly oracleNoise: number;
   readonly seed: number;
 }
-
-/**
- * Run the loop against a synthetic world where true quality is a number.
- * It checks the mechanism (thresholds, audits, checkpoints); it measures nothing
- * about LFM3 or d1.
- */
 export async function simulateHillClimb(options: SimulationOptions) {
   const meanChange: Record<string, number> = { palette: -0.2, motion: -0.6, composition: -1.2 };
   const quality = (artifact: string): number => Number(artifact.slice(2));
-  const totals = {
-    acceptCalibrated: 0, rejectCalibrated: 0, verifierCallsBaseline: 0, verifierCallsCascade: 0,
-    autoAccepts: 0, wrongAutoAccepts: 0, autoRejects: 0, missedImprovements: 0, improvements: 0,
-    finalQualityBaseline: 0, finalQualityCascade: 0, finalQualityMatched: 0, rollbacks: 0, driftAlarms: 0,
-  };
-
+  const totals = { acceptCalibrated: 0, rejectCalibrated: 0, verifierCallsBaseline: 0, verifierCallsCascade: 0, autoAccepts: 0, wrongAutoAccepts: 0, autoRejects: 0, missedImprovements: 0, improvements: 0, finalQualityBaseline: 0, finalQualityCascade: 0, finalQualityMatched: 0, rollbacks: 0, driftAlarms: 0, };
   for (let s = 0; s < options.seeds; s++) {
     const world = (seed: number) => {
       const rng = mulberry32(seed);
       const gauss = (): number => Math.sqrt(-2 * Math.log(1 - rng())) * Math.cos(2 * Math.PI * rng());
       const truth: boolean[] = [];
       const decisionModel: DecisionOracle = {
-        decide: async ({ state }) => {
+        decide: ({ state }) => {
           const [, a, b] = /<A-(\w+)>\n(.*)\n<\/A-\1>\n\n<B-\1>\n(.*)\n<\/B-\1>$/s.exec(state)!.slice(1);
           const margin = quality(b) - quality(a) + options.oracleNoise * gauss();
-          return { answers: { better: { type: 'noul', probability: 1 / (1 + Math.exp(-2 * margin)) } } };
+          return Promise.resolve({ answers: { better: { type: 'noul', probability: 1 / (1 + Math.exp(-2 * margin)) } } });
         },
       };
       return {
         rng, truth,
         ports: {
-          // Gains shrink as quality rises, so improving proposals get rarer: a plateau.
-          propose: async ({ incumbent, target, widen }: { incumbent: string; target: string; widen: boolean }) => {
+          propose: ({ incumbent, target, widen }: { incumbent: string; target: string; widen: boolean }) => {
             const q = quality(incumbent);
             const next = q + meanChange[target] - 0.15 * q + gauss() * (widen ? 2 : 1);
             truth.push(next > q);
-            return `q=${next}`;
+            return Promise.resolve(`q=${next}`);
           },
           oracle: pairOracle(decisionModel, 'higher q is better'),
-          verify: async (a: string, b: string) => quality(b) > quality(a),
+          verify: (a: string, b: string) => Promise.resolve(quality(b) > quality(a)),
         },
       };
     };
     const base = { targets: Object.keys(meanChange), patience: options.patience, domain: 'simulation' };
-
     const samples: OracleSample[] = [];
     for (let r = 0; r < options.calibrationRuns; r++) {
       const bootSeed = options.seed + s + 1000 * (r + 1);
       const boot = world(bootSeed);
-      const run = await runHillClimb('q=0', boot.ports, {
-        ...base, maxSteps: options.steps, calibration: null, seed: bootSeed, rng: boot.rng,
-      });
+      const run = await runHillClimb('q=0', boot.ports, { ...base, maxSteps: options.steps, calibration: null, seed: bootSeed, rng: boot.rng, });
       for (const st of run.steps) if (st.p !== null && st.gold !== null) samples.push({ p: st.p, gold: st.gold });
     }
     const calibration = calibrateAcceptance(samples);
     if (calibration.acceptAt !== null) totals.acceptCalibrated += 1;
     if (calibration.rejectAt !== null) totals.rejectCalibrated += 1;
-
     const runSeed = options.seed + s + 100_000;
     const plain = world(runSeed);
-    const baseline = await runHillClimb('q=0', plain.ports, {
-      ...base, maxSteps: options.steps, calibration: null, seed: runSeed, rng: plain.rng,
-    });
+    const baseline = await runHillClimb('q=0', plain.ports, { ...base, maxSteps: options.steps, calibration: null, seed: runSeed, rng: plain.rng, });
     const screened = world(runSeed);
-    const cascade = await runHillClimb('q=0', screened.ports, {
-      ...base, maxSteps: options.steps, calibration, seed: runSeed, rng: screened.rng,
-    });
-
-    // What the plain loop reaches when it may spend only as many verifier calls as the cascade did.
+    const cascade = await runHillClimb('q=0', screened.ports, { ...base, maxSteps: options.steps, calibration, seed: runSeed, rng: screened.rng, });
     const budgeted = world(runSeed);
-    const matched = await runHillClimb('q=0', budgeted.ports, {
-      ...base, maxSteps: cascade.verifierCalls, calibration: null, seed: runSeed, rng: budgeted.rng,
-    });
+    const matched = await runHillClimb('q=0', budgeted.ports, { ...base, maxSteps: cascade.verifierCalls, calibration: null, seed: runSeed, rng: budgeted.rng, });
     totals.finalQualityMatched += quality(matched.incumbent);
     totals.verifierCallsBaseline += baseline.verifierCalls;
     totals.verifierCallsCascade += cascade.verifierCalls;
@@ -138,7 +94,6 @@ export async function simulateHillClimb(options: SimulationOptions) {
       if (st.decision === 'reject') { totals.autoRejects += 1; if (screened.truth[i]) totals.missedImprovements += 1; }
     });
   }
-
   const share = (part: number, whole: number): number | null => (whole > 0 ? Math.round((part / whole) * 1000) / 1000 : null);
   return {
     simulation: true,
@@ -160,10 +115,7 @@ export async function simulateHillClimb(options: SimulationOptions) {
     driftAlarms: totals.driftAlarms,
   };
 }
-
-/** Live ports for `run`; injectable so the argument handling is testable without providers. */
 export type LivePortsFactory = (options: LiveRunOptions) => Promise<{ ports: HillClimbPorts<string>; close(): Promise<void> }>;
-
 export async function runHillClimbCommand(cmdArgs: string[], livePorts: LivePortsFactory = buildProductionPorts): Promise<void> {
   const flag = (name: string): string | undefined =>
     cmdArgs.find(arg => arg.startsWith(`${name}=`))?.slice(name.length + 1);
@@ -181,20 +133,17 @@ export async function runHillClimbCommand(cmdArgs: string[], livePorts: LivePort
     }
     return value;
   };
-
   const nonNegative = (name: string, fallback: number): number => {
     const value = num(name, fallback);
     if (value < 0) throw new RangeError(`${name} must be >= 0, got ${value}`);
     return value;
   };
-
   const problem = checkHillClimbArgs(cmdArgs);
   if (problem) {
     console.error(`[hillclimb] ${problem}\n${USAGE}`);
     process.exitCode = 2;
     return;
   }
-
   try {
     if (cmdArgs[0] === 'calibrate') {
       const path = cmdArgs.find((arg, i) => i > 0 && !/^[a-z-]+=/.test(arg))!;
@@ -206,16 +155,13 @@ export async function runHillClimbCommand(cmdArgs: string[], livePorts: LivePort
         if (!line.trim()) continue;
         let row: { p?: unknown; gold?: unknown; domain?: unknown; calibrationId?: unknown };
         try { row = JSON.parse(line); } catch { throw new SyntaxError(`${path}:${i + 1} is not JSON`); }
-        // Loop step records carry p: null (oracle failed) or gold: null (never verified).
         if (typeof row.p !== 'number' || typeof row.gold !== 'boolean') skipped.unverified += 1;
         else if (row.domain !== domain) skipped.otherDomain += 1;
         // Under an active calibration only escalated and audited steps get a verdict: a biased sample.
         else if (row.calibrationId !== null) skipped.underCalibration += 1;
         else samples.push({ p: row.p, gold: row.gold });
       }
-      const calibration = calibrateAcceptance(samples, {
-        alphaAccept: num('alpha-accept', 0.1), alphaMiss: num('alpha-miss', 0.1), delta: num('delta', 0.1),
-      });
+      const calibration = calibrateAcceptance(samples, { alphaAccept: num('alpha-accept', 0.1), alphaMiss: num('alpha-miss', 0.1), delta: num('delta', 0.1), });
       const out = flag('out');
       if (out) writeFileSync(out, `${JSON.stringify(calibration, null, 2)}\n`);
       if (skipped.unverified > 0) console.error(`[hillclimb] skipped ${skipped.unverified} rows without both p and gold`);
@@ -226,9 +172,7 @@ export async function runHillClimbCommand(cmdArgs: string[], livePorts: LivePort
       console.log(JSON.stringify(calibration, null, 2));
       return;
     }
-
     if (cmdArgs[0] === 'decide') {
-      // A path was given, so an unreadable or unusable file is an error, not a silent "escalate".
       let raw: unknown;
       try { raw = JSON.parse(readFileSync(cmdArgs[2], 'utf8')); } catch (error) {
         throw new Error(`cannot read calibration ${cmdArgs[2]}: ${error instanceof Error ? error.message : String(error)}`);
@@ -238,7 +182,6 @@ export async function runHillClimbCommand(cmdArgs: string[], livePorts: LivePort
       console.log(decideStep(Number(cmdArgs[1]), calibration));
       return;
     }
-
     if (cmdArgs[0] === 'run') {
       const required = (name: string): string => {
         const value = flag(name);
@@ -262,7 +205,6 @@ export async function runHillClimbCommand(cmdArgs: string[], livePorts: LivePort
       }
       return;
     }
-
     if (cmdArgs[0] === 'simulate') {
       console.log(JSON.stringify(await simulateHillClimb({
         seeds: int('seeds', 20, 1, 1000), calibrationRuns: int('calibration-runs', 5, 0, 100),
@@ -276,7 +218,6 @@ export async function runHillClimbCommand(cmdArgs: string[], livePorts: LivePort
     process.exitCode = 2;
     return;
   }
-
   console.error(USAGE);
   process.exitCode = 2;
 }

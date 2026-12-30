@@ -33,7 +33,8 @@ describe('HTMLWrapper Security Headers', () => {
 
     expect(html).toContain('aria-label="Generated SVG"');
     expect(html).toContain('width: min(72vmin, 760px)');
-    expect(html).toContain('background: radial-gradient');
+    expect(html).toContain('background: var(--ha-bg)');
+    expect(html).toContain('data-sinter-theme=');
   });
 
   it('should include charset meta tag in all wrappers', () => {

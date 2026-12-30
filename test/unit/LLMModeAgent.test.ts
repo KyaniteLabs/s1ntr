@@ -474,11 +474,15 @@ describe('LLMModeAgent', () => {
     expect(session.lastPlanError).toContain('status=429');
     expect(session.lastPlanError).toContain('retryable=true');
     expect(session.lastPlanError).toContain('quota exceeded');
-    expect(mockSaveRunState).toHaveBeenCalledWith(expect.objectContaining({
-      taskId: 't-provider-error',
-      status: Status.SUSPENDED,
-      lastPlanError: expect.stringContaining('endpoint=https://api.openai.com/v1/chat/completions'),
-    }));
+    expect(mockSaveRunState).toHaveBeenCalledWith(
+      expect.objectContaining({
+        taskId: 't-provider-error',
+        status: Status.SUSPENDED,
+        lastPlanError: expect.stringContaining('endpoint=https://api.openai.com/v1/chat/completions'),
+      }),
+      undefined,
+      { expectedTaskId: 't-provider-error', refuseForeignOverwrite: true },
+    );
   });
 
   it('executeTask rejects unapproved tasks before any LLM call runs', async () => {
@@ -1492,16 +1496,20 @@ describe('LLMModeAgent', () => {
     });
 
     expect(session.status).toBe(Status.SUSPENDED);
-    expect(mockSaveRunState).toHaveBeenCalledWith(expect.objectContaining({
-      taskId: 't-resume-verification-started',
-      phase: 'verification_started',
-      mutatedFiles: ['src/foo.ts'],
-      lastVerification: expect.objectContaining({
-        passed: false,
-        type: 'test',
-        error: 'LLMModeAgent tests failed',
+    expect(mockSaveRunState).toHaveBeenCalledWith(
+      expect.objectContaining({
+        taskId: 't-resume-verification-started',
+        phase: 'verification_started',
+        mutatedFiles: ['src/foo.ts'],
+        lastVerification: expect.objectContaining({
+          passed: false,
+          type: 'test',
+          error: 'LLMModeAgent tests failed',
+        }),
       }),
-    }));
+      undefined,
+      { expectedTaskId: 't-resume-verification-started', refuseForeignOverwrite: true },
+    );
   });
 
   it('suspends with verification_finished and resumes without re-verifying or re-inspecting', async () => {

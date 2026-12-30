@@ -487,7 +487,7 @@ describe('LLMModeSelfImprovementRuntime', () => {
       });
 
       expect(prepared.task).toEqual(expect.objectContaining({
-        id: 'tui-self-1775960700000',
+        id: expect.stringMatching(/^tui-self-1775960700000-[0-9a-f]{8}$/),
         title: 'Bubble Tea TUI self-improvement request',
         description: expect.stringContaining('Fix checkpoint resume handoff behavior'),
         fileHint: 'src/harness/RunStateStore.ts',

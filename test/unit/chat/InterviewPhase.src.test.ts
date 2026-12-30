@@ -12,7 +12,7 @@ import {
   getAllQuestions,
   getPhaseOrder,
   generateSummary,
-} from '../../../src/chat/InterviewPhase.js';
+} from '../../../src/conversation/InterviewPhase.js';
 
 describe('InterviewPhase (src coverage)', () => {
   describe('getNextQuestion - boundary conditions', () => {

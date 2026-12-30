@@ -89,6 +89,7 @@ describe('analytics: PostHog events go to the configured host and carry no promp
     const port = (srv.address() as { port: number }).port;
     process.env.LIMINAL_POSTHOG_KEY = 'phc_test_key_not_real';
     process.env.LIMINAL_POSTHOG_HOST = `http://127.0.0.1:${port}`;
+    process.env.SINTER_TELEMETRY_OPT_IN = '1'; // telemetry is opt-in: key and host alone configure nothing
     try {
       const { PostHogClient } = await import('../../src/analytics/PostHogClient.js');
       const client = new PostHogClient();
@@ -96,7 +97,7 @@ describe('analytics: PostHog events go to the configured host and carry no promp
       client.trackEvent('liminal_variant_generated', { slotId: 'hero', variantHash: 'abc123', dryRun: true });
       await client.shutdown();
     } finally {
-      delete process.env.LIMINAL_POSTHOG_KEY; delete process.env.LIMINAL_POSTHOG_HOST;
+      delete process.env.LIMINAL_POSTHOG_KEY; delete process.env.LIMINAL_POSTHOG_HOST; delete process.env.SINTER_TELEMETRY_OPT_IN;
       await new Promise<void>(r => srv.close(() => r()));
     }
     const all = bodies.join('\n');
@@ -111,6 +112,18 @@ describe('analytics: PostHog events go to the configured host and carry no promp
     delete process.env.LIMINAL_POSTHOG_KEY;
     const { PostHogClient } = await import('../../src/analytics/PostHogClient.js');
     expect(new PostHogClient().isConfigured()).toBe(false);
+  });
+
+  it('a key and host without the opt-in flag configure nothing', async () => {
+    process.env.LIMINAL_POSTHOG_KEY = 'phc_test_key_not_real';
+    process.env.LIMINAL_POSTHOG_HOST = 'http://127.0.0.1:1';
+    delete process.env.SINTER_TELEMETRY_OPT_IN; delete process.env.LIMINAL_TELEMETRY_OPT_IN;
+    try {
+      const { PostHogClient } = await import('../../src/analytics/PostHogClient.js');
+      expect(new PostHogClient().isConfigured()).toBe(false);
+    } finally {
+      delete process.env.LIMINAL_POSTHOG_KEY; delete process.env.LIMINAL_POSTHOG_HOST;
+    }
   });
 
   it('no daemon call site passes prompt text', () => {

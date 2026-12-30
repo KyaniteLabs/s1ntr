@@ -40,7 +40,7 @@ describe('sss-score judge evidence persistence', () => {
   it('persists raw judge replies best-effort under .omx/atelier/judge-evidence', () => {
     expect(block).toMatch(/const persistJudgeEvidence = \(vendor, model, status, failureClass, body\) =>/);
     expect(block).toContain("'atelier', 'judge-evidence'");
-    expect(block).toMatch(/} catch \{ \}\s*\n\s*};/); // best-effort: evidence never blocks scoring
+    expect(block).toMatch(/} catch \(err\) \{[^}]*console\.debug\([^}]*best-effort[^}]*\)/); // best-effort: evidence never blocks scoring
   });
 
   it('evidence payload carries vendor/model/status/class/body/timestamp only — never secrets or request images', () => {
@@ -324,5 +324,165 @@ persistJudgeEvidence('glm-5.3-flash', 'glm-5.3-flash', 500, 'http_500', oversize
     } finally {
       fs.rmSync(run.evidenceRoot, { recursive: true, force: true });
     }
+  });
+});
+
+describe('sss-score temp screenshot cleanup', () => {
+  const source = fs.readFileSync(path.join(process.cwd(), 'bin', 'sinter'), 'utf8');
+  const start = source.indexOf("cmd === 'sss-score'");
+  const end = source.indexOf("cmd === 'gui-evolve'");
+  const block = source.slice(start, end);
+
+  const extractCleanupParts = (): { setup: string; teardown: string } => {
+    const shotStart = block.indexOf("const shotDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sinter-sss-'));");
+    const sigtermLine = "process.once('SIGTERM', onSigterm);";
+    const sigtermEnd = block.indexOf(sigtermLine, shotStart);
+    const finallyStart = block.indexOf("\n  } finally {\n    process.removeListener('exit', cleanupShot);", sigtermEnd);
+    const finallyEnd = block.indexOf('\n  }\n}', finallyStart);
+    if (shotStart < 0 || sigtermEnd < 0 || finallyStart < 0 || finallyEnd < 0) {
+      throw new Error('sss-score cleanup anchors not found in bin/sinter');
+    }
+    return {
+      setup: block.slice(shotStart, sigtermEnd + sigtermLine.length),
+      teardown: block.slice(finallyStart + 1, finallyEnd + '\n  }'.length),
+    };
+  };
+
+  const makeFakeProcess = () => {
+    const listeners = new Map<string, Array<() => void>>();
+    const exitCodes: number[] = [];
+    return {
+      listeners,
+      exitCodes,
+      proc: {
+        once(event: string, fn: () => void) {
+          const list = listeners.get(event) ?? [];
+          list.push(fn);
+          listeners.set(event, list);
+        },
+        removeListener(event: string, fn: () => void) {
+          const list = listeners.get(event) ?? [];
+          listeners.set(event, list.filter((entry) => entry !== fn));
+        },
+        exit(code: number) {
+          exitCodes.push(code);
+        },
+      },
+      count(event: string) {
+        return listeners.get(event)?.length ?? 0;
+      },
+    };
+  };
+
+  it('removes temp shot dir and all signal/exit listeners on normal return and thrown error', () => {
+    const { setup, teardown } = extractCleanupParts();
+    for (const shouldThrow of [false, true]) {
+      const fake = makeFakeProcess();
+      const debugCalls: unknown[][] = [];
+      const sandbox = {
+        fs,
+        os,
+        path,
+        process: fake.proc,
+        console: { debug: (...args: unknown[]) => debugCalls.push(args) },
+        shouldThrow,
+      };
+      const script = `(() => {
+        ${setup}
+        if (shouldThrow) throw new Error('boom');
+        return shotDir;
+        ${teardown}
+      })()`;
+      let caught: Error | null = null;
+      let createdDir = '';
+      try {
+        createdDir = vm.runInContext(script, vm.createContext(sandbox)) as string;
+      } catch (err) {
+        caught = err as Error;
+      }
+      if (shouldThrow) {
+        expect(caught?.message).toBe('boom');
+      } else {
+        expect(caught).toBeNull();
+        expect(fs.existsSync(createdDir)).toBe(false);
+      }
+      expect(fake.count('exit')).toBe(0);
+      expect(fake.count('SIGINT')).toBe(0);
+      expect(fake.count('SIGTERM')).toBe(0);
+      expect(debugCalls).toEqual([]);
+    }
+  });
+
+  it('cleans up temp shot dir and exits with 130/143 on SIGINT/SIGTERM without leaking exit listener', () => {
+    const { setup, teardown } = extractCleanupParts();
+    for (const [signal, expectedCode] of [['SIGINT', 130], ['SIGTERM', 143]] as const) {
+      const fake = makeFakeProcess();
+      let createdDir = '';
+      let activeCounts = { exit: 0, sig: 0 };
+      const sandbox = {
+        fs,
+        os,
+        path,
+        process: fake.proc,
+        console: { debug: () => undefined },
+        trigger: () => {
+          activeCounts = { exit: fake.count('exit'), sig: fake.count(signal) };
+          const handler = fake.listeners.get(signal)?.[0];
+          handler?.();
+        },
+        recordDir: (d: string) => { createdDir = d; },
+      };
+      vm.runInContext(
+        `(() => {
+          ${setup}
+          recordDir(shotDir);
+          trigger();
+          return shotDir;
+          ${teardown}
+        })()`,
+        vm.createContext(sandbox),
+      );
+      expect(activeCounts).toEqual({ exit: 1, sig: 1 });
+      expect(fs.existsSync(createdDir)).toBe(false);
+      expect(fake.exitCodes).toEqual([expectedCode]);
+      expect(fake.count('exit')).toBe(0);
+      expect(fake.count('SIGINT')).toBe(0);
+      expect(fake.count('SIGTERM')).toBe(0);
+    }
+  });
+
+  it('swallows rmSync errors during cleanup without masking the body error', () => {
+    const { setup, teardown } = extractCleanupParts();
+    const fake = makeFakeProcess();
+    const debugCalls: unknown[][] = [];
+    const failingFs = {
+      mkdtempSync: (prefix: string) => fs.mkdtempSync(prefix),
+      rmSync: () => { throw new Error('eperm'); },
+    };
+    let caught: Error | null = null;
+    try {
+      vm.runInContext(
+        `(() => {
+          ${setup}
+          throw new Error('primary');
+          ${teardown}
+        })()`,
+        vm.createContext({
+          fs: failingFs,
+          os,
+          path,
+          process: fake.proc,
+          console: { debug: (...args: unknown[]) => debugCalls.push(args) },
+        }),
+      );
+    } catch (err) {
+      caught = err as Error;
+    }
+    expect(caught?.message).toBe('primary');
+    expect(fake.count('exit')).toBe(0);
+    expect(fake.count('SIGINT')).toBe(0);
+    expect(fake.count('SIGTERM')).toBe(0);
+    expect(debugCalls).toHaveLength(1);
+    expect(String(debugCalls[0]?.[0])).toContain('[sinter] best-effort step failed (bin/sinter):');
   });
 });

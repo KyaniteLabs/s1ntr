@@ -302,6 +302,32 @@ describe('HTMLValidator', () => {
       expect(adjacentDyn.errors.some((e) => e.includes('insertAdjacentHTML called with a dynamic value'))).toBe(true);
     });
 
+    it('rejects inline HTML on* event handler attributes but allows JS property assignments in script', () => {
+      const inlineAttr = `<!DOCTYPE html>
+<html>
+<head><meta charset="UTF-8"><title>Inline Handler</title></head>
+<body><button onclick="alert(1)">Click</button></body>
+</html>`;
+      const attrResult = HTMLValidator.validate(inlineAttr);
+      expect(attrResult.valid).toBe(false);
+      expect(attrResult.errors).toContain('HTML Security: Event handler attributes (on*) are not allowed');
+
+      const jsProp = `<!DOCTYPE html>
+<html>
+<head><meta charset="UTF-8"><title>Script Handler</title></head>
+<body>
+  <button id="go">Go</button>
+  <script>
+    const btn = document.getElementById('go');
+    btn.onclick = () => { btn.textContent = 'Running'; };
+  </script>
+</body>
+</html>`;
+      const jsResult = HTMLValidator.validate(jsProp);
+      expect(jsResult.valid).toBe(true);
+      expect(jsResult.errors).toEqual([]);
+    });
+
     it('should warn about missing title', () => {
       const code = `<!DOCTYPE html>
 <html>

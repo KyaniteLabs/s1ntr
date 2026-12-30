@@ -335,6 +335,22 @@ describe('CompositionAnalyzer', () => {
       expect(domains).toContain('tone');
     });
 
+    it('drops prototype names a model offers as domains', async () => {
+      const analyzer = new CompositionAnalyzer();
+      analyzer.setLLMClient({
+        generate: async () => ({
+          success: true,
+          code: JSON.stringify([
+            { domain: 'constructor', confidence: 0.9, reason: 'no', dependencies: ['toString', '__proto__'] },
+            { domain: 'p5', confidence: 0.8, reason: 'yes', dependencies: ['constructor'] },
+          ]),
+        }),
+      } as never);
+      const results = await analyzer.analyzeWithLLM('anything');
+      expect(results.map((r) => r.domain)).toEqual(['p5']);
+      expect(results[0]?.dependencies).toEqual([]);
+    });
+
     it('should handle prompts with no clear domain', async () => {
       const analyzer = new CompositionAnalyzer({ useLLM: false });
       const results = await analyzer.analyze('xyz unknown abc');

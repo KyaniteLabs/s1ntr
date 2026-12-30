@@ -1,7 +1,5 @@
 import fs from 'node:fs';
-
-/** Read the user config a command cannot run without; a missing file gets an actionable message, not a raw ENOENT. */
-export function readRequiredSinterConfig(configPath: string, command: string): any {
+export function readRequiredSinterConfig(configPath: string, command: string): Record<string, unknown> {
   let text: string;
   try {
     text = fs.readFileSync(configPath, 'utf8');
@@ -11,5 +9,5 @@ export function readRequiredSinterConfig(configPath: string, command: string): a
     }
     throw err;
   }
-  return JSON.parse(text);
+  return JSON.parse(text) as Record<string, unknown>;
 }

@@ -1,8 +1,3 @@
-/**
- * Evaluator-reply and evaluator-image helpers. Kept out of ScoringEngine so judge
- * modules reachable from the production entry import only scoreRenderedEvidence from it.
- */
-
 export function firstJsonObject(input: string): string | undefined {
   const start = input.indexOf('{');
   if (start < 0) return undefined;
@@ -23,16 +18,11 @@ export function firstJsonObject(input: string): string | undefined {
   }
   return undefined;
 }
-
-export async function boundedEvaluatorImages(images: Array<{
-  mimeType: string; dataBase64: string; width?: number; height?: number; label: string;
-}>): Promise<typeof images> {
+export async function boundedEvaluatorImages(images: Array<{ mimeType: string; dataBase64: string; width?: number; height?: number; label: string; }>): Promise<typeof images> {
   if (images.reduce((sum, image) => sum + image.dataBase64.length, 0) < 500_000) return images;
   const { default: sharp } = await import('sharp');
   return Promise.all(images.map(async image => {
-    const { data, info } = await sharp(Buffer.from(image.dataBase64, 'base64'))
-      .resize({ width: 640, height: 640, fit: 'inside', withoutEnlargement: true })
-      .jpeg({ quality: 85 })
+    const { data, info } = await sharp(Buffer.from(image.dataBase64, 'base64')) .resize({ width: 640, height: 640, fit: 'inside', withoutEnlargement: true }) .jpeg({ quality: 85 })
       .toBuffer({ resolveWithObject: true });
     return {
       ...image,
@@ -44,13 +34,7 @@ export async function boundedEvaluatorImages(images: Array<{
     };
   }));
 }
-
-/**
- * Judges reviewing ASCII/terminal art quote backslashes inside their notes, which is
- * invalid JSON ("Bad escaped character"). Parse strictly first; only on failure double
- * each backslash that does not start a valid JSON escape, then parse again.
- */
-export function parseJudgeJson(text: string): any {
+export function parseJudgeJson(text: string): Record<string, unknown> {
   try {
     return JSON.parse(text);
   } catch (strictError) {

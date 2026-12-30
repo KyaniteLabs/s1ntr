@@ -62,6 +62,10 @@ yarn-error.log*
 /output/
 /test-output/
 
+# Generated sample/dogfood output trees (rebuild locally; not source)
+/landing-live/
+/artifacts/
+
 # Test session logs
 test-stream/
 benchmark-output/
@@ -206,3 +210,4 @@ dogfood-campaign/*.json
 node_modules
 dist.build-*/
 dist.prev-*/
+plugins/*/index.js

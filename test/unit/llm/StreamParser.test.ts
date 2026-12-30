@@ -1,10 +1,11 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import {
   parseOpenAIStream,
   parseAnthropicStream,
   parseOllamaStream,
   parseThinkTagStream,
 } from '../../../src/llm/StreamParser.js';
+import { Logger } from '../../../src/utils/Logger.js';
 
 // ── Helpers ──
 
@@ -230,14 +231,14 @@ describe('parseAnthropicStream', () => {
 
 describe('parseOllamaStream', () => {
   it('yields content from response field', async () => {
-    const line = '{"response":"token","done":false}\n';
+    const line = '{"response":"token","done":false}\n{"response":"","done":true}\n';
     const events = await collect(parseOllamaStream(toStream(line)));
 
     expect(events).toEqual([{ type: 'content', content: 'token' }, { type: 'done' }]);
   });
 
   it('yields thinking from thinking field', async () => {
-    const line = '{"thinking":"reasoning","done":false}\n';
+    const line = '{"thinking":"reasoning","done":false}\n{"response":"","done":true}\n';
     const events = await collect(parseOllamaStream(toStream(line)));
 
     expect(events).toEqual([
@@ -278,7 +279,7 @@ describe('parseOllamaStream', () => {
   });
 
   it('yields thinking before content on same line', async () => {
-    const line = '{"thinking":"pondering","response":"answer","done":false}\n';
+    const line = '{"thinking":"pondering","response":"answer","done":false}\n{"response":"","done":true}\n';
     const events = await collect(parseOllamaStream(toStream(line)));
 
     expect(events).toEqual([
@@ -319,6 +320,39 @@ describe('parseOllamaStream', () => {
       { type: 'done' },
     ]);
   });
+});
+
+describe('malformed stream chunks', () => {
+  it('warns once and keeps the valid output when one chunk among good ones is malformed', async () => {
+    const sse = 'data: {"choices":[{"delta":{"content":"ok"}}]}\n\ndata: {bad json}\n\ndata: {"choices":[{"delta":{},"finish_reason":"stop"}]}\n\n';
+    const warn = vi.spyOn(Logger, 'warn').mockImplementation(() => undefined);
+    try {
+      const events = await collect(parseOpenAIStream(toStream(sse)));
+
+      expect(events).toEqual([{ type: 'content', content: 'ok' }, { type: 'done' }]);
+      expect(warn).toHaveBeenCalledTimes(1);
+      expect(warn.mock.calls[0].join(' ')).toMatch(/OpenAI stream: dropped 1 of 3 chunks/);
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it.each([
+    [parseOpenAIStream, 'data: {bad json}\n\n', 'OpenAI'],
+    [parseAnthropicStream, 'data: {bad json}\n\n', 'Anthropic'],
+    [parseOllamaStream, 'not json\n', 'Ollama'],
+  ] as const)('fails instead of returning empty output when every %s chunk is malformed',
+    async (parse, text, provider) => {
+      const quiet = vi.spyOn(Logger, 'warn').mockImplementation(() => undefined);
+      try {
+        const events = await collect(parse(toStream(text)));
+
+        expect(events).toEqual([{ type: 'error',
+          error: expect.stringMatching(new RegExp(`^stream-unreadable: all \\d+ ${provider} stream chunks were malformed$`)) }]);
+      } finally {
+        quiet.mockRestore();
+      }
+    });
 });
 
 // ── parseThinkTagStream ──

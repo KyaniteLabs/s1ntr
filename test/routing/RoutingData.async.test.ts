@@ -3,7 +3,10 @@
  * getRollingPerformance, getOptimalModelBandit, and getBanditStats.
  */
 
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { createRoutingOutcomeAdmission } from '../../src/routing/RoutingOutcomeAdmission.js';
 
 const SHA = 'c'.repeat(64);
@@ -13,28 +16,11 @@ const admit = (domain: string, model: string, criterionScore: number) =>
     artifactDigest: SHA, evidenceDigest: SHA, decisionDigest: SHA,
     rendered: true, identityValid: true, digestMatched: true, degraded: false });
 
-const { mockMkdir, mockWriteFile, mockReadFile, mockRecordOutcome, mockIsReady, mockSelectModel, mockGetDomainStats } = vi.hoisted(() => ({
-  mockMkdir: vi.fn().mockResolvedValue(undefined),
-  mockWriteFile: vi.fn().mockResolvedValue(undefined),
-  mockReadFile: vi.fn().mockRejectedValue(new Error('no file')),
+const { mockRecordOutcome, mockIsReady, mockSelectModel, mockGetDomainStats } = vi.hoisted(() => ({
   mockRecordOutcome: vi.fn(),
   mockIsReady: vi.fn().mockReturnValue(false),
   mockSelectModel: vi.fn().mockReturnValue(null),
   mockGetDomainStats: vi.fn().mockReturnValue(null),
-}));
-
-vi.mock('node:fs/promises', () => ({
-  default: {
-    mkdir: (...args: unknown[]) => mockMkdir(...args),
-    writeFile: (...args: unknown[]) => mockWriteFile(...args),
-    readFile: (...args: unknown[]) => mockReadFile(...args),
-  },
-  mkdir: (...args: unknown[]) => mockMkdir(...args),
-  writeFile: (...args: unknown[]) => mockWriteFile(...args),
-  readFile: (...args: unknown[]) => mockReadFile(...args),
-  // writeFileAtomic (used by recordRoutingOutcome) writes a tmp file then renames it.
-  rename: () => Promise.resolve(),
-  rm: () => Promise.resolve(),
 }));
 
 vi.mock('../../src/routing/GeneratorBanditRouter.js', () => ({
@@ -55,18 +41,28 @@ import {
   getRollingPerformance,
   getOptimalModelBandit,
   getBanditStats,
+  resetRoutingHydration,
 } from '../../src/routing/RoutingData.js';
 
 describe('RoutingData async functions', () => {
+  let routingDir = '';
+  const origRoutingDir = process.env.SINTER_ROUTING_DIR;
+
   beforeEach(() => {
     vi.clearAllMocks();
-    mockMkdir.mockResolvedValue(undefined);
-    mockWriteFile.mockResolvedValue(undefined);
-    mockReadFile.mockRejectedValue(new Error('no file'));
+    resetRoutingHydration();
+    routingDir = mkdtempSync(join(tmpdir(), 'routing-data-test-'));
+    process.env.SINTER_ROUTING_DIR = routingDir;
     mockRecordOutcome.mockReturnValue(undefined);
     mockIsReady.mockReturnValue(false);
     mockSelectModel.mockReturnValue(null);
     mockGetDomainStats.mockReturnValue(null);
+  });
+
+  afterEach(() => {
+    if (origRoutingDir === undefined) delete process.env.SINTER_ROUTING_DIR;
+    else process.env.SINTER_ROUTING_DIR = origRoutingDir;
+    if (routingDir) rmSync(routingDir, { recursive: true, force: true });
   });
 
   describe('recordRoutingOutcome', () => {
@@ -79,9 +75,7 @@ describe('RoutingData async functions', () => {
         timestamp: new Date().toISOString(),
       });
 
-      expect(mockMkdir).toHaveBeenCalledTimes(1);
-      expect(mockWriteFile).toHaveBeenCalledTimes(1);
-      const written = JSON.parse((mockWriteFile.mock.calls[0] as unknown[])[1] as string);
+      const written = JSON.parse(readFileSync(join(routingDir, 'music.json'), 'utf-8'));
       expect(written).toHaveLength(1);
       expect(written[0].domain).toBe('music');
       expect(written[0].model).toBe('local');
@@ -93,7 +87,7 @@ describe('RoutingData async functions', () => {
         { domain: 'music', model: 'local', qualityScore: 0.7, timestamp: '2026-01-01' },
         { domain: 'music', model: 'cloud', qualityScore: 0.5, timestamp: '2026-01-02' },
       ];
-      mockReadFile.mockResolvedValue(JSON.stringify(existing));
+      writeFileSync(join(routingDir, 'music.json'), JSON.stringify(existing));
 
       await recordRoutingOutcome({
         domain: 'music',
@@ -103,7 +97,7 @@ describe('RoutingData async functions', () => {
         timestamp: new Date().toISOString(),
       });
 
-      const written = JSON.parse((mockWriteFile.mock.calls[0] as unknown[])[1] as string);
+      const written = JSON.parse(readFileSync(join(routingDir, 'music.json'), 'utf-8'));
       expect(written).toHaveLength(3);
       expect(written[2].qualityScore).toBe(0.9);
     });
@@ -115,7 +109,7 @@ describe('RoutingData async functions', () => {
         qualityScore: 0.5,
         timestamp: `2026-01-${String(i + 1).padStart(2, '0')}`,
       }));
-      mockReadFile.mockResolvedValue(JSON.stringify(existing));
+      writeFileSync(join(routingDir, 'code.json'), JSON.stringify(existing));
 
       await recordRoutingOutcome({
         domain: 'code',
@@ -125,7 +119,7 @@ describe('RoutingData async functions', () => {
         timestamp: new Date().toISOString(),
       });
 
-      const written = JSON.parse((mockWriteFile.mock.calls[0] as unknown[])[1] as string);
+      const written = JSON.parse(readFileSync(join(routingDir, 'code.json'), 'utf-8'));
       expect(written).toHaveLength(50);
     });
 
@@ -171,7 +165,7 @@ describe('RoutingData async functions', () => {
         qualityScore: 0.5,
         timestamp: `2026-01-${String(i + 1).padStart(2, '0')}`,
       }));
-      mockReadFile.mockResolvedValue(JSON.stringify(records));
+      writeFileSync(join(routingDir, 'music.json'), JSON.stringify(records));
 
       const result = await getRollingPerformance('music');
       expect(result).toBeNull();
@@ -185,7 +179,7 @@ describe('RoutingData async functions', () => {
         { domain: 'code', model: 'cloud', qualityScore: 0.5, timestamp: '2026-01-04' },
         { domain: 'code', model: 'local', qualityScore: 0.7, timestamp: '2026-01-05' },
       ];
-      mockReadFile.mockResolvedValue(JSON.stringify(records));
+      writeFileSync(join(routingDir, 'code.json'), JSON.stringify(records));
 
       const result = await getRollingPerformance('code');
       expect(result).toMatchObject({ local: { count: 3 }, cloud: { count: 2 } });
@@ -203,7 +197,7 @@ describe('RoutingData async functions', () => {
         { domain: 'music', model: 'local', qualityScore: 0.8, timestamp: '2026-01-04' },
         { domain: 'music', model: 'cloud', qualityScore: 0.4, timestamp: '2026-01-05' },
       ];
-      mockReadFile.mockResolvedValue(JSON.stringify(records));
+      writeFileSync(join(routingDir, 'music.json'), JSON.stringify(records));
 
       const result = await getRollingPerformance('music');
       expect(result!.local.count).toBe(4); // 3 hybrid + 1 local

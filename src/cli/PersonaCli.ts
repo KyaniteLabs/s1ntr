@@ -1,6 +1,5 @@
 /* eslint-disable no-console -- CLI command output: console output is intentional */
 import { getMachinePersona, listPersonas } from '../atelier/PersonaFleet.js';
-
 export function runPersonaCommand(cmdArgs: string[]): void {
   const cwd = process.cwd();
   if (cmdArgs[0] === 'list' || cmdArgs.length === 0) {

@@ -45,7 +45,8 @@ describe('HeadlessRendererAdaptor', () => {
     hr.render.mockRejectedValue(new Error('chrome crashed'));
     const out = await new HeadlessRendererAdaptor().renderHtml('<p>x</p>');
     expect(out.succeeded).toBe(false);
-    expect(out.runtimeErrors).toBe(1);
+    expect(out.runtimeErrors).toBe(0);
+    expect(out.infraError).toContain('chrome crashed');
     expect(out.screenshotBase64).toBeUndefined();
   });
 

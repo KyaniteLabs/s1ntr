@@ -1,63 +1,58 @@
-/**
- * CompostHeap — manages the raw input heap for the Compost Mill.
- * Handles file intake, size tracking, and capacity monitoring.
- */
-
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import type { Dirent } from 'node:fs';
 import type { CompostConfig } from './types.js';
+import type { CompostIntakeFilter } from './CompostIntakeFilter.js';
 import { Logger } from '../utils/Logger.js';
-
 export class CompostHeap {
   private heapDir: string;
   private maxHeapSizeBytes: number;
-
-  constructor(config: Partial<CompostConfig> & Pick<CompostConfig, 'heapDir'>) {
+  private intakeFilter?: CompostIntakeFilter;
+  constructor(
+    config: Partial<CompostConfig> & Pick<CompostConfig, 'heapDir'>, intakeFilter?: CompostIntakeFilter,
+  ) {
     this.heapDir = config.heapDir;
     this.maxHeapSizeBytes = config.maxHeapSizeBytes ?? 50 * 1024 * 1024;
+    this.intakeFilter = intakeFilter;
   }
-
-  /** Ensure the heap directory exists. */
-  private async ensureDir(): Promise<void> {
-    await fs.mkdir(this.heapDir, { recursive: true });
-  }
-
-  /** Copy a single file into the heap. Returns the heap path. */
+  private async ensureDir(): Promise<void> { await fs.mkdir(this.heapDir, { recursive: true }); }
   async addFile(srcPath: string): Promise<string> {
     await this.ensureDir();
     const destPath = path.join(this.heapDir, path.basename(srcPath));
     await fs.copyFile(srcPath, destPath);
     return destPath;
   }
-
-  /** Recursively copy a directory into the heap. Returns array of heap paths. */
   async addDirectory(srcPath: string): Promise<string[]> {
     await this.ensureDir();
     const destBase = path.join(this.heapDir, path.basename(srcPath));
     const results: string[] = [];
-
     await this.copyDirRecursive(srcPath, destBase, results);
     return results;
   }
-
   private async copyDirRecursive(src: string, dest: string, results: string[]): Promise<void> {
     await fs.mkdir(dest, { recursive: true });
     const entries = await fs.readdir(src, { withFileTypes: true });
-
     for (const entry of entries) {
+      if (entry.name.startsWith('.')) continue;
+      if (entry.isSymbolicLink()) continue;
       const srcEntry = path.join(src, entry.name);
       const destEntry = path.join(dest, entry.name);
-      if (entry.isDirectory()) {
-        await this.copyDirRecursive(srcEntry, destEntry, results);
-      } else {
+      if (entry.isDirectory()) { await this.copyDirRecursive(srcEntry, destEntry, results); } else {
+        if (this.intakeFilter) {
+          const verdict = await this.intakeFilter.inspectFile(srcEntry, 'heap-add');
+          if (verdict.disposition === 'reject') {
+            Logger.warn(
+              'CompostHeap',
+              `Intake filter rejected ${srcEntry}: ${verdict.reasons.map(r => r.ruleId).join(', ')}`,
+            );
+            continue;
+          }
+        }
         await fs.copyFile(srcEntry, destEntry);
         results.push(destEntry);
       }
     }
   }
-
-  /** Return total bytes of all files in the heap. */
   async getHeapSize(): Promise<number> {
     await this.ensureDir();
     const files = await this.listFiles();
@@ -68,21 +63,16 @@ export class CompostHeap {
     }
     return total;
   }
-
-  /** Return true when heap exceeds 80% of maxHeapSizeBytes. */
   async isOverCapacity(): Promise<boolean> {
     const size = await this.getHeapSize();
     return size > this.maxHeapSizeBytes * 0.8;
   }
-
-  /** Return relative paths of all files in the heap. */
   async listFiles(): Promise<string[]> {
     await this.ensureDir();
     const results: string[] = [];
     await this.walkDir(this.heapDir, '', results);
     return results;
   }
-
   private async walkDir(dir: string, prefix: string, results: string[]): Promise<void> {
     let entries: Dirent[];
     try {
@@ -91,19 +81,12 @@ export class CompostHeap {
       Logger.warn('CompostHeap', 'walkDir failed:', err);
       return;
     }
-
     for (const entry of entries) {
       if (entry.name.startsWith('.')) continue;
       const relPath = prefix ? `${prefix}/${entry.name}` : entry.name;
-      if (entry.isDirectory()) {
-        await this.walkDir(path.join(dir, entry.name), relPath, results);
-      } else {
-        results.push(relPath);
-      }
+      if (entry.isDirectory()) { await this.walkDir(path.join(dir, entry.name), relPath, results); } else { results.push(relPath); }
     }
   }
-
-  /** Remove all files from the heap. */
   async clear(): Promise<void> {
     await this.ensureDir();
     const files = await this.listFiles();
@@ -120,11 +103,6 @@ export class CompostHeap {
       throw new Error(`Heap clear failed for ${errors.length} file(s): ${errors[0].message}`);
     }
   }
-
-  /**
-   * Purge heap contents after digest. Heap-relative paths in `retain` are kept
-   * (e.g. inputs that failed processing); everything else is removed.
-   */
   async purge(retain: string[] = []): Promise<void> {
     if (retain.length === 0) {
       await this.clear();

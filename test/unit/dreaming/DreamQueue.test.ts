@@ -5,7 +5,7 @@
  */
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import { DreamQueue } from '../../../src/dreaming/DreamQueue.js';
+import { DreamQueue, defaultDreamMaxConcurrent } from '../../../src/dreaming/DreamQueue.js';
 
 describe('DreamQueue', () => {
   let queue: DreamQueue;
@@ -136,5 +136,12 @@ describe('DreamQueue', () => {
     expect(ids).toContain(staleHigh);
     expect(ids).toContain(recentLow);
     expect(ids).not.toContain(staleLow);
+  });
+
+  it('scales default dream concurrency down when free RAM is constrained', () => {
+    const gib = 1024 ** 3;
+    expect(defaultDreamMaxConcurrent(0.8 * gib)).toBe(1);
+    expect(defaultDreamMaxConcurrent(3.2 * gib)).toBe(2);
+    expect(defaultDreamMaxConcurrent(6.0 * gib)).toBe(3);
   });
 });

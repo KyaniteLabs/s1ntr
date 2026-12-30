@@ -38,9 +38,9 @@ describe('Security Headers', () => {
     expect(response.headers.get('x-content-type-options')).toBe('nosniff');
   });
 
-  it('should include Strict-Transport-Security header', async () => {
+  it('omits Strict-Transport-Security on plain HTTP loopback', async () => {
     const response = await fetch(`http://localhost:${TEST_PORT}/`);
-    expect(response.headers.get('strict-transport-security')).toBe('max-age=31536000; includeSubDomains; preload');
+    expect(response.headers.get('strict-transport-security')).toBeNull();
   });
 
   it('should remove X-Powered-By header', async () => {

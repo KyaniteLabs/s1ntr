@@ -37,7 +37,7 @@ describe('engine pages through the real capture path', () => {
 
   it('an engine that never gets ready fails as ENGINE_NOT_READY naming the engine', async () => {
     const html = renderNbeFromChoice('slow', validateNbeSettings(EMBERS))
-      .replace('var CONVERGENCE_STEPS = 360;', 'var CONVERGENCE_STEPS = 99999999;');
+      .replace(/var CONVERGENCE_STEPS = \d+;/, 'var CONVERGENCE_STEPS = 99999999;');
     const r = await renderer.render(html, { ...opts, timeout: 4_000 });
     expect(r.success).toBe(false);
     expect(r.error).toContain('ENGINE_NOT_READY:nbe');

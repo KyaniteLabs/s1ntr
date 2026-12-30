@@ -97,6 +97,27 @@ describe('CapabilityRegistry', () => {
     expect(glm54.maxOutputTokens).toBe(131_072);
     expect(glm54.uncappedThinkingMaxOutput).toBe(131_072);
     expect(CapabilityRegistry.supportsVision('glm-5.4')).toBe(false);
+
+    const helium = CapabilityRegistry.getCapabilities('gemini-helium');
+    expect(helium.thinking).toBe(true);
+    expect(helium.thinkingStyle).toBe('effort_level');
+    expect(helium.maxContextTokens).toBe(1_048_576);
+    expect(CapabilityRegistry.supportsVision('gemini-helium')).toBe(true);
+
+    const opus55 = CapabilityRegistry.getCapabilities('claude-opus-5-5');
+    expect(opus55.thinkingStyle).toBe('budget_tokens');
+    expect(opus55.maxContextTokens).toBe(1_000_000);
+    expect(CapabilityRegistry.supportsVision('claude-opus-5-5')).toBe(true);
+
+    const minimaxM4 = CapabilityRegistry.getCapabilities('minimax-m4');
+    expect(minimaxM4.toolUse).toBe(true);
+    expect(minimaxM4.maxContextTokens).toBe(256_000);
+    expect(CapabilityRegistry.supportsVision('minimax-m4')).toBe(true);
+
+    const dsV4Pro = CapabilityRegistry.getCapabilities('deepseek/deepseek-v4-pro');
+    expect(dsV4Pro.thinking).toBe(true);
+    expect(dsV4Pro.thinkingStyle).toBe('reasoning_content');
+    expect(dsV4Pro.maxContextTokens).toBe(128_000);
   });
 
   describe('glob pattern matching', () => {

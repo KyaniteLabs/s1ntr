@@ -1,18 +1,7 @@
 export type DreamModality = 'visual' | 'motion' | 'audio' | 'interaction' | 'multi-layer';
-
-export type DreamExperimentState =
-  | 'planned' | 'frozen' | 'baseline-observed' | 'variants-observed'
-  | 'finding-proposed' | 'transfer-frozen' | 'transfer-observed' | 'completed';
-
+export type DreamExperimentState = | 'planned' | 'frozen' | 'baseline-observed' | 'variants-observed' | 'finding-proposed' | 'transfer-frozen' | 'transfer-observed' | 'completed';
 export type DreamFindingState = 'none' | 'proposed' | 'validated' | 'falsified' | 'inconclusive';
-
-export interface DreamHypothesis {
-  id: string;
-  statement: string;
-  principle: string;
-  expectedEffect: string;
-}
-
+export interface DreamHypothesis { id: string; statement: string; principle: string; expectedEffect: string; }
 export interface DreamFrozenContext {
   sourceDigests: string[];
   knowledgeProfileDigest: string;
@@ -22,18 +11,14 @@ export interface DreamFrozenContext {
   rendererEnvironmentDigest: string;
   evaluatorManifestDigests: string[];
   transferCommitmentDigest: string;
-  /** Canonical Create and owner-review lineage. Absent only on historical, non-admissible plans. */
   liminalParentBindings?: Array<{ createKey: string; ownerReviewKey: string;
     operationId: string; lineageId: string; createCommandDigest: string;
     createReceiptDigest: string; reviewCommandDigest: string;
     reviewDecisionDigest: string; reviewReceiptDigest: string;
     artifactDigest: string; evidenceDigest: string;
-    /** What the parent artifact does (F09); absent when no source was readable. */
     parentTechniqueDigest?: string; parentTechnique?: string;
-    /** Set when the judge's score, not an owner review, admitted this parent. */
     provenance?: 'judge-scoring-evidence' }>;
 }
-
 export interface DreamExperimentPlan {
   aggregateId: string;
   schemaVersion: 1;
@@ -44,10 +29,8 @@ export interface DreamExperimentPlan {
   requiredModalities: DreamModality[];
   lease: { token: string; fencingSequence: number };
 }
-
 export type DreamComparisonOutcome = 'keeper' | 'rejected' | 'inconclusive';
 export type DreamTransferOutcome = 'validated' | 'falsified' | 'inconclusive';
-
 export interface DreamResearchSnapshot {
   aggregateId: string;
   revision: number;
@@ -58,7 +41,6 @@ export interface DreamResearchSnapshot {
   hasUnknownAttempt: boolean;
   leaseCancelled?: boolean;
 }
-
 export type DreamResearchEventType =
   | 'experiment-planned' | 'experiment-frozen' | 'baseline-observed'
   | 'variants-observed' | 'experiment-rejected' | 'experiment-inconclusive'
@@ -68,7 +50,6 @@ export type DreamResearchEventType =
   | 'operation-outcome-unknown' | 'operation-outcome-resolved'
   | 'holdout-accessed' | 'historical-imported' | 'lease-cancelled'
   | 'experiment-abandoned';
-
 export interface DreamResearchEvent {
   aggregateId: string;
   revision: number;
@@ -79,7 +60,6 @@ export interface DreamResearchEvent {
   eventDigest: string;
   createdAt: string;
 }
-
 export interface AppendDreamResearchEvent {
   aggregateId: string;
   expectedRevision: number;
@@ -87,10 +67,4 @@ export interface AppendDreamResearchEvent {
   type: DreamResearchEventType;
   payload: Readonly<Record<string, unknown>>;
 }
-
-export interface DreamAttemptReservation {
-  operationId: string;
-  attempt: number;
-  purpose: string;
-  metered: boolean;
-}
+export interface DreamAttemptReservation { operationId: string; attempt: number; purpose: string; metered: boolean; }

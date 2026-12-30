@@ -112,13 +112,6 @@ function draw() {
     });
   });
 
-  describe('getFitness', () => {
-    it('should return score and issues', () => {
-      const result = CreativeEvaluator.getFitness('invalid');
-      expect(result.issues.length).toBeGreaterThan(0);
-    });
-  });
-
   describe('shader detection', () => {
     it('should detect GLSL shader code', () => {
       const code = `precision highp float;

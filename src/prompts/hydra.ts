@@ -1,5 +1,4 @@
 import { PromptLibrary } from './PromptLibrary.js';
-
 PromptLibrary.register({
   id: 'hydra.generate',
   version: '2.2.0',
@@ -104,7 +103,5 @@ SHOULD:
   tags: ['generator', 'hydra', 'code-only', 'no-markdown'],
   created: '2026-03-20',
   updated: '2026-11-18',
-  metadata: {
-    description: 'Generate Hydra live-coding visual synthesis code',
-  },
+  metadata: { description: 'Generate Hydra live-coding visual synthesis code', },
 });

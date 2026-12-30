@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { parseLibraryIntent, resolveLibraryIntent, eraStampPayload, MAX_LIBRARIES_PER_PIECE } from '../../../src/runtime-core/LibraryIntent.js';
+import { parseLibraryIntent, resolveLibraryIntent, inferScriptGlobalsFromCode, eraStampPayload, MAX_LIBRARIES_PER_PIECE } from '../../../src/runtime-core/LibraryIntent.js';
 
 describe('LibraryIntent connector (#1000)', () => {
 	it('parses a bare library declaration', () => {
@@ -143,5 +143,11 @@ describe('resolveLibraryIntent: declared list unioned with import inference', ()
     const html = wrapPlayable(page, 'three', resolveLibraryIntent(page, page).libraries);
     expect(html).toContain('/vendor/holospot/0.1.0/dist/holo.js');
     expect(html).not.toContain('/mine/holo.js');
+  });
+
+  it('auto-loads script-global micro-kits (SinterFlow, SinterLook, SinterMusic, culori) even when the model omits a trailing libraries: line', () => {
+    const code = 'SinterFlow.seed(7); const hex = culori.formatHex({ mode: "oklch", l: 0.7, c: 0.1, h: 20 }); // SinterLook.apply()';
+    expect(inferScriptGlobalsFromCode(code)).toEqual(['sinter-flow', 'culori']);
+    expect(resolveLibraryIntent(code, code).libraries).toEqual(['sinter-flow', 'culori']);
   });
 });

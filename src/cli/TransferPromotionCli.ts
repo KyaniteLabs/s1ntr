@@ -1,21 +1,15 @@
 import type { TransferPromotionDecision, TransferPromotionReceipt } from '../creative-run/TransferPromotionGate.js';
-
 export interface TransferPromotionSurface {
-  readonly freeze: { readonly freezeDigest: string; readonly ruleId: string;
-    readonly applicability: string; readonly experimentalScope: string };
+  readonly freeze: { readonly freezeDigest: string; readonly ruleId: string; readonly applicability: string; readonly experimentalScope: string };
   evaluate(input: unknown): TransferPromotionDecision;
   promote(decision: TransferPromotionDecision, capabilities: unknown): TransferPromotionReceipt;
 }
-
 function lines(values: readonly string[], empty: string): string {
   return values.length > 0 ? values.map((value) => `- ${value}`).join('\n') : `- ${empty}`;
 }
-
 export function formatTransferPromotionDecision(decision: TransferPromotionDecision): string {
   const comparison = decision.comparison;
-  const copied = comparison.copiedDimensions.length > 0
-    ? comparison.copiedDimensions.join(', ')
-    : 'none';
+  const copied = comparison.copiedDimensions.length > 0 ? comparison.copiedDimensions.join(', ') : 'none';
   return [
     'TRANSFER PROMOTION',
     `Decision: ${decision.status} (${decision.reason})`,
@@ -46,7 +40,6 @@ export function formatTransferPromotionDecision(decision: TransferPromotionDecis
     `Persistence boundary: ${decision.persistenceBoundary}`,
   ].join('\n');
 }
-
 export function formatTransferPromotionReceipt(receipt: TransferPromotionReceipt): string {
   return [
     'TRANSFER PROMOTION RECEIPT',
@@ -60,21 +53,15 @@ export function formatTransferPromotionReceipt(receipt: TransferPromotionReceipt
     `Promotion digest: ${receipt.promotionDigest}`,
   ].join('\n');
 }
-
 export function runTransferPromotionCli(
-  surface: TransferPromotionSurface,
-  command: 'evaluate' | 'promote',
-  payload?: unknown,
+  surface: TransferPromotionSurface, command: 'evaluate' | 'promote', payload?: unknown,
 ): string {
   if (command === 'evaluate') {
     const decision = surface.evaluate(payload);
     return formatTransferPromotionDecision(decision);
   }
   if (command === 'promote' && payload) {
-    const { decision, capabilities } = payload as {
-      decision: TransferPromotionDecision;
-      capabilities: unknown;
-    };
+    const { decision, capabilities } = payload as { decision: TransferPromotionDecision; capabilities: unknown; };
     const receipt = surface.promote(decision, capabilities);
     return formatTransferPromotionReceipt(receipt);
   }

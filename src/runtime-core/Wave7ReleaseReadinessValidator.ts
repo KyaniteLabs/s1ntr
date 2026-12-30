@@ -8,18 +8,9 @@ import {
   type Wave7ReleaseEvidenceManifest,
   type Wave7ReleaseRunKind,
 } from './Wave7ReleaseContract.js';
-import {
-  evaluateWave7CreativeLadder,
-  type Wave7CreativeLadderEvidence,
-} from './Wave7CreativeLadder.js';
-import {
-  createPreSpendFeasibilityProof,
-  type PaidCallSlot,
-  type PreSpendBudgetRow,
-} from '../llm/PreSpendInterlock.js';
-
+import { evaluateWave7CreativeLadder, type Wave7CreativeLadderEvidence, } from './Wave7CreativeLadder.js';
+import { createPreSpendFeasibilityProof, type PaidCallSlot, type PreSpendBudgetRow, } from '../llm/PreSpendInterlock.js';
 export type Wave7EvidenceClass = 'live' | 'execution' | 'deterministic-proof' | 'planned' | 'synthetic' | 'deferred';
-
 export interface Wave7RunEvidenceReceipt extends Wave7ChildEvidenceReceiptBinding {
   generatedAt: string;
   evidenceClass: Wave7EvidenceClass;
@@ -49,17 +40,8 @@ export interface Wave7RunEvidenceReceipt extends Wave7ChildEvidenceReceiptBindin
     currentSource?: boolean;
   };
 }
-
-export const WAVE7_QUALITY_GATES = Object.freeze([
-  'build', 'typecheck', 'lint', 'focused-tests', 'full-suite', 'coverage-ratchet',
-  'packed-install-smoke', 'forgejo-ci', 'leak-audit',
-] as const);
-
-export const WAVE7_AUXILIARY_ARTIFACTS = Object.freeze([
-  'harvest', 'synthesis-model-fingerprint', 'dreams', 'learnings',
-  'product-disposition', 'compound-note', 'release-evidence-manifest',
-] as const);
-
+export const WAVE7_QUALITY_GATES = Object.freeze(['build', 'typecheck', 'lint', 'focused-tests', 'full-suite', 'coverage-ratchet', 'packed-install-smoke', 'forgejo-ci', 'leak-audit',] as const);
+export const WAVE7_AUXILIARY_ARTIFACTS = Object.freeze(['harvest', 'synthesis-model-fingerprint', 'dreams', 'learnings', 'product-disposition', 'compound-note', 'release-evidence-manifest',] as const);
 export interface Wave7ExecutionEvidence {
   generatedAt: string;
   releaseRootDigest: string;
@@ -69,7 +51,6 @@ export interface Wave7ExecutionEvidence {
   passed: boolean;
   artifactDigests: string[];
 }
-
 export interface Wave7PreSpendGateEvidence extends Wave7ExecutionEvidence {
   gate: 'noSpendCirculationProof' | 'preSpendFeasibilityProof' | 'solHighPreSpendApproval';
   planHash: string;
@@ -81,7 +62,6 @@ export interface Wave7PreSpendGateEvidence extends Wave7ExecutionEvidence {
   approvedUsdCeiling?: number;
   totals?: { calls: number; tokens: number; activeMinutes: number; usdUpperBound: number };
 }
-
 export interface Wave7ReleaseEvidenceIndex {
   schemaVersion: 1;
   releaseRootDigest: string;
@@ -90,32 +70,15 @@ export interface Wave7ReleaseEvidenceIndex {
   queueDispositions: QueueDisposition[];
   qualityGates: Record<typeof WAVE7_QUALITY_GATES[number], Wave7ExecutionEvidence>;
   auxiliaryArtifacts: Record<typeof WAVE7_AUXILIARY_ARTIFACTS[number], Wave7ExecutionEvidence>;
-  preSpendProofs: {
-    noSpend: Wave7PreSpendGateEvidence;
-    feasibility: Wave7PreSpendGateEvidence;
-    solApproval: Wave7PreSpendGateEvidence;
-  };
-  roleIdentities: Array<{
-    role: keyof typeof WAVE7_SEAT_FREEZE;
-    provider: string;
-    model: string;
-    effort: string;
-    pipe: string;
-    identityVerified: boolean;
-  }>;
+  preSpendProofs: { noSpend: Wave7PreSpendGateEvidence; feasibility: Wave7PreSpendGateEvidence; solApproval: Wave7PreSpendGateEvidence; };
+  roleIdentities: Array<{ role: keyof typeof WAVE7_SEAT_FREEZE; provider: string; model: string; effort: string; pipe: string; identityVerified: boolean; }>;
   openProductBlockers: Array<{ id: string; severity: 'P0' | 'P1' | 'P2' | 'P3'; summary: string }>;
   totalSpendUsd: number;
   totalProviderCalls: number;
   totalBillableTokens: number;
   activeHours: number;
 }
-
-export interface Wave7ReadinessConjunct {
-  id: string;
-  passed: boolean;
-  failures: string[];
-}
-
+export interface Wave7ReadinessConjunct { id: string; passed: boolean; failures: string[]; }
 export interface Wave7ReleaseReadinessReport {
   schemaVersion: 1;
   wave: 7;
@@ -129,17 +92,9 @@ export interface Wave7ReleaseReadinessReport {
   conjuncts: Wave7ReadinessConjunct[];
   blockers: string[];
 }
-
-export const WAVE7_RELEASE_CONJUNCT_IDS = Object.freeze([
-  'declared-run-closure', 'circulation-ready', 'recovery-ready', 'creative-ladder-ready',
-  'domain-smokes', 'live-assimilation', 'compound-ready', 'seat-and-pre-spend-proof',
-  'queue-disposition', 'studio-cli-shared-organism', 'release-artifacts', 'quality-gates',
-  'budgets-and-product-blockers',
-] as const);
-
+export const WAVE7_RELEASE_CONJUNCT_IDS = Object.freeze([ 'declared-run-closure', 'circulation-ready', 'recovery-ready', 'creative-ladder-ready', 'domain-smokes', 'live-assimilation', 'compound-ready', 'seat-and-pre-spend-proof', 'queue-disposition', 'studio-cli-shared-organism', 'release-artifacts', 'quality-gates', 'budgets-and-product-blockers', ] as const);
 const SHA256 = /^[a-f0-9]{64}$/;
 const FORBIDDEN_LIVE_CLASSES = new Set<Wave7EvidenceClass>(['deterministic-proof', 'planned', 'synthetic', 'deferred']);
-
 const REQUIRED_CLAIMS: Partial<Record<Wave7ReleaseRunKind, readonly string[]>> = {
   circulation: ['full-lifecycle', 'owner-causal-next-create', 'queue-persistence', 'cortex-sole-consumer', 'no-dual-claim', 'no-autonomous-promotion'],
   recovery: ['two-consecutive-cycles', 'restart-recovered', 'no-duplicate-effects', 'no-duplicate-ledger', 'no-autonomous-promotion'],
@@ -151,15 +106,9 @@ const REQUIRED_CLAIMS: Partial<Record<Wave7ReleaseRunKind, readonly string[]>> =
   'sol-review-bootstrap': ['pre-spend-feasibility', 'bootstrap-cap-respected'],
   'sol-review-confirmation': ['sol-high-approved', 'seat-identity-verified'],
 };
-
-function uniqueNonBlank(values: string[]): boolean {
-  return values.length > 0 && values.every(Boolean) && new Set(values).size === values.length;
-}
-
+function uniqueNonBlank(values: string[]): boolean { return values.length > 0 && values.every(Boolean) && new Set(values).size === values.length; }
 function evidenceBindingFailures(
-  manifest: Wave7ReleaseEvidenceManifest,
-  evidence: Wave7ExecutionEvidence,
-  label: string,
+  manifest: Wave7ReleaseEvidenceManifest, evidence: Wave7ExecutionEvidence, label: string,
 ): string[] {
   const failures: string[] = [];
   if (evidence.releaseRootDigest !== manifest.releaseRootDigest) failures.push(`${label}: release root mismatch`);
@@ -171,17 +120,11 @@ function evidenceBindingFailures(
   if (!uniqueNonBlank(evidence.artifactDigests) || evidence.artifactDigests.some(value => !SHA256.test(value))) failures.push(`${label}: artifact digests missing or invalid`);
   return failures;
 }
-
 function preSpendProofFailures(
-  manifest: Wave7ReleaseEvidenceManifest,
-  evidence: Wave7ReleaseEvidenceIndex,
+  manifest: Wave7ReleaseEvidenceManifest, evidence: Wave7ReleaseEvidenceIndex,
 ): string[] {
   const failures: string[] = [];
-  const expected = [
-    ['noSpend', 'noSpendCirculationProof', 'deterministic-proof'],
-    ['feasibility', 'preSpendFeasibilityProof', 'execution'],
-    ['solApproval', 'solHighPreSpendApproval', 'live'],
-  ] as const;
+  const expected = [['noSpend', 'noSpendCirculationProof', 'deterministic-proof'], ['feasibility', 'preSpendFeasibilityProof', 'execution'], ['solApproval', 'solHighPreSpendApproval', 'live'],] as const;
   const allCalls = new Set(evidence.runReceipts.flatMap(receipt => receipt.providerLedgerCallIds));
   for (const [key, gate, evidenceClass] of expected) {
     const proof = evidence.preSpendProofs?.[key];
@@ -189,15 +132,12 @@ function preSpendProofFailures(
     if (proof.gate !== gate || proof.evidenceClass !== evidenceClass || !proof.passed) failures.push(`${gate}: gate class or result is invalid`);
     if (proof.releaseRootDigest !== manifest.releaseRootDigest || proof.releaseHead !== manifest.releaseHead
       || proof.sourceFingerprint !== manifest.sourceFingerprint) failures.push(`${gate}: release binding mismatch`);
-    if (!SHA256.test(proof.planHash) || !uniqueNonBlank(proof.artifactDigests)
-      || proof.artifactDigests.some(value => !SHA256.test(value))) failures.push(`${gate}: bound digests are invalid`);
+    if (!SHA256.test(proof.planHash) || !uniqueNonBlank(proof.artifactDigests) || proof.artifactDigests.some(value => !SHA256.test(value))) failures.push(`${gate}: bound digests are invalid`);
   }
   const feasibility = evidence.preSpendProofs?.feasibility;
   if (feasibility) {
     if (!SHA256.test(feasibility.priceReceiptDigest ?? '')) failures.push('preSpendFeasibilityProof: price receipt digest is invalid');
-    if (!feasibility.declaredSlots || !feasibility.budgetRows || feasibility.approvedUsdCeiling === undefined) {
-      failures.push('preSpendFeasibilityProof: recomputation inputs are missing');
-    } else {
+    if (!feasibility.declaredSlots || !feasibility.budgetRows || feasibility.approvedUsdCeiling === undefined) { failures.push('preSpendFeasibilityProof: recomputation inputs are missing'); } else {
       const recomputed = createPreSpendFeasibilityProof({
         planHash: feasibility.planHash, sourceFingerprint: feasibility.sourceFingerprint,
         priceReceiptDigest: feasibility.priceReceiptDigest ?? '', declaredSlots: feasibility.declaredSlots,
@@ -210,37 +150,27 @@ function preSpendProofFailures(
   if (evidence.preSpendProofs?.noSpend?.providerLedgerCallIds.length) failures.push('noSpendCirculationProof: provider ledger must be empty');
   const approval = evidence.preSpendProofs?.solApproval;
   if (approval) {
-    if (approval.executor?.model !== 'gpt-5.6-sol' || approval.executor.effort !== 'high'
-      || !approval.executor.identityVerified) failures.push('solHighPreSpendApproval: executor identity is invalid');
-    const bootstrapCalls = new Set(evidence.runReceipts
-      .filter(receipt => manifest.declaredRuns.find(slot => slot.id === receipt.runSlotId)?.kind === 'sol-review-bootstrap')
+    if (approval.executor?.model !== 'gpt-5.6-sol' || approval.executor.effort !== 'high' || !approval.executor.identityVerified) failures.push('solHighPreSpendApproval: executor identity is invalid');
+    const bootstrapCalls = new Set(evidence.runReceipts .filter(receipt => manifest.declaredRuns.find(slot => slot.id === receipt.runSlotId)?.kind === 'sol-review-bootstrap')
       .flatMap(receipt => receipt.providerLedgerCallIds));
-    if (!uniqueNonBlank(approval.providerLedgerCallIds)
-      || approval.providerLedgerCallIds.some(id => !allCalls.has(id) || !bootstrapCalls.has(id))) failures.push('solHighPreSpendApproval: ledger binding is missing or invalid');
+    if (!uniqueNonBlank(approval.providerLedgerCallIds) || approval.providerLedgerCallIds.some(id => !allCalls.has(id) || !bootstrapCalls.has(id))) failures.push('solHighPreSpendApproval: ledger binding is missing or invalid');
   }
   return failures;
 }
-
 function validateRunReceipt(
-  manifest: Wave7ReleaseEvidenceManifest,
-  receipt: Wave7RunEvidenceReceipt,
-  kind: Wave7ReleaseRunKind,
+  manifest: Wave7ReleaseEvidenceManifest, receipt: Wave7RunEvidenceReceipt, kind: Wave7ReleaseRunKind,
 ): string[] {
   const failures: string[] = [];
-  try { assertEvidenceReceiptMatchesReleaseManifest(manifest, receipt); } catch (error) {
-    failures.push(error instanceof Error ? error.message : String(error));
-  }
+  try { assertEvidenceReceiptMatchesReleaseManifest(manifest, receipt); } catch (error) { failures.push(error instanceof Error ? error.message : String(error)); }
   if (!Number.isFinite(Date.parse(receipt.generatedAt)) || Date.parse(receipt.generatedAt) < Date.parse(manifest.generatedAt)) failures.push('stale or invalid timestamp');
   if (receipt.evidenceClass !== 'live' || FORBIDDEN_LIVE_CLASSES.has(receipt.evidenceClass)) failures.push('live slot requires evidenceClass=live');
   if (!receipt.livePass) failures.push('livePass is not true');
   if (!uniqueNonBlank(receipt.providerLedgerCallIds)) failures.push('provider ledger call IDs missing or duplicated');
   if (!uniqueNonBlank(receipt.executedEffectIds)) failures.push('executed effect IDs missing or duplicated');
   if (!uniqueNonBlank(receipt.artifactDigests) || receipt.artifactDigests.some(value => !SHA256.test(value))) failures.push('artifact digests missing or invalid');
-  if (!receipt.resolvedIdentity.provider || !receipt.resolvedIdentity.model
-    || !receipt.resolvedIdentity.effort || !receipt.resolvedIdentity.pipe) failures.push('resolved provider/model/effort/pipe identity missing');
+  if (!receipt.resolvedIdentity.provider || !receipt.resolvedIdentity.model || !receipt.resolvedIdentity.effort || !receipt.resolvedIdentity.pipe) failures.push('resolved provider/model/effort/pipe identity missing');
   if (!Number.isFinite(receipt.spendUsd) || receipt.spendUsd < 0) failures.push('invalid spend');
-  if (!receipt.usage || !Number.isFinite(receipt.usage.inputTokens) || receipt.usage.inputTokens < 0
-    || !Number.isFinite(receipt.usage.outputTokens) || receipt.usage.outputTokens < 0) failures.push('invalid token usage');
+  if (!receipt.usage || !Number.isFinite(receipt.usage.inputTokens) || receipt.usage.inputTokens < 0 || !Number.isFinite(receipt.usage.outputTokens) || receipt.usage.outputTokens < 0) failures.push('invalid token usage');
   if (!Number.isFinite(receipt.elapsedMinutes) || receipt.elapsedMinutes < 0 || receipt.elapsedMinutes > manifest.budgets.perCycle.wallMinutes) failures.push('per-cycle wall budget exceeded');
   if (!Number.isInteger(receipt.retryCount) || receipt.retryCount < 0 || receipt.retryCount > manifest.budgets.perCycle.retriesPerStage) failures.push('retry budget exceeded');
   const required = REQUIRED_CLAIMS[kind] ?? [];
@@ -255,22 +185,16 @@ function validateRunReceipt(
   if (kind === 'assimilate') {
     if (!receipt.facts?.modelRoleRecommendation?.trim()) failures.push('model-role recommendation missing');
     if (!receipt.facts?.domainCombinationRecommendation?.trim()) failures.push('domain/combination recommendation missing');
-    if (!receipt.facts?.recommendationEvidenceDigests?.length
-      || receipt.facts.recommendationEvidenceDigests.some(value => !SHA256.test(value))) failures.push('assimilation citations missing or invalid');
+    if (!receipt.facts?.recommendationEvidenceDigests?.length || receipt.facts.recommendationEvidenceDigests.some(value => !SHA256.test(value))) failures.push('assimilation citations missing or invalid');
     if (receipt.facts?.routeBeforeDigest !== receipt.facts?.routeAfterDigest) failures.push('assimilation mutated configured routes');
     if (receipt.facts?.domainRegistryBeforeDigest !== receipt.facts?.domainRegistryAfterDigest) failures.push('assimilation registered a domain');
     if (receipt.facts?.ownerControlled !== true || receipt.facts?.currentSource !== true) failures.push('assimilation is not current-source owner-controlled advice');
   }
   return failures;
 }
-
-function conjunct(id: string, failures: string[]): Wave7ReadinessConjunct {
-  return { id, passed: failures.length === 0, failures };
-}
-
+function conjunct(id: string, failures: string[]): Wave7ReadinessConjunct { return { id, passed: failures.length === 0, failures }; }
 export function validateWave7ReleaseReadiness(
-  manifestValue: unknown,
-  evidence: Wave7ReleaseEvidenceIndex,
+  manifestValue: unknown, evidence: Wave7ReleaseEvidenceIndex,
 ): Wave7ReleaseReadinessReport {
   const manifest = parseWave7ReleaseEvidenceManifest(manifestValue);
   const bySlot = new Map<string, Wave7RunEvidenceReceipt>();
@@ -293,14 +217,11 @@ export function validateWave7ReleaseReadiness(
   const allEffects = evidence.runReceipts.flatMap(receipt => receipt.executedEffectIds);
   if (new Set(allProviderCalls).size !== allProviderCalls.length) receiptFailures.push('provider ledger call IDs are reused across run slots');
   if (new Set(allEffects).size !== allEffects.length) receiptFailures.push('executed effect IDs are reused across run slots');
-
-  const runFailures = (kind: Wave7ReleaseRunKind): string[] => manifest.declaredRuns
-    .filter(slot => slot.kind === kind)
+  const runFailures = (kind: Wave7ReleaseRunKind): string[] => manifest.declaredRuns .filter(slot => slot.kind === kind)
     .flatMap(slot => receiptFailures.filter(failure => failure.startsWith(`${slot.id}:`) || failure === `missing run receipt ${slot.id}`));
   const creative = evaluateWave7CreativeLadder(evidence.creativeLadder);
   const creativeRunFailures = runFailures('creative-lane');
-  const creativeBinding = evidence.creativeLadder.releaseHead === manifest.releaseHead
-    && evidence.creativeLadder.sourceFingerprint === manifest.sourceFingerprint
+  const creativeBinding = evidence.creativeLadder.releaseHead === manifest.releaseHead && evidence.creativeLadder.sourceFingerprint === manifest.sourceFingerprint
     ? [] : ['creative ladder release binding mismatch'];
   const queue = validateQueueDispositions(manifest.queueManifest, evidence.queueDispositions);
   const domainFailures = runFailures('domain-smoke');
@@ -310,8 +231,7 @@ export function validateWave7ReleaseReadiness(
     ? evidenceBindingFailures(manifest, evidence.auxiliaryArtifacts[id], id) : [`${id}: evidence missing`]);
   const budgetFailures: string[] = [];
   const derivedSpend = evidence.runReceipts.reduce((sum, receipt) => sum + receipt.spendUsd, 0);
-  const derivedTokens = evidence.runReceipts.reduce((sum, receipt) =>
-    sum + (receipt.usage?.inputTokens ?? Number.NaN) + (receipt.usage?.outputTokens ?? Number.NaN), 0);
+  const derivedTokens = evidence.runReceipts.reduce((sum, receipt) => sum + (receipt.usage?.inputTokens ?? Number.NaN) + (receipt.usage?.outputTokens ?? Number.NaN), 0);
   const derivedActiveHours = evidence.runReceipts.reduce((sum, receipt) => sum + receipt.elapsedMinutes, 0) / 60;
   if (evidence.totalProviderCalls !== allProviderCalls.length) budgetFailures.push('provider call total does not reconcile to the ledger');
   if (evidence.totalBillableTokens !== derivedTokens) budgetFailures.push('billable token total does not reconcile to receipts');
@@ -332,12 +252,10 @@ export function validateWave7ReleaseReadiness(
     if (identity.model !== frozen.model || identity.effort !== frozen.effort) identityFailures.push(`${role}: frozen model or effort mismatch`);
   }
   for (const receipt of evidence.runReceipts) {
-    const matches = evidence.roleIdentities.filter(identity => identity.provider === receipt.resolvedIdentity.provider
-      && identity.model === receipt.resolvedIdentity.model && identity.effort === receipt.resolvedIdentity.effort
+    const matches = evidence.roleIdentities.filter(identity => identity.provider === receipt.resolvedIdentity.provider && identity.model === receipt.resolvedIdentity.model && identity.effort === receipt.resolvedIdentity.effort
       && identity.pipe === receipt.resolvedIdentity.pipe && identity.identityVerified);
     if (matches.length !== 1) identityFailures.push(`${receipt.runSlotId}: resolved route does not match exactly one frozen role identity`);
   }
-
   const circulationFailures = runFailures('circulation');
   const recoveryFailures = runFailures('recovery');
   const compoundFailures = runFailures('product-delta');
@@ -370,8 +288,4 @@ export function validateWave7ReleaseReadiness(
     conjuncts,
     blockers,
   };
-}
-
-export function expectedWave7ProductReviewer(): typeof WAVE7_SEAT_FREEZE.productReviewer {
-  return WAVE7_SEAT_FREEZE.productReviewer;
 }

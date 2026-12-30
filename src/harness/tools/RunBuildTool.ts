@@ -1,29 +1,16 @@
-/**
- * RunBuild Tool - Run TypeScript build to verify changes
- */
-
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { Tool, type ToolResult, type RunBuildParams, type RunBuildResult } from './types.js';
-
 const execFileAsync = promisify(execFile);
-
 export class RunBuildTool extends Tool {
   readonly name = 'runBuild';
   readonly description = 'Run npm run build to verify TypeScript compiles';
-  
   async execute(params: unknown): Promise<ToolResult<RunBuildResult>> {
     const startTime = Date.now();
     const { timeoutMs = 60000 } = params as RunBuildParams;
-    
     try {
-      const { stdout, stderr } = await execFileAsync('npm', ['run', 'build'], {
-        timeout: timeoutMs,
-        cwd: process.cwd(),
-      });
-      
-      const exitCode = 0; // If we get here, it succeeded
-      
+      const { stdout, stderr } = await execFileAsync('npm', ['run', 'build'], { timeout: timeoutMs, cwd: process.cwd(), });
+      const exitCode = 0;
       return {
         success: true,
         data: {
@@ -35,7 +22,6 @@ export class RunBuildTool extends Tool {
         duration: Date.now() - startTime,
       };
     } catch (error: unknown) {
-      // Build failed
       const execError = error instanceof Error ? error : new Error(String(error));
       const code = (error as { code?: number }).code || 1;
       return {
@@ -52,5 +38,4 @@ export class RunBuildTool extends Tool {
     }
   }
 }
-
 export const runBuildTool = new RunBuildTool();

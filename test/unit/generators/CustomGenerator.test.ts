@@ -118,6 +118,19 @@ describe('CustomGenerator validation contract', () => {
     expect(result.error).toBe('custom output has no <canvas>, <svg>, WebGL, or mount element to render into');
   });
 
+  it('accepts a DOM custom medium when the declared #id mount exists in the document', () => {
+    const gen = new TestableCustomGenerator();
+    const page = [
+      `${DESCRIPTOR_OPEN} {"name":"css-tapestry","runtime":"dom","libraries":[],"renderTarget":"#stage","notes":"Procedural CSS grid tapestry"} -->`,
+      '<!DOCTYPE html><html><head><meta charset="utf-8"><title>CSS Tapestry</title></head>',
+      '<body><div id="stage"></div><script>document.getElementById("stage").dataset.ready = "1";</script></body></html>',
+    ].join('\n');
+    const result = gen.validateForTest(page);
+
+    expect(result.valid).toBe(true);
+    expect(result.descriptor?.runtime).toBe('dom');
+  });
+
   it('rejects non-HTML output (not a document)', () => {
     const gen = new TestableCustomGenerator();
     const result = gen.validateForTest('Here is an idea for a custom medium but no actual HTML.');
@@ -217,6 +230,8 @@ describe('CustomGenerator behavior (two distinct custom mediums)', () => {
 
     expect(complete).toHaveBeenCalledTimes(2);
     expect(complete.mock.calls[1]?.[0].prompt).toContain('did not return a valid self-contained custom-medium artifact');
+    expect(complete.mock.calls[1]?.[0].prompt).toContain('Previous attempt failed validation:');
+    expect(complete.mock.calls[1]?.[0].prompt).toContain('SINTER-META-DESCRIPTOR');
     expect(html).toContain('reaction-diffusion');
   });
 

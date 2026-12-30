@@ -184,11 +184,9 @@ describe('execution lifecycle', () => {
       .rejects.toThrow('CAMPAIGN_LEARNING_AUTHORIZATION_NOT_ACTIVE');
   });
 
-  it('requires an explicit arm: the deprecated three-argument form fails closed', async () => {
+  it('requires a valid gated comparison arm', async () => {
     seed();
     const exec = await life.beginLearningAuthorizationExecution(ID, { ...SCOPE, executionId: 'exec-1' });
-    await expect(life.resolveLearningAuthorizationExecution(ID, exec, SCOPE.now))
-      .rejects.toThrow('CAMPAIGN_LEARNING_EXECUTION_ARM_REQUIRED');
     await expect(life.resolveLearningAuthorizationExecution(ID, exec, 'sideways' as never, SCOPE.now))
       .rejects.toThrow('CAMPAIGN_LEARNING_EXECUTION_ARM_INVALID');
   });
@@ -268,9 +266,22 @@ describe('revoke and consume', () => {
       .rejects.toThrow('CAMPAIGN_LEARNING_AUTHORIZATION_NOT_ACTIVE');
   });
 
-  it('cannot revoke while an execution is in flight', async () => {
+  it('revokes an authorization a crash left executing', async () => {
     seed();
     await life.beginLearningAuthorizationExecution(ID, { ...SCOPE, executionId: 'exec-1' });
+    expect(await life.revokeLearningAuthorization(ID)).toMatchObject({ state: 'revoked' });
+    expect((await life.resolveLearningAuthorizationState(ID)).state).toBe('revoked');
+    await expect(life.beginLearningAuthorizationExecution(ID, { ...SCOPE, executionId: 'exec-1' }))
+      .rejects.toThrow('CAMPAIGN_LEARNING_AUTHORIZATION_NOT_ACTIVE');
+  });
+
+  it('expires an execution whose holder never finished it', async () => {
+    seed(buildEvidence({ expiresAt: '2026-12-01T00:00:00.000Z' }));
+    await life.beginLearningAuthorizationExecution(ID, { ...SCOPE, executionId: 'exec-1' });
+    const later = new Date(Date.parse(SCOPE.now) + 24 * 60 * 60 * 1000 + 1).toISOString();
+    await expect(life.beginLearningAuthorizationExecution(ID, { ...SCOPE, now: later, executionId: 'exec-1' }))
+      .rejects.toThrow('CAMPAIGN_LEARNING_AUTHORIZATION_EXPIRED');
+    expect((await life.resolveLearningAuthorizationState(ID)).state).toBe('expired');
     await expect(life.revokeLearningAuthorization(ID)).rejects.toThrow('CAMPAIGN_LEARNING_AUTHORIZATION_NOT_ACTIVE');
   });
 

@@ -21,7 +21,7 @@ const REQUIRED_HELP_LINES = [
   '  garden <subcommand>         Autonomous gardener: status, rebalance, start, stop, tend [budget]',
   '  emergence <score|probe>     Score or probe emergence for a text or file output',
   '  fs <artifacts|refs|runs>    Inspect Sinter content store: artifacts, refs, runs',
-  '  --learn                     Feed generation results into the quality archive [not with generate]',
+  '  --learn                     Compile domain learning lessons into governed generate via GovernedCreativeTeachingCompiler',
   '  --output, -o <path>         Output directory (relative to project or inside ~/.sinter)',
   '  --output-mode <mode>        svg only: standalone (default) or fragment (inline <svg> for a host page)',
   '  --tokens <a,b,...>          fragment: host CSS custom properties to colour with, e.g. art-red,art-ink',
@@ -74,7 +74,10 @@ describe('liminal CLI provider setup help', () => {
   });
 
   it('keeps CLI provider shorthand wired to canonical runtime endpoints and provider env', async () => {
-    const source = await fs.readFile(binPath, 'utf-8');
+    const source = [
+      await fs.readFile(binPath, 'utf-8'),
+      await fs.readFile(path.join(repoRoot, 'bin', 'lib', 'providerCli.mjs'), 'utf-8'),
+    ].join('\n');
 
     expect(source).toMatch(/glm:\s*\{[\s\S]*?baseUrl:\s*['"]https:\/\/api\.z\.ai\/api\/anthropic['"]/);
     expect(source).toMatch(/minimax:\s*\{[\s\S]*?baseUrl:\s*['"]https:\/\/api\.minimax\.io\/anthropic['"]/);

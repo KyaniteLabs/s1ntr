@@ -158,6 +158,18 @@ describe('SwarmSession record (#1295)', () => {
       expect(record.rounds[0].votes.nova.voteSource).toBeUndefined();
     });
 
+    it("carries a vote's raw reply into the record and leaves it absent when there was none", () => {
+      const result = swarmResult();
+      const reply = '```json\n{"first": "nova", "reasoning": "Nova is the calmer grid."}\n```';
+      result.rounds[1].votes.get('nova')!.rawReply = reply;
+      const record = buildSwarmSessionRecord({
+        result, prompt: 'geometric', sessionId: 's-1', sessionDir: dir,
+      });
+      expect(record.rounds[1].votes.nova.rawReply).toBe(reply);
+      expect('rawReply' in record.rounds[1].votes.kai).toBe(false);
+      expect('rawReply' in record.rounds[0].votes.nova).toBe(false);
+    });
+
     it('maps svg output to .svg and vector output is not p5-renderable', () => {
       const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><rect width="10" height="10"/></svg>';
       expect(candidateExtension(svg)).toBe('.svg');
@@ -197,6 +209,24 @@ describe('SwarmSession record (#1295)', () => {
       expect(previewed).toHaveLength(3);
       // Atomic writes leave no sibling temp files behind.
       expect(readdirSync(dir).filter(name => name.includes('.tmp-'))).toEqual([]);
+    });
+
+    it("writes a vote's raw reply to the session file verbatim, beside the parsed vote", async () => {
+      const result = swarmResult();
+      const reply = '```json\n{"first": "rex", "second": "nova", "reasoning": "Rex is tighter."}\n```';
+      result.rounds[0].votes.get('kai')!.rawReply = reply;
+      const written = await writeSwarmSession(result, 'a geometric grid that breathes', dir, {
+        exportHtml: async () => { throw new Error('skip'); },
+      });
+
+      const onDisk = JSON.parse(readFileSync(written.sessionPath, 'utf-8')) as {
+        rounds: Array<{ votes: Record<string, Record<string, unknown>> }>;
+      };
+      expect(onDisk.rounds[0].votes.kai).toEqual({
+        firstChoice: 'kai', secondChoice: '', reasoning: 'r', rawReply: reply,
+      });
+      // A vote that never had a reply stays without the key.
+      expect('rawReply' in onDisk.rounds[0].votes.nova).toBe(false);
     });
 
     it('keeps the source path when preview export fails', async () => {

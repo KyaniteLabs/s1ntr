@@ -3,7 +3,10 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
 describe('preferences CLI contract', () => {
-  const readCli = () => readFileSync(join(process.cwd(), 'bin', 'sinter'), 'utf8');
+  const readCli = () => [
+    readFileSync(join(process.cwd(), 'bin', 'sinter'), 'utf8'),
+    readFileSync(join(process.cwd(), 'bin', 'lib', 'helpText.mjs'), 'utf8'),
+  ].join('\n');
 
   it('advertises train and model alongside preference export and stats', () => {
     const cli = readCli();

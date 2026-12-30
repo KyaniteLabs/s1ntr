@@ -154,6 +154,30 @@ describe('ProofReceiptValidator', () => {
     }
   });
 
+  it('keeps source fingerprints stable when the tracked wave-8 release root is rewritten', () => {
+    const repoRoot = createRepo();
+    try {
+      const sourceCommit = git(repoRoot, ['rev-parse', 'HEAD']);
+      const beforeRoot = computeProofSourceFingerprint(repoRoot);
+      // The release root is a tracked build input carved out of the gitignored .quality tree.
+      const releaseRoot = join(repoRoot, '.quality', 'wave-8', 'release', 'release-root.json');
+      mkdirSync(join(repoRoot, '.quality', 'wave-8', 'release'), { recursive: true });
+      writeFileSync(releaseRoot, JSON.stringify({ sourceFingerprint: 'a'.repeat(64) }));
+      git(repoRoot, ['add', '-f', '.quality/wave-8/release/release-root.json']);
+      commit(repoRoot, 'freeze release root');
+
+      expect(computeProofSourceFingerprint(repoRoot)).toBe(beforeRoot);
+      expect(readProofSubjectGitCommit(repoRoot)).toBe(sourceCommit);
+
+      // A re-proof rewrites the tracked root with the fingerprint it just computed.
+      writeFileSync(releaseRoot, JSON.stringify({ sourceFingerprint: beforeRoot?.replace(/^sha256:/, '') }));
+
+      expect(computeProofSourceFingerprint(repoRoot)).toBe(beforeRoot);
+    } finally {
+      rmSync(repoRoot, { recursive: true, force: true });
+    }
+  });
+
   it('does not absorb untracked local scratch files into committed receipt fingerprints', () => {
     const repoRoot = createRepo();
     try {

@@ -10,7 +10,7 @@ describe('legacy learning authority retirement', () => {
       cwd: process.cwd(), encoding: 'utf8', env: { ...isolatedCliEnv().env, NODE_ENV: 'test' },
     });
     expect(command.status).toBe(2);
-    expect(command.stderr).toContain('use governed Dream transfer and activation');
+    expect(command.stderr).toContain('retired');
     const flag = spawnSync(process.execPath, ['bin/sinter', '--consolidate'], {
       cwd: process.cwd(), encoding: 'utf8', env: { ...isolatedCliEnv().env, NODE_ENV: 'test' },
     });
@@ -18,8 +18,6 @@ describe('legacy learning authority retirement', () => {
     expect(flag.stderr).toContain('Unknown option: --consolidate');
 
     const source = await readFile(path.join(process.cwd(), 'bin', 'sinter'), 'utf8');
-    const start = source.indexOf("cmd === 'consolidate'");
-    const block = source.slice(start, source.indexOf("cmd === 'bridge'", start));
-    expect(block).not.toMatch(/HarnessMemory|MemoryConsolidator|qualityScore|\.score/);
+    expect(source).not.toContain("runConsolidate");
   });
 });

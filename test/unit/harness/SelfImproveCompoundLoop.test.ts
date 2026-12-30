@@ -78,7 +78,7 @@ describe('SelfImproveCompoundLoop', () => {
       { id, description: 'y'.repeat(400) },
       { provenance: 'harness-memory' },
     );
-    const bullet = formatLearnedGuidanceSection([line]).split('\n')[1];
+    const bullet = formatLearnedGuidanceSection([line]).split('\n').find((l) => l.startsWith('- '))!;
     const tag = `[adaptation:${id} provenance:harness-memory]`;
 
     expect(bullet.startsWith(`- ${tag} y`)).toBe(true);

@@ -90,7 +90,7 @@ describe('PreviewServer Integration Tests', () => {
 
     it('should handle stop when server not started', async () => {
       const result = await previewServer.stop();
-      expect(result).not.toBeNull();
+      expect(result).toBe(true);
     });
 
     it('should handle multiple stop calls gracefully', async () => {
@@ -98,7 +98,7 @@ describe('PreviewServer Integration Tests', () => {
       await previewServer.stop();
       const secondStop = await previewServer.stop();
 
-      expect(secondStop).not.toBeNull();
+      expect(secondStop).toBe(true);
     });
   });
 

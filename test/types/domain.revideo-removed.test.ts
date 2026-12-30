@@ -13,14 +13,15 @@ describe('revideo is not a generatable domain', () => {
     expect(Object.keys(Domain)).not.toContain('REVIDEO');
     expect(Object.values(Domain) as string[]).not.toContain('revideo');
     expect(isValidDomain('revideo')).toBe(false);
-    expect(VIDEO_DOMAINS).toEqual([]);
+    // datamosh and cinema are video domains; hyperframes/revideo stay removed.
+    expect(VIDEO_DOMAINS).toEqual([Domain.DATAMOSH, Domain.CINEMA]);
   });
 
-  it('old stored runs with domain "revideo" load as custom instead of crashing', () => {
-    expect(REMOVED_ART_DOMAIN_ALIASES.revideo).toBe(Domain.CUSTOM);
-    expect(normalizeDomain('revideo')).toBe(Domain.CUSTOM);
-    expect(normalizeDomain('Revideo ')).toBe(Domain.CUSTOM);
-    expect(legacyDomainId('revideo')).toBe('custom');
+  it('old stored runs with domain "revideo" load as freeform instead of crashing', () => {
+    expect(REMOVED_ART_DOMAIN_ALIASES.revideo).toBe(Domain.FREEFORM);
+    expect(normalizeDomain('revideo')).toBe(Domain.FREEFORM);
+    expect(normalizeDomain('Revideo ')).toBe(Domain.FREEFORM);
+    expect(legacyDomainId('revideo')).toBe('freeform');
     // the engine id itself is untouched, so validators/renderers still see 'revideo'
     expect(canonicalDomainId('revideo')).toBe('revideo');
     expect(entryNameForDomain('revideo')).toBe('custom');

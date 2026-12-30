@@ -1,0 +1,732 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Gallery</title>
+  <script data-sinter-ha-boot="v11">(function(){
+var KEY='sinter.hauteAtelier.v11';
+var SYS=['dichroic-veil','oribe-cascade','garnet-nocturne'];
+var DEF_SYS="dichroic-veil",DEF_POL="light";
+var DEF_MODE={'dichroic-veil':'light','oribe-cascade':'light','garnet-nocturne':'dark'};
+function normSys(v){return SYS.indexOf(v)!==-1?v:null;}
+function normMode(v){return v==='light'||v==='dark'?v:null;}
+function readStored(){try{var raw=localStorage.getItem(KEY);if(!raw)return null;var o=JSON.parse(raw);return o&&typeof o==='object'?o:null;}catch(e){return null;}}
+function save(sys,mode){try{localStorage.setItem(KEY,JSON.stringify({system:sys,polarity:mode}));}catch(e){}}
+function resolveInit(){
+  var qSys=null,qMode=null;
+  try{var p=new URLSearchParams(location.search);qSys=normSys((p.get('theme')||'').toLowerCase());qMode=normMode((p.get('mode')||'').toLowerCase());}catch(e){}
+  var s=readStored();
+  var sSys=s?normSys(s.system):null;
+  var sMode=s?normMode(s.polarity):null;
+  var sys=qSys||sSys||DEF_SYS;
+  var mode=qMode||sMode;
+  if(!mode){
+    if(sSys&&!sMode){mode=DEF_MODE[sys]||DEF_POL;}
+    else{mode=DEF_POL;}
+  }
+  return {sys:sys,mode:mode};
+}
+function apply(sys,mode){
+  var el=document.documentElement;
+  el.dataset.sinterTheme=sys;
+  el.dataset.sinterMode=mode;
+  syncUi(sys,mode);
+}
+function syncUi(sys,mode){
+  if(!document.querySelectorAll)return;
+  var btns=document.querySelectorAll('[data-ha-set-theme]');
+  for(var i=0;i<btns.length;i++){btns[i].setAttribute('aria-pressed',btns[i].getAttribute('data-ha-set-theme')===sys?'true':'false');}
+  var toggles=document.querySelectorAll('[data-ha-toggle-mode]');
+  for(var j=0;j<toggles.length;j++){
+    var next=mode==='dark'?'light':'dark';
+    toggles[j].textContent=mode==='dark'?'Dark':'Light';
+    toggles[j].setAttribute('aria-pressed',mode==='dark'?'true':'false');
+    toggles[j].setAttribute('aria-label','Switch to '+next+' mode');
+    toggles[j].setAttribute('title','Switch to '+next+' mode');
+  }
+}
+function wire(){
+  var cur=resolveInit();
+  apply(cur.sys,cur.mode);
+  document.addEventListener('click',function(ev){
+    var t=ev.target&&ev.target.closest?ev.target.closest('[data-ha-set-theme],[data-ha-toggle-mode]'):null;
+    if(!t)return;
+    var el=document.documentElement;
+    var sys=normSys(el.dataset.sinterTheme)||DEF_SYS;
+    var mode=normMode(el.dataset.sinterMode)||DEF_POL;
+    if(t.hasAttribute('data-ha-set-theme')){
+      var nextSys=normSys(t.getAttribute('data-ha-set-theme'));
+      if(nextSys){sys=nextSys;apply(sys,mode);save(sys,mode);}
+    }else if(t.hasAttribute('data-ha-toggle-mode')){
+      mode=mode==='dark'?'light':'dark';
+      apply(sys,mode);save(sys,mode);
+    }
+  });
+}
+var init=resolveInit();
+document.documentElement.dataset.sinterTheme=init.sys;
+document.documentElement.dataset.sinterMode=init.mode;
+if(document.readyState==='loading'){document.addEventListener('DOMContentLoaded',wire);}else{wire();}
+})();</script>
+  <style>
+:root {
+  color-scheme: light;
+  --sinter-bg-void: #dce5e4;
+  --sinter-bg-shell: #e6eded;
+  --sinter-bg-deep: #cfd9d9;
+  --sinter-surface-1: #e3e9ec;
+  --sinter-surface-2: #ebe4ef;
+  --sinter-surface-3: #e2d9e8;
+  --sinter-slab-1: linear-gradient(180deg, #ecf1f2, #dfe7e8);
+  --sinter-slab-2: linear-gradient(180deg, #f0eaf4, #e3dae9);
+  --sinter-slab-3: linear-gradient(180deg, #efe9f3, #dfd5e6);
+  --sinter-slab-sunken: linear-gradient(180deg, #cfd9d9, #d8e2e2);
+  --sinter-line: rgba(75, 45, 86, 0.20);
+  --sinter-line-strong: rgba(75, 45, 86, 0.36);
+  --sinter-text: #17121b;
+  --sinter-muted: #33283c;
+  --sinter-dim: #4c3e57;
+  --sinter-kyanite: #4b2d56;
+  --sinter-kyanite-hi: #633d72;
+  --sinter-kyanite-deep: #351e3e;
+  --sinter-kyanite-dim: rgb(75 45 86 / 0.14);
+  --sinter-kyanite-ink: #faf6f2;
+  --sinter-ember: #5f4326;
+  --sinter-ember-hi: #7a5835;
+  --sinter-ember-deep: #46301a;
+  --sinter-ember-dim: rgb(95 67 38 / 0.14);
+  --sinter-ember-ink: #faf6f2;
+  --sinter-radius: 8px;
+  --sinter-radius-sm: 6px;
+  --sinter-light-angle: 132deg;
+  --sinter-piping: linear-gradient(132deg, rgb(143 180 173 / 0.60) 0%, rgb(117 136 184 / 0.48) 38%, rgb(198 164 206 / 0.52) 72%, rgb(164 138 98 / 0.50) 100%);
+  --sinter-rabbet-shadow: inset 0 1px 0 rgb(255 255 255 / 0.78), inset 0 0 0 1px rgb(255 255 255 / 0.36), 0 0 0 1px rgb(75 45 86 / 0.14), 0 12px 28px rgb(48 28 58 / 0.14);
+  --sinter-weave: url("data:image/svg+xml,%3Csvg xmlns='http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg' width='12' height='12'%3E%3Cpath d='M0 12L12 0M-3 3L3-3M9 15L15 9' stroke='%234b2d56' stroke-width='0.5' stroke-opacity='0.075'/%3E%3Cpath d='M0 0L12 12M9-3L15 3M-3 9L3 15' stroke='%234b807a' stroke-width='0.45' stroke-opacity='0.065'/%3E%3C/svg%3E");
+  --sinter-collar-accent: rgba(75, 45, 86, 0.28);
+  --font-display: 'Newsreader', 'Iowan Old Style', Georgia, serif;
+  --font-body: 'Plus Jakarta Sans', ui-sans-serif, system-ui, -apple-system, sans-serif;
+  --font-mono: 'IBM Plex Mono', 'JetBrains Mono', ui-monospace, monospace;
+  --ha-bg: #dce5e4;
+  --ha-shell: #e6eded;
+  --ha-deep: #cfd9d9;
+  --ha-surface-1: #e3e9ec;
+  --ha-surface-2: #ebe4ef;
+  --ha-slab-1: linear-gradient(180deg, #ecf1f2, #dfe7e8);
+  --ha-slab-2: linear-gradient(180deg, #f0eaf4, #e3dae9);
+  --ha-line: rgba(75, 45, 86, 0.20);
+  --ha-line-strong: rgba(75, 45, 86, 0.36);
+  --ha-text: #17121b;
+  --ha-muted: #33283c;
+  --ha-dim: #4c3e57;
+  --ha-accent: #4b2d56;
+  --ha-accent-hi: #633d72;
+  --ha-accent-ink: #faf6f2;
+  --ha-action: #5f4326;
+  --ha-action-hi: #7a5835;
+  --ha-action-deep: #46301a;
+  --ha-action-ink: #faf6f2;
+  --ha-radius: 8px;
+  --ha-radius-sm: 6px;
+  --ha-rabbet: inset 0 1px 0 rgb(255 255 255 / 0.78), inset 0 0 0 1px rgb(255 255 255 / 0.36), 0 0 0 1px rgb(75 45 86 / 0.14), 0 12px 28px rgb(48 28 58 / 0.14);
+  --ha-weave: url("data:image/svg+xml,%3Csvg xmlns='http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg' width='12' height='12'%3E%3Cpath d='M0 12L12 0M-3 3L3-3M9 15L15 9' stroke='%234b2d56' stroke-width='0.5' stroke-opacity='0.075'/%3E%3Cpath d='M0 0L12 12M9-3L15 3M-3 9L3 15' stroke='%234b807a' stroke-width='0.45' stroke-opacity='0.065'/%3E%3C/svg%3E");
+  --ha-grain: url("data:image/svg+xml,%3Csvg xmlns='http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg' width='128' height='128'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.86' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='128' height='128' filter='url(%23n)' opacity='0.045'/%3E%3C/svg%3E");
+  --ha-collar: rgba(75, 45, 86, 0.28);
+  --ha-font-display: 'Newsreader', 'Iowan Old Style', Georgia, serif;
+  --ha-font-body: 'Plus Jakarta Sans', ui-sans-serif, system-ui, -apple-system, sans-serif;
+  --ha-font-mono: 'IBM Plex Mono', 'JetBrains Mono', ui-monospace, monospace;
+  --ha-scope-bg: #e8efef;
+  --ha-scope-ink: #17121b;
+  --ha-scope-accent: #4b2d56;
+  --ha-scope-hue: 174;
+  --ha-scope-span: 112;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-sinter-mode]) {
+  color-scheme: dark;
+  --sinter-bg-void: #12111a;
+  --sinter-bg-shell: #171422;
+  --sinter-bg-deep: #0c0b12;
+  --sinter-surface-1: #1c182a;
+  --sinter-surface-2: #241d34;
+  --sinter-surface-3: #2d243e;
+  --sinter-slab-1: linear-gradient(180deg, #211c30, #161320);
+  --sinter-slab-2: linear-gradient(180deg, #29213a, #1d172b);
+  --sinter-slab-3: linear-gradient(180deg, #312743, #231c31);
+  --sinter-slab-sunken: linear-gradient(180deg, #0c0b12, #110f19);
+  --sinter-line: rgba(214, 182, 228, 0.18);
+  --sinter-line-strong: rgba(214, 182, 228, 0.34);
+  --sinter-text: #f3f1f6;
+  --sinter-muted: #d6cde2;
+  --sinter-dim: #b9add0;
+  --sinter-kyanite: #8fd2c8;
+  --sinter-kyanite-hi: #b2e4dc;
+  --sinter-kyanite-deep: #4b807a;
+  --sinter-kyanite-dim: rgb(143 210 200 / 0.16);
+  --sinter-kyanite-ink: #12111a;
+  --sinter-ember: #dcb9eb;
+  --sinter-ember-hi: #ead2f4;
+  --sinter-ember-deep: #8c639e;
+  --sinter-ember-dim: rgb(220 185 235 / 0.16);
+  --sinter-ember-ink: #17121b;
+  --sinter-radius: 8px;
+  --sinter-radius-sm: 6px;
+  --sinter-light-angle: 132deg;
+  --sinter-piping: linear-gradient(132deg, rgb(143 210 200 / 0.44) 0%, rgb(156 176 236 / 0.36) 40%, rgb(220 185 235 / 0.46) 74%, rgb(189 151 196 / 0.38) 100%);
+  --sinter-rabbet-shadow: inset 0 1px 0 rgb(220 198 232 / 0.24), inset 0 0 0 1px rgb(18 14 26 / 0.50), 0 0 0 1px rgb(214 182 228 / 0.20), 0 16px 36px rgb(8 5 14 / 0.56);
+  --sinter-weave: url("data:image/svg+xml,%3Csvg xmlns='http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg' width='12' height='12'%3E%3Cpath d='M0 12L12 0M-3 3L3-3M9 15L15 9' stroke='%23e2cdf0' stroke-width='0.5' stroke-opacity='0.08'/%3E%3Cpath d='M0 0L12 12M9-3L15 3M-3 9L3 15' stroke='%238fd2c8' stroke-width='0.45' stroke-opacity='0.065'/%3E%3C/svg%3E");
+  --sinter-collar-accent: rgba(214, 182, 228, 0.28);
+  --font-display: 'Newsreader', 'Iowan Old Style', Georgia, serif;
+  --font-body: 'Plus Jakarta Sans', ui-sans-serif, system-ui, -apple-system, sans-serif;
+  --font-mono: 'IBM Plex Mono', 'JetBrains Mono', ui-monospace, monospace;
+  --ha-bg: #12111a;
+  --ha-shell: #171422;
+  --ha-deep: #0c0b12;
+  --ha-surface-1: #1c182a;
+  --ha-surface-2: #241d34;
+  --ha-slab-1: linear-gradient(180deg, #211c30, #161320);
+  --ha-slab-2: linear-gradient(180deg, #29213a, #1d172b);
+  --ha-line: rgba(214, 182, 228, 0.18);
+  --ha-line-strong: rgba(214, 182, 228, 0.34);
+  --ha-text: #f3f1f6;
+  --ha-muted: #d6cde2;
+  --ha-dim: #b9add0;
+  --ha-accent: #8fd2c8;
+  --ha-accent-hi: #b2e4dc;
+  --ha-accent-ink: #12111a;
+  --ha-action: #dcb9eb;
+  --ha-action-hi: #ead2f4;
+  --ha-action-deep: #8c639e;
+  --ha-action-ink: #17121b;
+  --ha-radius: 8px;
+  --ha-radius-sm: 6px;
+  --ha-rabbet: inset 0 1px 0 rgb(220 198 232 / 0.24), inset 0 0 0 1px rgb(18 14 26 / 0.50), 0 0 0 1px rgb(214 182 228 / 0.20), 0 16px 36px rgb(8 5 14 / 0.56);
+  --ha-weave: url("data:image/svg+xml,%3Csvg xmlns='http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg' width='12' height='12'%3E%3Cpath d='M0 12L12 0M-3 3L3-3M9 15L15 9' stroke='%23e2cdf0' stroke-width='0.5' stroke-opacity='0.08'/%3E%3Cpath d='M0 0L12 12M9-3L15 3M-3 9L3 15' stroke='%238fd2c8' stroke-width='0.45' stroke-opacity='0.065'/%3E%3C/svg%3E");
+  --ha-grain: url("data:image/svg+xml,%3Csvg xmlns='http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg' width='128' height='128'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.86' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='128' height='128' filter='url(%23n)' opacity='0.045'/%3E%3C/svg%3E");
+  --ha-collar: rgba(214, 182, 228, 0.28);
+  --ha-font-display: 'Newsreader', 'Iowan Old Style', Georgia, serif;
+  --ha-font-body: 'Plus Jakarta Sans', ui-sans-serif, system-ui, -apple-system, sans-serif;
+  --ha-font-mono: 'IBM Plex Mono', 'JetBrains Mono', ui-monospace, monospace;
+  --ha-scope-bg: #12111a;
+  --ha-scope-ink: #f3f1f6;
+  --ha-scope-accent: #dcb9eb;
+  --ha-scope-hue: 174;
+  --ha-scope-span: 118;
+  }
+}
+[data-sinter-theme="dichroic-veil"][data-sinter-mode="light"] {
+  color-scheme: light;
+  --sinter-bg-void: #dce5e4;
+  --sinter-bg-shell: #e6eded;
+  --sinter-bg-deep: #cfd9d9;
+  --sinter-surface-1: #e3e9ec;
+  --sinter-surface-2: #ebe4ef;
+  --sinter-surface-3: #e2d9e8;
+  --sinter-slab-1: linear-gradient(180deg, #ecf1f2, #dfe7e8);
+  --sinter-slab-2: linear-gradient(180deg, #f0eaf4, #e3dae9);
+  --sinter-slab-3: linear-gradient(180deg, #efe9f3, #dfd5e6);
+  --sinter-slab-sunken: linear-gradient(180deg, #cfd9d9, #d8e2e2);
+  --sinter-line: rgba(75, 45, 86, 0.20);
+  --sinter-line-strong: rgba(75, 45, 86, 0.36);
+  --sinter-text: #17121b;
+  --sinter-muted: #33283c;
+  --sinter-dim: #4c3e57;
+  --sinter-kyanite: #4b2d56;
+  --sinter-kyanite-hi: #633d72;
+  --sinter-kyanite-deep: #351e3e;
+  --sinter-kyanite-dim: rgb(75 45 86 / 0.14);
+  --sinter-kyanite-ink: #faf6f2;
+  --sinter-ember: #5f4326;
+  --sinter-ember-hi: #7a5835;
+  --sinter-ember-deep: #46301a;
+  --sinter-ember-dim: rgb(95 67 38 / 0.14);
+  --sinter-ember-ink: #faf6f2;
+  --sinter-radius: 8px;
+  --sinter-radius-sm: 6px;
+  --sinter-light-angle: 132deg;
+  --sinter-piping: linear-gradient(132deg, rgb(143 180 173 / 0.60) 0%, rgb(117 136 184 / 0.48) 38%, rgb(198 164 206 / 0.52) 72%, rgb(164 138 98 / 0.50) 100%);
+  --sinter-rabbet-shadow: inset 0 1px 0 rgb(255 255 255 / 0.78), inset 0 0 0 1px rgb(255 255 255 / 0.36), 0 0 0 1px rgb(75 45 86 / 0.14), 0 12px 28px rgb(48 28 58 / 0.14);
+  --sinter-weave: url("data:image/svg+xml,%3Csvg xmlns='http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg' width='12' height='12'%3E%3Cpath d='M0 12L12 0M-3 3L3-3M9 15L15 9' stroke='%234b2d56' stroke-width='0.5' stroke-opacity='0.075'/%3E%3Cpath d='M0 0L12 12M9-3L15 3M-3 9L3 15' stroke='%234b807a' stroke-width='0.45' stroke-opacity='0.065'/%3E%3C/svg%3E");
+  --sinter-collar-accent: rgba(75, 45, 86, 0.28);
+  --font-display: 'Newsreader', 'Iowan Old Style', Georgia, serif;
+  --font-body: 'Plus Jakarta Sans', ui-sans-serif, system-ui, -apple-system, sans-serif;
+  --font-mono: 'IBM Plex Mono', 'JetBrains Mono', ui-monospace, monospace;
+  --ha-bg: #dce5e4;
+  --ha-shell: #e6eded;
+  --ha-deep: #cfd9d9;
+  --ha-surface-1: #e3e9ec;
+  --ha-surface-2: #ebe4ef;
+  --ha-slab-1: linear-gradient(180deg, #ecf1f2, #dfe7e8);
+  --ha-slab-2: linear-gradient(180deg, #f0eaf4, #e3dae9);
+  --ha-line: rgba(75, 45, 86, 0.20);
+  --ha-line-strong: rgba(75, 45, 86, 0.36);
+  --ha-text: #17121b;
+  --ha-muted: #33283c;
+  --ha-dim: #4c3e57;
+  --ha-accent: #4b2d56;
+  --ha-accent-hi: #633d72;
+  --ha-accent-ink: #faf6f2;
+  --ha-action: #5f4326;
+  --ha-action-hi: #7a5835;
+  --ha-action-deep: #46301a;
+  --ha-action-ink: #faf6f2;
+  --ha-radius: 8px;
+  --ha-radius-sm: 6px;
+  --ha-rabbet: inset 0 1px 0 rgb(255 255 255 / 0.78), inset 0 0 0 1px rgb(255 255 255 / 0.36), 0 0 0 1px rgb(75 45 86 / 0.14), 0 12px 28px rgb(48 28 58 / 0.14);
+  --ha-weave: url("data:image/svg+xml,%3Csvg xmlns='http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg' width='12' height='12'%3E%3Cpath d='M0 12L12 0M-3 3L3-3M9 15L15 9' stroke='%234b2d56' stroke-width='0.5' stroke-opacity='0.075'/%3E%3Cpath d='M0 0L12 12M9-3L15 3M-3 9L3 15' stroke='%234b807a' stroke-width='0.45' stroke-opacity='0.065'/%3E%3C/svg%3E");
+  --ha-grain: url("data:image/svg+xml,%3Csvg xmlns='http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg' width='128' height='128'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.86' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='128' height='128' filter='url(%23n)' opacity='0.045'/%3E%3C/svg%3E");
+  --ha-collar: rgba(75, 45, 86, 0.28);
+  --ha-font-display: 'Newsreader', 'Iowan Old Style', Georgia, serif;
+  --ha-font-body: 'Plus Jakarta Sans', ui-sans-serif, system-ui, -apple-system, sans-serif;
+  --ha-font-mono: 'IBM Plex Mono', 'JetBrains Mono', ui-monospace, monospace;
+  --ha-scope-bg: #e8efef;
+  --ha-scope-ink: #17121b;
+  --ha-scope-accent: #4b2d56;
+  --ha-scope-hue: 174;
+  --ha-scope-span: 112;
+}
+[data-sinter-theme="dichroic-veil"][data-sinter-mode="dark"] {
+  color-scheme: dark;
+  --sinter-bg-void: #12111a;
+  --sinter-bg-shell: #171422;
+  --sinter-bg-deep: #0c0b12;
+  --sinter-surface-1: #1c182a;
+  --sinter-surface-2: #241d34;
+  --sinter-surface-3: #2d243e;
+  --sinter-slab-1: linear-gradient(180deg, #211c30, #161320);
+  --sinter-slab-2: linear-gradient(180deg, #29213a, #1d172b);
+  --sinter-slab-3: linear-gradient(180deg, #312743, #231c31);
+  --sinter-slab-sunken: linear-gradient(180deg, #0c0b12, #110f19);
+  --sinter-line: rgba(214, 182, 228, 0.18);
+  --sinter-line-strong: rgba(214, 182, 228, 0.34);
+  --sinter-text: #f3f1f6;
+  --sinter-muted: #d6cde2;
+  --sinter-dim: #b9add0;
+  --sinter-kyanite: #8fd2c8;
+  --sinter-kyanite-hi: #b2e4dc;
+  --sinter-kyanite-deep: #4b807a;
+  --sinter-kyanite-dim: rgb(143 210 200 / 0.16);
+  --sinter-kyanite-ink: #12111a;
+  --sinter-ember: #dcb9eb;
+  --sinter-ember-hi: #ead2f4;
+  --sinter-ember-deep: #8c639e;
+  --sinter-ember-dim: rgb(220 185 235 / 0.16);
+  --sinter-ember-ink: #17121b;
+  --sinter-radius: 8px;
+  --sinter-radius-sm: 6px;
+  --sinter-light-angle: 132deg;
+  --sinter-piping: linear-gradient(132deg, rgb(143 210 200 / 0.44) 0%, rgb(156 176 236 / 0.36) 40%, rgb(220 185 235 / 0.46) 74%, rgb(189 151 196 / 0.38) 100%);
+  --sinter-rabbet-shadow: inset 0 1px 0 rgb(220 198 232 / 0.24), inset 0 0 0 1px rgb(18 14 26 / 0.50), 0 0 0 1px rgb(214 182 228 / 0.20), 0 16px 36px rgb(8 5 14 / 0.56);
+  --sinter-weave: url("data:image/svg+xml,%3Csvg xmlns='http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg' width='12' height='12'%3E%3Cpath d='M0 12L12 0M-3 3L3-3M9 15L15 9' stroke='%23e2cdf0' stroke-width='0.5' stroke-opacity='0.08'/%3E%3Cpath d='M0 0L12 12M9-3L15 3M-3 9L3 15' stroke='%238fd2c8' stroke-width='0.45' stroke-opacity='0.065'/%3E%3C/svg%3E");
+  --sinter-collar-accent: rgba(214, 182, 228, 0.28);
+  --font-display: 'Newsreader', 'Iowan Old Style', Georgia, serif;
+  --font-body: 'Plus Jakarta Sans', ui-sans-serif, system-ui, -apple-system, sans-serif;
+  --font-mono: 'IBM Plex Mono', 'JetBrains Mono', ui-monospace, monospace;
+  --ha-bg: #12111a;
+  --ha-shell: #171422;
+  --ha-deep: #0c0b12;
+  --ha-surface-1: #1c182a;
+  --ha-surface-2: #241d34;
+  --ha-slab-1: linear-gradient(180deg, #211c30, #161320);
+  --ha-slab-2: linear-gradient(180deg, #29213a, #1d172b);
+  --ha-line: rgba(214, 182, 228, 0.18);
+  --ha-line-strong: rgba(214, 182, 228, 0.34);
+  --ha-text: #f3f1f6;
+  --ha-muted: #d6cde2;
+  --ha-dim: #b9add0;
+  --ha-accent: #8fd2c8;
+  --ha-accent-hi: #b2e4dc;
+  --ha-accent-ink: #12111a;
+  --ha-action: #dcb9eb;
+  --ha-action-hi: #ead2f4;
+  --ha-action-deep: #8c639e;
+  --ha-action-ink: #17121b;
+  --ha-radius: 8px;
+  --ha-radius-sm: 6px;
+  --ha-rabbet: inset 0 1px 0 rgb(220 198 232 / 0.24), inset 0 0 0 1px rgb(18 14 26 / 0.50), 0 0 0 1px rgb(214 182 228 / 0.20), 0 16px 36px rgb(8 5 14 / 0.56);
+  --ha-weave: url("data:image/svg+xml,%3Csvg xmlns='http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg' width='12' height='12'%3E%3Cpath d='M0 12L12 0M-3 3L3-3M9 15L15 9' stroke='%23e2cdf0' stroke-width='0.5' stroke-opacity='0.08'/%3E%3Cpath d='M0 0L12 12M9-3L15 3M-3 9L3 15' stroke='%238fd2c8' stroke-width='0.45' stroke-opacity='0.065'/%3E%3C/svg%3E");
+  --ha-grain: url("data:image/svg+xml,%3Csvg xmlns='http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg' width='128' height='128'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.86' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='128' height='128' filter='url(%23n)' opacity='0.045'/%3E%3C/svg%3E");
+  --ha-collar: rgba(214, 182, 228, 0.28);
+  --ha-font-display: 'Newsreader', 'Iowan Old Style', Georgia, serif;
+  --ha-font-body: 'Plus Jakarta Sans', ui-sans-serif, system-ui, -apple-system, sans-serif;
+  --ha-font-mono: 'IBM Plex Mono', 'JetBrains Mono', ui-monospace, monospace;
+  --ha-scope-bg: #12111a;
+  --ha-scope-ink: #f3f1f6;
+  --ha-scope-accent: #dcb9eb;
+  --ha-scope-hue: 174;
+  --ha-scope-span: 118;
+}
+[data-sinter-theme="oribe-cascade"][data-sinter-mode="light"] {
+  color-scheme: light;
+  --sinter-bg-void: #d2e6dc;
+  --sinter-bg-shell: #dceddf;
+  --sinter-bg-deep: #c4dcd0;
+  --sinter-surface-1: #dceee5;
+  --sinter-surface-2: #d3e9de;
+  --sinter-surface-3: #c9e2d6;
+  --sinter-slab-1: linear-gradient(180deg, #e4f3ec, #d4e8de);
+  --sinter-slab-2: linear-gradient(180deg, #def0e7, #cde4d9);
+  --sinter-slab-3: linear-gradient(180deg, #e2f2ea, #c6dfd3);
+  --sinter-slab-sunken: linear-gradient(180deg, #c4dcd0, #cde3d8);
+  --sinter-line: rgba(107, 63, 46, 0.24);
+  --sinter-line-strong: rgba(107, 63, 46, 0.42);
+  --sinter-text: #0c2018;
+  --sinter-muted: #1c4032;
+  --sinter-dim: #285040;
+  --sinter-kyanite: #0c3e96;
+  --sinter-kyanite-hi: #1962cc;
+  --sinter-kyanite-deep: #082b6b;
+  --sinter-kyanite-dim: rgb(12 62 150 / 0.14);
+  --sinter-kyanite-ink: #f4fbf8;
+  --sinter-ember: #247052;
+  --sinter-ember-hi: #2a7a5a;
+  --sinter-ember-deep: #18523b;
+  --sinter-ember-dim: rgb(36 112 82 / 0.14);
+  --sinter-ember-ink: #f4fbf8;
+  --sinter-radius: 12px;
+  --sinter-radius-sm: 8px;
+  --sinter-light-angle: 158deg;
+  --sinter-piping: linear-gradient(180deg, rgb(36 112 82 / 0.46) 0%, rgb(25 98 204 / 0.40) 52%, rgb(107 63 46 / 0.72) 100%);
+  --sinter-rabbet-shadow: inset 0 1px 0 rgb(255 255 255 / 0.68), inset 0 -3px 0 rgb(107 63 46 / 0.26), 0 0 0 1px rgb(107 63 46 / 0.22), 0 12px 28px rgb(20 52 38 / 0.16);
+  --sinter-weave: url("data:image/svg+xml,%3Csvg xmlns='http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg' width='56' height='56' fill='none'%3E%3Cpath d='M0 14L18 10L34 20L56 14M18 10L22 0M34 20L30 40L56 44M30 40L10 38L0 44M10 38L18 10M30 40L28 56M48 0L34 20M10 38L6 56M44 42L48 56' stroke='%2316523d' stroke-width='0.55' stroke-opacity='0.115'/%3E%3C/svg%3E");
+  --sinter-collar-accent: #6b3f2e;
+  --font-display: 'Bricolage Grotesque', 'Space Grotesk', ui-sans-serif, system-ui, sans-serif;
+  --font-body: 'Hanken Grotesk', ui-sans-serif, system-ui, -apple-system, sans-serif;
+  --font-mono: 'Fira Code', 'JetBrains Mono', ui-monospace, monospace;
+  --ha-bg: #d2e6dc;
+  --ha-shell: #dceddf;
+  --ha-deep: #c4dcd0;
+  --ha-surface-1: #dceee5;
+  --ha-surface-2: #d3e9de;
+  --ha-slab-1: linear-gradient(180deg, #e4f3ec, #d4e8de);
+  --ha-slab-2: linear-gradient(180deg, #def0e7, #cde4d9);
+  --ha-line: rgba(107, 63, 46, 0.24);
+  --ha-line-strong: rgba(107, 63, 46, 0.42);
+  --ha-text: #0c2018;
+  --ha-muted: #1c4032;
+  --ha-dim: #285040;
+  --ha-accent: #0c3e96;
+  --ha-accent-hi: #1962cc;
+  --ha-accent-ink: #f4fbf8;
+  --ha-action: #247052;
+  --ha-action-hi: #2a7a5a;
+  --ha-action-deep: #18523b;
+  --ha-action-ink: #f4fbf8;
+  --ha-radius: 12px;
+  --ha-radius-sm: 8px;
+  --ha-rabbet: inset 0 1px 0 rgb(255 255 255 / 0.68), inset 0 -3px 0 rgb(107 63 46 / 0.26), 0 0 0 1px rgb(107 63 46 / 0.22), 0 12px 28px rgb(20 52 38 / 0.16);
+  --ha-weave: url("data:image/svg+xml,%3Csvg xmlns='http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg' width='56' height='56' fill='none'%3E%3Cpath d='M0 14L18 10L34 20L56 14M18 10L22 0M34 20L30 40L56 44M30 40L10 38L0 44M10 38L18 10M30 40L28 56M48 0L34 20M10 38L6 56M44 42L48 56' stroke='%2316523d' stroke-width='0.55' stroke-opacity='0.115'/%3E%3C/svg%3E");
+  --ha-grain: url("data:image/svg+xml,%3Csvg xmlns='http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg' width='128' height='128'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.86' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='128' height='128' filter='url(%23n)' opacity='0.045'/%3E%3C/svg%3E");
+  --ha-collar: #6b3f2e;
+  --ha-font-display: 'Bricolage Grotesque', 'Space Grotesk', ui-sans-serif, system-ui, sans-serif;
+  --ha-font-body: 'Hanken Grotesk', ui-sans-serif, system-ui, -apple-system, sans-serif;
+  --ha-font-mono: 'Fira Code', 'JetBrains Mono', ui-monospace, monospace;
+  --ha-scope-bg: #d8ece2;
+  --ha-scope-ink: #0c2018;
+  --ha-scope-accent: #0c3e96;
+  --ha-scope-hue: 150;
+  --ha-scope-span: 72;
+}
+[data-sinter-theme="oribe-cascade"][data-sinter-mode="dark"] {
+  color-scheme: dark;
+  --sinter-bg-void: #0a2019;
+  --sinter-bg-shell: #0e2820;
+  --sinter-bg-deep: #061611;
+  --sinter-surface-1: #123027;
+  --sinter-surface-2: #16392e;
+  --sinter-surface-3: #1c4336;
+  --sinter-slab-1: linear-gradient(180deg, #15362c, #0d261e);
+  --sinter-slab-2: linear-gradient(180deg, #1a3f33, #112d24);
+  --sinter-slab-3: linear-gradient(180deg, #1f483b, #15342a);
+  --sinter-slab-sunken: linear-gradient(180deg, #061611, #0a1e18);
+  --sinter-line: rgba(142, 88, 66, 0.30);
+  --sinter-line-strong: rgba(168, 232, 204, 0.36);
+  --sinter-text: #effaf5;
+  --sinter-muted: #d4ede2;
+  --sinter-dim: #afd6c6;
+  --sinter-kyanite: #86c8ff;
+  --sinter-kyanite-hi: #addbff;
+  --sinter-kyanite-deep: #2a72b5;
+  --sinter-kyanite-dim: rgb(134 200 255 / 0.16);
+  --sinter-kyanite-ink: #071c15;
+  --sinter-ember: #54c99a;
+  --sinter-ember-hi: #7edbb4;
+  --sinter-ember-deep: #247052;
+  --sinter-ember-dim: rgb(84 201 154 / 0.16);
+  --sinter-ember-ink: #071c15;
+  --sinter-radius: 12px;
+  --sinter-radius-sm: 8px;
+  --sinter-light-angle: 158deg;
+  --sinter-piping: linear-gradient(180deg, rgb(84 201 154 / 0.38) 0%, rgb(126 196 255 / 0.34) 52%, rgb(142 88 66 / 0.68) 100%);
+  --sinter-rabbet-shadow: inset 0 1px 0 rgb(168 232 204 / 0.22), inset 0 -3px 0 rgb(142 88 66 / 0.42), 0 0 0 1px rgb(142 88 66 / 0.30), 0 16px 36px rgb(4 14 10 / 0.58);
+  --sinter-weave: url("data:image/svg+xml,%3Csvg xmlns='http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg' width='56' height='56' fill='none'%3E%3Cpath d='M0 14L18 10L34 20L56 14M18 10L22 0M34 20L30 40L56 44M30 40L10 38L0 44M10 38L18 10M30 40L28 56M48 0L34 20M10 38L6 56M44 42L48 56' stroke='%239ee6c8' stroke-width='0.55' stroke-opacity='0.095'/%3E%3C/svg%3E");
+  --sinter-collar-accent: #8e5842;
+  --font-display: 'Bricolage Grotesque', 'Space Grotesk', ui-sans-serif, system-ui, sans-serif;
+  --font-body: 'Hanken Grotesk', ui-sans-serif, system-ui, -apple-system, sans-serif;
+  --font-mono: 'Fira Code', 'JetBrains Mono', ui-monospace, monospace;
+  --ha-bg: #0a2019;
+  --ha-shell: #0e2820;
+  --ha-deep: #061611;
+  --ha-surface-1: #123027;
+  --ha-surface-2: #16392e;
+  --ha-slab-1: linear-gradient(180deg, #15362c, #0d261e);
+  --ha-slab-2: linear-gradient(180deg, #1a3f33, #112d24);
+  --ha-line: rgba(142, 88, 66, 0.30);
+  --ha-line-strong: rgba(168, 232, 204, 0.36);
+  --ha-text: #effaf5;
+  --ha-muted: #d4ede2;
+  --ha-dim: #afd6c6;
+  --ha-accent: #86c8ff;
+  --ha-accent-hi: #addbff;
+  --ha-accent-ink: #071c15;
+  --ha-action: #54c99a;
+  --ha-action-hi: #7edbb4;
+  --ha-action-deep: #247052;
+  --ha-action-ink: #071c15;
+  --ha-radius: 12px;
+  --ha-radius-sm: 8px;
+  --ha-rabbet: inset 0 1px 0 rgb(168 232 204 / 0.22), inset 0 -3px 0 rgb(142 88 66 / 0.42), 0 0 0 1px rgb(142 88 66 / 0.30), 0 16px 36px rgb(4 14 10 / 0.58);
+  --ha-weave: url("data:image/svg+xml,%3Csvg xmlns='http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg' width='56' height='56' fill='none'%3E%3Cpath d='M0 14L18 10L34 20L56 14M18 10L22 0M34 20L30 40L56 44M30 40L10 38L0 44M10 38L18 10M30 40L28 56M48 0L34 20M10 38L6 56M44 42L48 56' stroke='%239ee6c8' stroke-width='0.55' stroke-opacity='0.095'/%3E%3C/svg%3E");
+  --ha-grain: url("data:image/svg+xml,%3Csvg xmlns='http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg' width='128' height='128'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.86' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='128' height='128' filter='url(%23n)' opacity='0.045'/%3E%3C/svg%3E");
+  --ha-collar: #8e5842;
+  --ha-font-display: 'Bricolage Grotesque', 'Space Grotesk', ui-sans-serif, system-ui, sans-serif;
+  --ha-font-body: 'Hanken Grotesk', ui-sans-serif, system-ui, -apple-system, sans-serif;
+  --ha-font-mono: 'Fira Code', 'JetBrains Mono', ui-monospace, monospace;
+  --ha-scope-bg: #0a2019;
+  --ha-scope-ink: #effaf5;
+  --ha-scope-accent: #54c99a;
+  --ha-scope-hue: 148;
+  --ha-scope-span: 76;
+}
+[data-sinter-theme="garnet-nocturne"][data-sinter-mode="light"] {
+  color-scheme: light;
+  --sinter-bg-void: #ede4e5;
+  --sinter-bg-shell: #f3ecec;
+  --sinter-bg-deep: #e2d6d8;
+  --sinter-surface-1: #f0e7e8;
+  --sinter-surface-2: #eae0e2;
+  --sinter-surface-3: #e3d7da;
+  --sinter-slab-1: linear-gradient(180deg, #f6efef, #eae0e2);
+  --sinter-slab-2: linear-gradient(180deg, #f2e9ea, #e4d8db);
+  --sinter-slab-3: linear-gradient(180deg, #f5eded, #dfd2d5);
+  --sinter-slab-sunken: linear-gradient(180deg, #e2d6d8, #eadfe0);
+  --sinter-line: rgba(115, 101, 89, 0.24);
+  --sinter-line-strong: rgba(130, 32, 46, 0.40);
+  --sinter-text: #1c1215;
+  --sinter-muted: #493137;
+  --sinter-dim: #5e434a;
+  --sinter-kyanite: #3b424d;
+  --sinter-kyanite-hi: #232830;
+  --sinter-kyanite-deep: #565e6b;
+  --sinter-kyanite-dim: rgb(59 66 77 / 0.14);
+  --sinter-kyanite-ink: #fbf5f6;
+  --sinter-ember: #82202e;
+  --sinter-ember-hi: #962635;
+  --sinter-ember-deep: #5c1620;
+  --sinter-ember-dim: rgb(130 32 46 / 0.14);
+  --sinter-ember-ink: #fbf5f6;
+  --sinter-radius: 4px;
+  --sinter-radius-sm: 3px;
+  --sinter-light-angle: 124deg;
+  --sinter-piping: linear-gradient(124deg, rgb(130 32 46 / 0.40) 0%, rgb(115 101 89 / 0.34) 46%, rgb(62 56 62 / 0.48) 100%);
+  --sinter-rabbet-shadow: inset 0 1px 0 rgb(255 248 248 / 0.78), inset 0 0 0 1px rgb(115 101 89 / 0.20), 0 0 0 1px rgb(130 32 46 / 0.18), 0 12px 26px rgb(42 20 26 / 0.14);
+  --sinter-weave: url("data:image/svg+xml,%3Csvg xmlns='http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg' width='20' height='10' fill='none'%3E%3Cpath d='M0 5Q5 0 10 5T20 5' stroke='%234b2d36' stroke-width='0.5' stroke-opacity='0.085'/%3E%3Cpath d='M0 5Q5 10 10 5T20 5' stroke='%23ffffff' stroke-width='0.5' stroke-opacity='0.28'/%3E%3C/svg%3E");
+  --sinter-collar-accent: #82202e;
+  --font-display: 'Space Grotesk', ui-sans-serif, system-ui, sans-serif;
+  --font-body: 'Instrument Sans', ui-sans-serif, system-ui, -apple-system, sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, monospace;
+  --ha-bg: #ede4e5;
+  --ha-shell: #f3ecec;
+  --ha-deep: #e2d6d8;
+  --ha-surface-1: #f0e7e8;
+  --ha-surface-2: #eae0e2;
+  --ha-slab-1: linear-gradient(180deg, #f6efef, #eae0e2);
+  --ha-slab-2: linear-gradient(180deg, #f2e9ea, #e4d8db);
+  --ha-line: rgba(115, 101, 89, 0.24);
+  --ha-line-strong: rgba(130, 32, 46, 0.40);
+  --ha-text: #1c1215;
+  --ha-muted: #493137;
+  --ha-dim: #5e434a;
+  --ha-accent: #3b424d;
+  --ha-accent-hi: #232830;
+  --ha-accent-ink: #fbf5f6;
+  --ha-action: #82202e;
+  --ha-action-hi: #962635;
+  --ha-action-deep: #5c1620;
+  --ha-action-ink: #fbf5f6;
+  --ha-radius: 4px;
+  --ha-radius-sm: 3px;
+  --ha-rabbet: inset 0 1px 0 rgb(255 248 248 / 0.78), inset 0 0 0 1px rgb(115 101 89 / 0.20), 0 0 0 1px rgb(130 32 46 / 0.18), 0 12px 26px rgb(42 20 26 / 0.14);
+  --ha-weave: url("data:image/svg+xml,%3Csvg xmlns='http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg' width='20' height='10' fill='none'%3E%3Cpath d='M0 5Q5 0 10 5T20 5' stroke='%234b2d36' stroke-width='0.5' stroke-opacity='0.085'/%3E%3Cpath d='M0 5Q5 10 10 5T20 5' stroke='%23ffffff' stroke-width='0.5' stroke-opacity='0.28'/%3E%3C/svg%3E");
+  --ha-grain: url("data:image/svg+xml,%3Csvg xmlns='http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg' width='128' height='128'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.86' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='128' height='128' filter='url(%23n)' opacity='0.045'/%3E%3C/svg%3E");
+  --ha-collar: #82202e;
+  --ha-font-display: 'Space Grotesk', ui-sans-serif, system-ui, sans-serif;
+  --ha-font-body: 'Instrument Sans', ui-sans-serif, system-ui, -apple-system, sans-serif;
+  --ha-font-mono: 'JetBrains Mono', ui-monospace, monospace;
+  --ha-scope-bg: #f0e7e8;
+  --ha-scope-ink: #1c1215;
+  --ha-scope-accent: #82202e;
+  --ha-scope-hue: 350;
+  --ha-scope-span: 28;
+}
+[data-sinter-theme="garnet-nocturne"][data-sinter-mode="dark"] {
+  color-scheme: dark;
+  --sinter-bg-void: #110d10;
+  --sinter-bg-shell: #171216;
+  --sinter-bg-deep: #0b080a;
+  --sinter-surface-1: #1e171c;
+  --sinter-surface-2: #261e24;
+  --sinter-surface-3: #30262d;
+  --sinter-slab-1: linear-gradient(180deg, #221a20, #161115);
+  --sinter-slab-2: linear-gradient(180deg, #2a2128, #1c161a);
+  --sinter-slab-3: linear-gradient(180deg, #342931, #241c22);
+  --sinter-slab-sunken: linear-gradient(180deg, #0b080a, #110d10);
+  --sinter-line: rgba(203, 184, 157, 0.20);
+  --sinter-line-strong: rgba(242, 176, 183, 0.38);
+  --sinter-text: #f6eff0;
+  --sinter-muted: #decdd1;
+  --sinter-dim: #bfa9af;
+  --sinter-kyanite: #d8dfe8;
+  --sinter-kyanite-hi: #eef2f7;
+  --sinter-kyanite-deep: #7a828e;
+  --sinter-kyanite-dim: rgb(216 223 232 / 0.14);
+  --sinter-kyanite-ink: #1c1014;
+  --sinter-ember: #f2b0b7;
+  --sinter-ember-hi: #f8cad0;
+  --sinter-ember-deep: #962635;
+  --sinter-ember-dim: rgb(242 176 183 / 0.16);
+  --sinter-ember-ink: #1c1014;
+  --sinter-radius: 4px;
+  --sinter-radius-sm: 3px;
+  --sinter-light-angle: 124deg;
+  --sinter-piping: linear-gradient(124deg, rgb(242 176 183 / 0.38) 0%, rgb(203 184 157 / 0.30) 48%, rgb(92 84 93 / 0.56) 100%);
+  --sinter-rabbet-shadow: inset 0 1px 0 rgb(255 245 245 / 0.22), inset 0 0 0 1px rgb(16 12 15 / 0.54), 0 0 0 1px rgb(203 184 157 / 0.24), 0 16px 38px rgb(8 5 7 / 0.62);
+  --sinter-weave: url("data:image/svg+xml,%3Csvg xmlns='http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg' width='20' height='10' fill='none'%3E%3Cpath d='M0 5Q5 0 10 5T20 5' stroke='%23ffffff' stroke-width='0.55' stroke-opacity='0.095'/%3E%3Cpath d='M0 5Q5 10 10 5T20 5' stroke='%23000000' stroke-width='0.55' stroke-opacity='0.22'/%3E%3C/svg%3E");
+  --sinter-collar-accent: #cbb89d;
+  --font-display: 'Space Grotesk', ui-sans-serif, system-ui, sans-serif;
+  --font-body: 'Instrument Sans', ui-sans-serif, system-ui, -apple-system, sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, monospace;
+  --ha-bg: #110d10;
+  --ha-shell: #171216;
+  --ha-deep: #0b080a;
+  --ha-surface-1: #1e171c;
+  --ha-surface-2: #261e24;
+  --ha-slab-1: linear-gradient(180deg, #221a20, #161115);
+  --ha-slab-2: linear-gradient(180deg, #2a2128, #1c161a);
+  --ha-line: rgba(203, 184, 157, 0.20);
+  --ha-line-strong: rgba(242, 176, 183, 0.38);
+  --ha-text: #f6eff0;
+  --ha-muted: #decdd1;
+  --ha-dim: #bfa9af;
+  --ha-accent: #d8dfe8;
+  --ha-accent-hi: #eef2f7;
+  --ha-accent-ink: #1c1014;
+  --ha-action: #f2b0b7;
+  --ha-action-hi: #f8cad0;
+  --ha-action-deep: #962635;
+  --ha-action-ink: #1c1014;
+  --ha-radius: 4px;
+  --ha-radius-sm: 3px;
+  --ha-rabbet: inset 0 1px 0 rgb(255 245 245 / 0.22), inset 0 0 0 1px rgb(16 12 15 / 0.54), 0 0 0 1px rgb(203 184 157 / 0.24), 0 16px 38px rgb(8 5 7 / 0.62);
+  --ha-weave: url("data:image/svg+xml,%3Csvg xmlns='http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg' width='20' height='10' fill='none'%3E%3Cpath d='M0 5Q5 0 10 5T20 5' stroke='%23ffffff' stroke-width='0.55' stroke-opacity='0.095'/%3E%3Cpath d='M0 5Q5 10 10 5T20 5' stroke='%23000000' stroke-width='0.55' stroke-opacity='0.22'/%3E%3C/svg%3E");
+  --ha-grain: url("data:image/svg+xml,%3Csvg xmlns='http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg' width='128' height='128'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.86' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='128' height='128' filter='url(%23n)' opacity='0.045'/%3E%3C/svg%3E");
+  --ha-collar: #cbb89d;
+  --ha-font-display: 'Space Grotesk', ui-sans-serif, system-ui, sans-serif;
+  --ha-font-body: 'Instrument Sans', ui-sans-serif, system-ui, -apple-system, sans-serif;
+  --ha-font-mono: 'JetBrains Mono', ui-monospace, monospace;
+  --ha-scope-bg: #110d10;
+  --ha-scope-ink: #f6eff0;
+  --ha-scope-accent: #f2b0b7;
+  --ha-scope-hue: 350;
+  --ha-scope-span: 34;
+}
+.ha-collar {
+  background: var(--ha-slab-1);
+  border: 1px solid var(--ha-line-strong);
+  border-bottom: 2px solid var(--ha-collar);
+  border-radius: var(--ha-radius);
+  box-shadow: var(--ha-rabbet);
+}
+.ha-btn {
+  border-radius: var(--ha-radius-sm);
+  font-family: var(--ha-font-body);
+  font-weight: 600;
+  cursor: pointer;
+}
+.ha-weave-layer {
+  background-image: var(--ha-weave), var(--ha-grain);
+  background-repeat: repeat;
+}
+.ha-switcher {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  padding: 3px;
+  border-radius: var(--sinter-radius);
+  background: var(--sinter-slab-sunken);
+  border: 1px solid var(--sinter-line);
+}
+.ha-switcher__pill {
+  appearance: none;
+  border: 1px solid transparent;
+  border-radius: var(--sinter-radius-sm);
+  background: transparent;
+  color: var(--sinter-muted);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1;
+  padding: 6px 9px;
+  min-height: 28px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.ha-switcher--compact .ha-switcher__pill {
+  padding: 5px 7px;
+  font-size: 10px;
+}
+.ha-switcher__pill:hover {
+  color: var(--sinter-text);
+  border-color: var(--sinter-line-strong);
+}
+.ha-switcher__pill:focus-visible {
+  outline: 2px solid var(--sinter-kyanite);
+  outline-offset: 1px;
+}
+.ha-switcher__pill[aria-pressed="true"] {
+  background: var(--sinter-kyanite);
+  color: var(--sinter-kyanite-ink);
+  border-color: var(--sinter-kyanite);
+}
+.ha-switcher__mode {
+  margin-inline-start: 2px;
+  border-color: var(--sinter-line-strong);
+  background: var(--sinter-slab-1);
+  color: var(--sinter-text);
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition: none !important; }
+}
+@media (forced-colors: active) {
+  .ha-collar, .ha-switcher, .ha-switcher__pill { background: Canvas; color: CanvasText; border-color: CanvasText; box-shadow: none; }
+  .ha-switcher__pill[aria-pressed="true"] { background: Highlight; color: HighlightText; border-color: Highlight; }
+  .ha-weave-layer { background-image: none; }
+}
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body { font-family: var(--font-body); background: var(--sinter-bg-void); background-image: var(--ha-weave), var(--ha-grain); color: var(--sinter-text); min-height: 100vh; padding: 24px; }
+    .head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 12px; max-width: 1120px; margin: 0 auto 20px; }
+    .head h1 { font-family: var(--font-display); font-size: 1.5rem; }
+    .gallery { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 1rem; max-width: 1120px; margin: 0 auto; }
+    .item { aspect-ratio: 1; display: flex; align-items: center; justify-content: center; font-size: 3rem; }
+  </style>
+</head>
+<body>
+  <header class="head"><h1>Output Samples</h1><div class="ha-switcher ha-switcher--compact" role="group" aria-label="Haute Atelier theme"><button type="button" class="ha-switcher__pill" data-ha-set-theme="dichroic-veil" aria-pressed="true">01 Veil</button><button type="button" class="ha-switcher__pill" data-ha-set-theme="oribe-cascade" aria-pressed="false">02 Oribe</button><button type="button" class="ha-switcher__pill" data-ha-set-theme="garnet-nocturne" aria-pressed="false">03 Garnet</button><button type="button" class="ha-switcher__pill ha-switcher__mode" data-ha-toggle-mode aria-pressed="false" aria-label="Switch polarity">Light</button></div></header>
+  <main class="gallery">
+    <div class="item ha-collar">🎨</div>
+    <div class="item ha-collar">🖼️</div>
+    <div class="item ha-collar">📸</div>
+  </main>
+</body>
+</html>

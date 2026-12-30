@@ -6,11 +6,11 @@
  */
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import { ConversationManager } from '../../src/chat/ConversationManager.js';
+import { ConversationManager } from '../../src/conversation/ConversationManager.js';
 import { SemanticArtMemory } from '../../src/brain/archive/SemanticArtMemory.js';
-import type { CreativeBrief, Suggestion } from '../../src/chat/types.js';
+import type { CreativeBrief, Suggestion } from '../../src/conversation/types.js';
 import { RalphLoop } from '../../src/core/RalphLoop.js';
-import { GuidanceEngine } from '../../src/chat/GuidanceEngine.js';
+import { GuidanceEngine } from '../../src/conversation/GuidanceEngine.js';
 import type { CompostMill } from '../../src/compost/CompostMill.js';
 
 vi.mock('../../src/core/RalphLoop.js', () => ({ RalphLoop: { run: vi.fn() } }));

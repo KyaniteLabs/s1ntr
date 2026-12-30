@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { ConversationManager } from '../../../src/chat/ConversationManager.js';
-import type { Suggestion } from '../../../src/chat/types.js';
+import { ConversationManager } from '../../../src/conversation/ConversationManager.js';
+import type { Suggestion } from '../../../src/conversation/types.js';
 import { Logger } from '../../../src/utils/Logger.js';
 
 const suggestion = (action?: Suggestion['action']): Suggestion => ({

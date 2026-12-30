@@ -12,12 +12,6 @@ import path from 'node:path';
 import { SVGGenerator } from '../../../src/generators/svg/SVGGenerator.js';
 
 describe('GenerationRegressionHarness', () => {
-  it('keeps the HyperFrames engine available through the public API', async () => {
-    const api = await import('../../../src/index.js');
-    const { HyperFramesGenerator } = await import('../../../src/generators/hyperframes/HyperFramesGenerator.js');
-    expect(api.HyperFramesGenerator).toBe(HyperFramesGenerator);
-  });
-
   it('rejects a retired domain at the CLI before resolving a provider', () => {
     const script = fileURLToPath(new URL('../../../scripts/quality/generate-wrap-evaluate.ts', import.meta.url));
     const result = spawnSync(process.execPath, ['--import', 'tsx', script, 'fixture', 'fixture', 'revideo'], { encoding: 'utf8' });

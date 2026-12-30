@@ -82,6 +82,8 @@ describe('Dream research evidence admission', () => {
       .toContain('DREAM_INTERACTION_EVIDENCE_REQUIRED');
     expect(validateDreamEvidence({ ...base, interaction: { actions: 1, stateChanged: null } }, ['interaction']))
       .toEqual(['DREAM_INTERACTION_UNATTRIBUTABLE']);
+    expect(validateDreamEvidence({ ...base, interaction: { actions: 1, stateChanged: null, animated: true } }, ['interaction']))
+      .toEqual([]);
     expect(validateDreamEvidence({ ...base, layerAblations: [] }, ['multi-layer']))
       .toContain('DREAM_LAYER_ABLATION_REQUIRED');
     expect(validateDreamEvidence({ ...base, interaction: { actions: 2,

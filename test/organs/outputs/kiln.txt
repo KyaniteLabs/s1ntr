@@ -1,0 +1,32 @@
+k1ln Sticker Prepress & Storefront Organ Capture (sanitized)
+command: node scripts/kiln/mint-sticker-cohort.mjs --out catalog.json
+[k1ln-mint] wrote catalog.json certified=24 quarantined=1 prev=0
+schemaVersion: k1ln.cohort/1.0
+certifiedCount: 24
+quarantinedCount: 1
+quarantinedSkus: ["K1LN-Q01"]
+sample edition:
+  sku: K1LN-001
+  slug: basalt-kiln-mascot
+  medium: svg
+  bleedMm: 3.175
+  safeAreaMm: 3.175
+  dpi: 300
+  cutLineMinRadiusMm: 1.5
+  approved: true
+  spotColors: ["PerfCutContour (100,0,0,0)", "CutContour (0,100,0,0)", "White_Spot"]
+  sourceSha256: 14c7fe54eab28969747984a6cffa489d738e6ca957f53b4753187de612296f16
+  cutContourSha256: febda7aed55dbba0944580ff7b4efed2b274f12e2d95fb1c3a1164034ada94d1
+  whiteUnderbaseSha256: 406444f4808e29f1a1f6fa794d3393c90d746689e649cce2bcc3fcc66252dcbd
+  packetSha256: 6cfb80ba23998f0c156eff454fe0d7b29deb19949725b1078bee1ec869048270
+  errors: []
+store routes verified (test/integration/k1ln-shop.test.ts):
+  GET / -> 200 HTML (bilingual en/es, WebGL1 holo-foil previewer + WebMCP)
+  GET /api/catalog -> 200 JSON (24 certified editions, 0 quarantined)
+  GET /.well-known/ai-catalog.json -> 200 JSON
+  GET /.well-known/poppy.json -> 200 JSON
+  GET /.well-known/agent-skills/index.json -> 200 JSON
+  GET /.well-known/search?q=foil -> 200 JSON
+  GET /mcp/server-card -> 200 JSON
+  GET /sitemap.xml -> 200 XML
+  POST /mcp -> JSON-RPC 2.0 tools + 402 commission gate

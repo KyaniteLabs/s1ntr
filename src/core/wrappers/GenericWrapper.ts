@@ -1,25 +1,17 @@
-/**
- * Generic HTML wrapper for non-P5/Three domains
- * Handles: Strudel, Hydra, Tone.js, Shader, Revideo, ASCII
- */
-
 import { expandShaderChunks } from '../../generators/glsl/ShaderChunks.js';
 import { SECURITY_HEADERS } from './SecurityHeaders.js';
 import { transliterateTypography } from '../../core/recovery/SourceRecovery.js';
 import { VENDOR_ASSETS } from '../../utils/vendorAssets.js';
+import { vendorPathForUrl } from '../../utils/browserAssetFallbacks.js';
 import type { EngineDomainString } from '../../types/domains.js';
 import { answerCode } from '../../llm/ModelOutput.js';
 import { scriptSafe, scriptString } from '../../utils/scriptEmbed.js';
 import { musicRuntimeScript } from './musicRuntime.js';
-import { parse } from '@babel/parser';
-
+import { normalizeToneModuleSyntax } from './toneModuleSyntax.js';
+import { extractInlineJsScriptBodies, injectIntoHtmlHead, parseJsFast, stripLeadingHtmlComments, stripToMarkup } from '../validators/types.js';
+import { buildHauteAtelierWrapperStyleBlock, resolveActiveHauteAtelierTheme, type HauteAtelierPolarity, type HauteAtelierSystemId, } from '../../config/HauteAtelierThemes.js';
 const STRUDEL_CDN = VENDOR_ASSETS.strudel;
 const HYDRA_CDN = VENDOR_ASSETS.hydra;
-/**
- * Declared in the same block the hydra piece runs in, so a piece that
- * declares go or o is a redeclaration SyntaxError. HydraValidator parses the
- * piece behind this exact line. One line so piece line numbers don't shift.
- */
 export const HYDRA_PIECE_PRELUDE = "const go = () => {}; const o = typeof o0 !== 'undefined' ? o0 : undefined;";
 const TONE_CDN = VENDOR_ASSETS.tone;
 const STRUDEL_SECURITY_HEADERS = SECURITY_HEADERS
@@ -31,22 +23,11 @@ const STRUDEL_SECURITY_HEADERS = SECURITY_HEADERS
   // b-cdn manifests reference audio on raw.githubusercontent.com.
   .replace("script-src 'self' 'wasm-unsafe-eval' 'unsafe-inline'", "script-src 'self' 'wasm-unsafe-eval' 'unsafe-inline' 'unsafe-eval'")
   .replace("connect-src 'none'", "worker-src blob: 'self'; connect-src 'self' https://strudel.b-cdn.net https://raw.githubusercontent.com");
-// The real REPL loads these banks from its CDN (verified by watching strudel.cc's
-// own network traffic). Without them, sample-based patterns run in silence.
-const HYDRA_SECURITY_HEADERS = SECURITY_HEADERS
-  .replace("script-src 'self' 'wasm-unsafe-eval' 'unsafe-inline'", "script-src 'self' 'wasm-unsafe-eval' 'unsafe-inline' 'unsafe-eval'");
-// Tone imports worklet code from locally generated blob URLs.
+const HYDRA_SECURITY_HEADERS = SECURITY_HEADERS .replace("script-src 'self' 'wasm-unsafe-eval' 'unsafe-inline'", "script-src 'self' 'wasm-unsafe-eval' 'unsafe-inline' 'unsafe-eval'");
 const TONE_SECURITY_HEADERS = SECURITY_HEADERS
-  .replace("'unsafe-inline'; style-src", "'unsafe-inline' blob:; style-src")
-  .replace("connect-src 'none';", 'connect-src blob:;')
-  .replace("media-src 'self';", "media-src 'self'; worker-src blob:;");
-
-/**
- * Audio pages show their work: a scope drawn from the sound actually reaching
- * the speakers, not a clock-driven animation. Must run before the audio
- * library loads — it taps every connect() into an AudioDestinationNode with a
- * per-context AnalyserNode. Silence draws a flat line labelled "silent".
- */
+  .replace("script-src 'self' 'wasm-unsafe-eval' 'unsafe-inline'", "script-src 'self' 'wasm-unsafe-eval' 'unsafe-inline' blob:")
+  .replace("connect-src 'none'", "worker-src blob:; connect-src 'self' blob:")
+  .replace("media-src 'self'", "font-src 'self'; media-src 'self' data: blob:");
 const AUDIO_SCOPE_SCRIPT = `<script>
 (function () {
   var scopes = window.__sinterScopes = [];
@@ -68,8 +49,21 @@ const AUDIO_SCOPE_SCRIPT = `<script>
   window.__sinterDrawScope = function (canvas) {
     var g = canvas.getContext('2d'), wave = new Float32Array(2048), spec = new Uint8Array(1024);
     function frame() {
+      var cs = (typeof getComputedStyle === 'function' && typeof document !== 'undefined') ? getComputedStyle(document.documentElement) : null;
+      var readVar = function (name, fallback) {
+        if (!cs) return fallback;
+        var val = cs.getPropertyValue(name);
+        return val ? val.trim() || fallback : fallback;
+      };
+      var scopeBg = readVar('--ha-scope-bg', '#020617');
+      var scopeInk = readVar('--ha-scope-ink', '#f8fafc');
+      var scopeAccent = readVar('--ha-scope-accent', '#8fd2c8');
+      var hueStart = parseFloat(readVar('--ha-scope-hue', '200'));
+      var hueSpan = parseFloat(readVar('--ha-scope-span', '-166'));
+      if (!Number.isFinite(hueStart)) hueStart = 200;
+      if (!Number.isFinite(hueSpan)) hueSpan = -166;
       var w = canvas.width, h = canvas.height, rms = 0, live = scopes.filter(function (a) { return a.context.state === 'running'; });
-      g.fillStyle = '#020617'; g.fillRect(0, 0, w, h);
+      g.fillStyle = scopeBg; g.fillRect(0, 0, w, h);
       if (live.length) {
         live[0].getFloatTimeDomainData(wave); live[0].getByteFrequencyData(spec);
         for (var i = 0; i < wave.length; i++) rms += wave[i] * wave[i];
@@ -80,15 +74,16 @@ const AUDIO_SCOPE_SCRIPT = `<script>
         var lo = Math.floor(Math.pow(512, b / bars)), hi = Math.max(lo + 1, Math.floor(Math.pow(512, (b + 1) / bars)));
         var m = 0; for (var k = lo; k < hi; k++) m = Math.max(m, spec[k]);
         var bh = (m / 255) * h * 0.9;
-        g.fillStyle = 'hsl(' + (200 - b * 2.6) + ',85%,' + (40 + m / 8) + '%)';
+        g.fillStyle = 'hsl(' + (hueStart + (b / bars) * hueSpan) + ',48%,' + (44 + m / 10) + '%)';
         g.fillRect(b * bw + 1, h - bh, bw - 2, bh);
       }
-      g.strokeStyle = 'rgba(248,250,252,.9)'; g.lineWidth = 2; g.beginPath();
+      g.strokeStyle = scopeInk; g.lineWidth = 2; g.beginPath();
       for (var x = 0; x < w; x++) { var y = h / 2 - wave[Math.floor(x / w * wave.length)] * h * 0.45; x ? g.lineTo(x, y) : g.moveTo(x, y); }
       g.stroke();
       var silent = rms < 1e-4;
-      g.fillStyle = silent ? '#94a3b8' : '#facc15'; g.font = '600 ' + Math.max(11, h / 12) + 'px ui-monospace, monospace';
+      g.fillStyle = silent ? scopeInk : scopeAccent; g.globalAlpha = silent ? 0.72 : 1; g.font = '600 ' + Math.max(11, h / 12) + 'px ui-monospace, monospace';
       g.fillText(silent ? 'silent' : 'live audio · rms ' + rms.toFixed(3), 10, Math.max(16, h / 8));
+      g.globalAlpha = 1;
       canvas.dataset.audioRms = rms.toFixed(4);
       if (silent) wave.fill(0), spec.fill(0);
       requestAnimationFrame(frame);
@@ -97,9 +92,7 @@ const AUDIO_SCOPE_SCRIPT = `<script>
   };
 })();
 </script>`;
-
 export type GenericDomain = Extract<EngineDomainString, 'strudel' | 'hydra' | 'tone' | 'shader' | 'revideo' | 'ascii' | 'hyperframes'>;
-
 export interface GenericWrapOptions {
   domain: GenericDomain;
   title?: string;
@@ -107,10 +100,55 @@ export interface GenericWrapOptions {
   showPreview?: boolean;
   asciiWidth?: number;
   hydraResolution?: { width: number; height: number };
-  /** True when this output is stacked above another composition layer. */
   compositionForeground?: boolean;
+  theme?: HauteAtelierSystemId;
+  polarity?: HauteAtelierPolarity;
 }
-
+export const SINTER_SHELL_MARKER = 'data-sinter-shell="v1"';
+export const TONE_DOM_PROXY_SCRIPT = String.raw`<script>(function(){
+  if (window.__sinterToneDomProxy) return;
+  window.__sinterToneDomProxy = true;
+  var origGetById = Document.prototype.getElementById;
+  var origQS = Document.prototype.querySelector;
+  var sharedCanvas = null;
+  var inProxy = false;
+  var CANVAS_ID_RE = /^(?:c|canvas|viz|visualizer|stage|field|aurora|scope|screen|visual|bg|backdrop|art|draw|paper)$/i;
+  var CANVAS_SUB_RE = /(?:canvas|viz|stage|field|aurora|scope|visual|paper)(?![\w-])/i;
+  function fallbackCanvas() {
+    var existing = origGetById.call(document, 'paper')
+      || origGetById.call(document, 'sinter-tone-visualizer')
+      || origGetById.call(document, 'visualizer');
+    if (existing) return existing;
+    if (!sharedCanvas) {
+      sharedCanvas = document.createElement('canvas');
+      sharedCanvas.width = 800; sharedCanvas.height = 500; sharedCanvas.style.display = 'none';
+      if (document.body) document.body.appendChild(sharedCanvas);
+    }
+    return sharedCanvas;
+  }
+  Document.prototype.getElementById = function(id) {
+    var el = origGetById.call(this, id);
+    if (el || inProxy) return el;
+    var key = String(id);
+    if (/^sinter-|^tone-artifact-surface$/.test(key)) return null;
+    if (CANVAS_ID_RE.test(key) || CANVAS_SUB_RE.test(key)) {
+      inProxy = true;
+      try { return fallbackCanvas(); } finally { inProxy = false; }
+    }
+    return null;
+  };
+  Document.prototype.querySelector = function(sel) {
+    var el = origQS.call(this, sel);
+    if (el || inProxy) return el;
+    var q = String(sel);
+    if (/#sinter-|#tone-artifact-surface|\[data-tone-|\[data-sinter-/i.test(q)) return null;
+    if (/(?:^|[\s,>+~])canvas(?![\w-])|#(?:viz|c|stage|field|aurora|canvas|visual|screen|paper)(?![\w-])/i.test(q)) {
+      inProxy = true;
+      try { return fallbackCanvas(); } finally { inProxy = false; }
+    }
+    return null;
+  };
+})();</script>`;
 export class GenericWrapper {
   private static escapeHTML(value: string): string {
     return value
@@ -120,23 +158,18 @@ export class GenericWrapper {
       .replace(/"/g, '&quot;')
       .replace(/'/g, '&#39;');
   }
-
   private static isHTMLDocument(code: string): boolean {
-    const trimmed = code.trim();
-    return /^<!doctype\s+html/i.test(trimmed) || /^<html\b/i.test(trimmed) || /<body\b/i.test(trimmed);
+    const stripped = stripLeadingHtmlComments(code).trim();
+    return /^<!doctype\s+html\b/i.test(stripped) || /^<html\b/i.test(stripped) || /<body\b/i.test(stripToMarkup(code));
   }
-
   private static isHTMLFragment(code: string): boolean {
     if (!/<\/?(?:script|style|button|div|main|section|canvas|audio|body|html)\b/i.test(code)) return false;
-    // JS that names a tag in a string or comment is still JS; the HTML path
-    // would find no <script> in it and drop the artwork.
     return !this.parsesAsScript(code);
   }
-
   private static parsesAsScript(code: string): boolean {
     for (const sourceType of ['script', 'module'] as const) {
       try {
-        parse(code, { sourceType, allowAwaitOutsideFunction: true });
+        parseJsFast(code, { sourceType, allowAwaitOutsideFunction: true });
         return true;
       } catch {
         // try the next source type
@@ -144,7 +177,6 @@ export class GenericWrapper {
     }
     return false;
   }
-
   private static extractBodyFragment(html: string): string {
     const body = html.match(/<body\b[^>]*>([\s\S]*?)<\/body>/i)?.[1];
     if (body) return body;
@@ -154,25 +186,18 @@ export class GenericWrapper {
       .replace(/<head\b[\s\S]*?<\/head>/gi, '')
       .replace(/<body\b[^>]*>|<\/body>/gi, '');
   }
-
   private static extractInlineScripts(html: string): string[] {
-    return [...html.matchAll(/<script\b(?![^>]*\bsrc=)[^>]*>([\s\S]*?)<\/script>/gi)]
-      .map(match => match[1])
-      .map(script => this.retargetToneDomWrites(script))
+    return extractInlineJsScriptBodies(html)
+      .map(s => this.retargetToneDomWrites(s.body))
       .filter(script => script.trim().length > 0)
       .filter(script => !/\bdocument\.write\s*\(/.test(script));
   }
-
   private static retargetToneDomWrites(script: string): string {
-    // Retarget only page-level document replacement writes. Local element
-    // updates such as querySelector(...).innerHTML stay authored so generated
-    // controls do not lose their own internal rendering behavior.
     return script.replace(
       /\bdocument\.(?:body|documentElement)\.innerHTML\b/g,
       "document.getElementById('tone-artifact-surface').innerHTML",
     );
   }
-
   private static extractToneBpm(code: string): number | null {
     const bpmMatches = [...code.matchAll(/\b(?:Tone\.)?Transport\.bpm\.value\s*=\s*([0-9]+(?:\.[0-9]+)?)/g)];
     const lastBpmMatch = bpmMatches.at(-1);
@@ -181,7 +206,6 @@ export class GenericWrapper {
     if (!Number.isFinite(bpm) || bpm < 30 || bpm > 300) return null;
     return Math.round(bpm);
   }
-
   private static stripExecutableHTML(fragment: string): string {
     return fragment
       .replace(/<script\b[\s\S]*?<\/script>/gi, '')
@@ -190,7 +214,6 @@ export class GenericWrapper {
       .replace(/<\/?(?:html|body)\b[^>]*>/gi, '')
       .trim();
   }
-
   private static stripLLMToolMarkup(code: string): string {
     return answerCode(code)
       .replace(/<tool_call\b[\s\S]*?<arg_value\b[^>]*>/gi, '')
@@ -198,7 +221,6 @@ export class GenericWrapper {
       .replace(/<\/arg_value>[\s\S]*?<\/tool_call>\s*$/gi, '')
       .trim();
   }
-
   private static extractRevideoLabels(code: string): string[] {
     const labels = [
       ...[...code.matchAll(/<Txt\b[^>]*\btext\s*=\s*(?:\{\s*)?["'`]([^"'`]{2,90})["'`]/g)].map(match => match[1]),
@@ -211,10 +233,6 @@ export class GenericWrapper {
       .filter(label => label.length >= 3 && !blocked.test(label) && !label.includes('@revideo/')))]
       .slice(0, 3);
   }
-
-  /**
-   * Detect domain from code content for generic wrappers
-   */
   static detectDomain(code: string): GenericDomain | null {
     if (this.isHyperframesCode(code)) return 'hyperframes';
     if (this.isStrudelCode(code)) return 'strudel';
@@ -225,14 +243,12 @@ export class GenericWrapper {
     if (this.isASCIICode(code)) return 'ascii';
     return null;
   }
-
   private static isHyperframesCode(code: string): boolean {
     const hasComposition = /data-composition-id/i.test(code);
     const hasClipTiming = /class\s*=\s*["'][^"']*\bclip\b[^"']*["']/i.test(code) && /data-(?:start|duration|track-index)/i.test(code);
     const hasTimeline = /gsap\.(?:timeline|from|to)\s*\(/.test(code) || /window\.__timelines/.test(code);
     return hasComposition && hasClipTiming && hasTimeline;
   }
-
   private static isStrudelCode(code: string): boolean {
     const strudelPatterns = [
       /\bstack\s*\(/,
@@ -245,11 +261,8 @@ export class GenericWrapper {
       /\.fast\s*\(/,
       /\.slow\s*\(/,
     ];
-    return strudelPatterns.some(p => p.test(code)) &&
-           !code.includes('function setup()') &&
-           !code.includes('void main()');
+    return strudelPatterns.some(p => p.test(code)) && !code.includes('function setup()') && !code.includes('void main()');
   }
-
   private static isHydraCode(code: string): boolean {
     const hydraPatterns = [
       /\bosc\s*\(/,
@@ -264,7 +277,6 @@ export class GenericWrapper {
     ];
     return hydraPatterns.filter(p => p.test(code)).length >= 2;
   }
-
   private static isToneJSCode(code: string): boolean {
     const tonePatterns = [
       /\bTone\./,
@@ -280,23 +292,17 @@ export class GenericWrapper {
     ];
     return tonePatterns.some(p => p.test(code));
   }
-
   private static isShaderCode(code: string): boolean {
     const hasVoidMain = /void\s+main\s*\(/.test(code);
     const hasFragColor = /gl_FragColor|out\s+vec4\s+fragColor/.test(code);
     const hasUniforms = /uniform\s+(vec2|vec3|vec4|float|int|mat)/.test(code);
     const hasPrecision = /precision\s+(highp|mediump|lowp)\s+float/.test(code);
-
-    const glslIndicators = [hasVoidMain, hasFragColor, hasUniforms, hasPrecision]
-      .filter(Boolean).length;
-
+    const glslIndicators = [hasVoidMain, hasFragColor, hasUniforms, hasPrecision] .filter(Boolean).length;
     return glslIndicators >= 2 && !code.includes('function setup()') && !code.includes('function draw()');
   }
-
   private static isRevideoCode(code: string): boolean {
     return /@revideo\/(core|2d)|\bmakeScene\s*\(|\bcreateRef\s*(?:<|\()|from\s+['"]@revideo\//.test(code);
   }
-
   private static isASCIICode(code: string): boolean {
     const lines = code.split('\n');
     const nonEmptyLines = lines.filter((line) => line.trim().length > 0);
@@ -306,43 +312,36 @@ export class GenericWrapper {
     const hasAsciiArtDensity = artChars >= 8 && artChars / visibleChars > 0.35;
     const noJSFunctions = !/\b(function|const|let|var|import|export)\b/.test(code);
     const noHTMLTags = !/<[a-z][\s\S]*>/i.test(code);
-
     return hasMultipleLines && hasAsciiArtDensity && noJSFunctions && noHTMLTags;
   }
-
-  /**
-   * Wrap code based on the specified domain
-   */
   static wrap(code: string, options: GenericWrapOptions): string {
     const { domain } = options;
-
+    const active = resolveActiveHauteAtelierTheme({ system: options.theme, polarity: options.polarity });
     switch (domain) {
       case 'strudel':
-        return this.wrapStrudel(code, options.autoPlay ?? false);
+        return this.wrapStrudel(code, options.autoPlay ?? false, active);
       case 'hydra':
-        return this.wrapHydra(code, options.hydraResolution ?? { width: 1280, height: 720 });
+        return this.wrapHydra(code, options.hydraResolution ?? { width: 1280, height: 720 }, active);
       case 'tone':
-        return this.wrapToneJS(code);
+        return this.wrapToneJS(code, active);
       case 'shader':
-        return this.wrapShader(code);
+        return this.wrapShader(code, active);
       case 'revideo':
-        return this.wrapRevideo(code, options.showPreview ?? false);
+        return this.wrapRevideo(code, options.showPreview ?? false, active);
       case 'hyperframes':
-        return this.wrapHyperframes(code, options.title ?? 'HyperFrames Preview');
+        return this.wrapHyperframes(code, options.title ?? 'HyperFrames Preview', active);
       case 'ascii':
-        return this.wrapASCII(code, options.asciiWidth ?? 60, options.compositionForeground ?? false, options.title);
+        return this.wrapASCII(code, options.asciiWidth ?? 60, options.compositionForeground ?? false, options.title, active);
       default:
         throw new Error(`Unknown domain: ${domain}`);
     }
   }
-
-  private static wrapStrudel(code: string, _autoPlay = false): string {
-    // Transliterate typographic chars (em-dash, arrows, curly quotes) — the
-    // transpiler's parser rejects them even in comments, and older artifacts
-    // predate the spine's intake normalization.
+  private static wrapStrudel(
+    code: string, _autoPlay = false, active = resolveActiveHauteAtelierTheme(),
+  ): string {
     code = transliterateTypography(code);
     const visibleCode = this.escapeHTML(code);
-
+    const haStyle = buildHauteAtelierWrapperStyleBlock(active.system, active.polarity);
     return `<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -353,33 +352,34 @@ export class GenericWrapper {
     ${AUDIO_SCOPE_SCRIPT}
     <script src="${STRUDEL_CDN}"></script>
     ${musicRuntimeScript()}
+    ${haStyle}
     <style>
-        :root { color-scheme: dark; }
         * { box-sizing: border-box; }
         body {
             margin: 0;
-            background: radial-gradient(circle at 18% 12%, rgba(236,72,153,.2), transparent 28%), #111122;
-            color: #fff;
-            font-family: 'Monaco', 'Menlo', 'Ubuntu Mono', monospace;
+            background: var(--ha-bg);
+            background-image: var(--ha-weave), var(--ha-grain);
+            color: var(--ha-text);
+            font-family: var(--ha-font-mono);
             padding: 20px;
             min-height: 100vh;
         }
-        [data-strudel-source-code] { min-height: 320px; margin: 0 0 14px; white-space: pre-wrap; word-break: break-word; color: #fdf2f8; background: rgba(2,6,23,.72); border: 1px solid rgba(148,163,184,.22); border-radius: 14px; padding: 16px; line-height: 1.5; }
-        #sinter-strudel-play { display: block; width: 100%; margin: 0 0 12px; padding: 18px 20px; font: 800 18px system-ui, sans-serif; letter-spacing: .04em; color: #1b1024; background: linear-gradient(90deg, #f9a8d4, #ec4899); border: 0; border-radius: 14px; cursor: pointer; }
-        #sinter-strudel-play:hover { filter: brightness(1.08); }
-        #sinter-strudel-status { color: #f9a8d4; font-size: 13px; margin: 0 0 12px; }
-        .hint { margin: 0 0 12px; color: #f9a8d4; }
-        .eyebrow { color: #f9a8d4; font-size: 12px; font-weight: 800; letter-spacing: .16em; text-transform: uppercase; margin-bottom: 10px; }
+        [data-strudel-source-code] { min-height: 320px; margin: 0 0 14px; white-space: pre-wrap; word-break: break-word; color: var(--ha-text); background: var(--ha-shell); border: 1px solid var(--ha-line-strong); border-radius: var(--ha-radius); box-shadow: var(--ha-rabbet); padding: 16px; line-height: 1.5; }
+        #sinter-strudel-play { display: block; width: 100%; margin: 0 0 12px; padding: 16px 20px; font: 700 17px var(--ha-font-display); letter-spacing: .03em; color: var(--ha-action-ink); background: linear-gradient(135deg, var(--ha-action-hi), var(--ha-action)); border: 1px solid var(--ha-action-deep); border-radius: var(--ha-radius-sm); box-shadow: var(--ha-rabbet); cursor: pointer; }
+        #sinter-strudel-play:hover { filter: brightness(1.06); }
+        #sinter-strudel-status { color: var(--ha-accent); font-size: 13px; margin: 0 0 12px; }
+        .hint { margin: 0 0 12px; color: var(--ha-muted); font-family: var(--ha-font-body); }
+        .eyebrow { color: var(--ha-accent); font-size: 12px; font-weight: 800; letter-spacing: .16em; text-transform: uppercase; margin-bottom: 10px; }
         @media (max-width: 860px) { [data-strudel-editor-shell] { grid-template-columns: 1fr; } }
     </style>
 </head>
-<body>
-    <h3 style="color: #ec4899; margin-bottom: 8px;">🎵 Strudel Live Coding Pattern</h3>
+<body data-sinter-theme="${active.system}" data-sinter-mode="${active.polarity}">
+    <h3 style="color: var(--ha-accent); font-family: var(--ha-font-display); margin-bottom: 8px;">Strudel Live Coding Pattern</h3>
     <p class="hint">Tap the play button — browser audio needs exactly one tap, then it runs on its own.</p>
     <button id="sinter-strudel-play" type="button" aria-label="Play pattern">&#9654; Play</button>
-    <canvas id="sinter-audio-scope" width="1200" height="220" style="display:block;width:100%;height:160px;margin:0 0 12px;border-radius:14px;"></canvas>
+    <canvas id="sinter-audio-scope" width="1200" height="220" style="display:block;width:100%;height:160px;margin:0 0 12px;border-radius:var(--ha-radius);border:1px solid var(--ha-line-strong);"></canvas>
     <pre data-strudel-source-code><code>${visibleCode}</code></pre>
-    <div id="sinter-strudel-status" role="status">Ready.</div>
+    <div id="sinter-strudel-status" role="status">Loading samples…</div>
     <script>
       (function () {
         window.__sinterDrawScope(document.getElementById('sinter-audio-scope'));
@@ -418,7 +418,7 @@ export class GenericWrapper {
               if (!pattern) throw new Error('the pattern did not evaluate');
               btn.innerHTML = '&#9632; Stop';
               status.textContent = 'Playing.';
-              btn.onclick = function () { try { strudel.hush(); } catch (e) {} btn.innerHTML = '&#9654; Play'; status.textContent = 'Stopped.'; btn.onclick = null; };
+              btn.onclick = function () { try { strudel.hush(); } catch (err) { console.debug('[sinter] best-effort step failed (src/core/wrappers/GenericWrapper.ts):', err); } btn.innerHTML = '&#9654; Play'; status.textContent = 'Stopped.'; btn.onclick = null; };
             }).catch(function (err) {
               console.error('Strudel playback error:', err);
               status.textContent = 'Playback error: ' + (err && err.message ? err.message : err);
@@ -433,17 +433,11 @@ export class GenericWrapper {
 </body>
 </html>`;
   }
-
-  private static wrapHydra(code: string, resolution: { width: number; height: number }): string {
-    // A bare render() switches hydra-synth into its 2x2 output-buffer debug
-    // grid: the patch shrinks to the top-left quadrant and the other three
-    // render black. Generated code emits it often enough that it reached live
-    // composites (investor-audit F15, pixel-identical reproduction). Pin bare
-    // render() to the primary output; explicit render(oN) calls are preserved.
-    // Backtick escaping corrupted legit template literals in the artwork (H5);
-    // scriptSafe changes only what the HTML parser would misread.
+  private static wrapHydra(
+    code: string, resolution: { width: number; height: number }, active = resolveActiveHauteAtelierTheme(),
+  ): string {
     const safeCode = scriptSafe(code.replace(/\brender\s*\(\s*\)/g, 'render(o0)'));
-
+    const haStyle = buildHauteAtelierWrapperStyleBlock(active.system, active.polarity);
     return `<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -452,10 +446,11 @@ export class GenericWrapper {
     ${HYDRA_SECURITY_HEADERS.trim()}
     <title>Hydra Visual Synthesizer</title>
     <script src="${HYDRA_CDN}"></script>
+    ${haStyle}
     <style>
         body {
             margin: 0;
-            background: #000;
+            background: var(--ha-deep);
             overflow: hidden;
             display: flex;
             justify-content: center;
@@ -473,17 +468,19 @@ export class GenericWrapper {
             top: 50%;
             left: 50%;
             transform: translate(-50%, -50%);
-            color: #ff4444;
-            font-family: monospace;
-            background: rgba(0,0,0,0.9);
+            color: var(--ha-text);
+            font-family: var(--ha-font-mono);
+            background: var(--ha-shell);
+            border: 1px solid var(--ha-line-strong);
             padding: 20px;
-            border-radius: 8px;
+            border-radius: var(--ha-radius);
+            box-shadow: var(--ha-rabbet);
             display: none;
             max-width: 80%;
         }
     </style>
 </head>
-<body>
+<body data-sinter-theme="${active.system}" data-sinter-mode="${active.polarity}">
     <canvas id="hydra-canvas"></canvas>
     <div id="error"></div>
     <script>
@@ -534,15 +531,22 @@ export class GenericWrapper {
         } catch (err) {
             console.error('Hydra error:', err);
             errorDiv.style.display = 'block';
-            errorDiv.innerHTML = '<strong>Hydra Error:</strong><br>' + err.message;
+            errorDiv.textContent = '';
+            const strong = document.createElement('strong');
+            strong.textContent = 'Hydra Error:';
+            errorDiv.appendChild(strong);
+            errorDiv.appendChild(document.createElement('br'));
+            errorDiv.appendChild(document.createTextNode(err && err.message ? err.message : String(err)));
+            setTimeout(() => { throw err; }, 0);
         }
     </script>
 </body>
 </html>`;
   }
-
-  private static wrapShader(code: string): string {
-    const normalizedCode = this.normalizeShaderForWebGL1(code);
+  private static wrapShader(code: string, active = resolveActiveHauteAtelierTheme()): string {
+    const normalizedCode = this.normalizeShaderForWebGL(code);
+    const isGlsl300 = /^\s*#version\s+300\s+es\b/m.test(normalizedCode);
+    const haStyle = buildHauteAtelierWrapperStyleBlock(active.system, active.polarity);
     return `<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -550,21 +554,23 @@ export class GenericWrapper {
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     ${SECURITY_HEADERS.trim()}
     <title>GLSL Shader</title>
+    ${haStyle}
     <style>
-        body { margin: 0; overflow: hidden; background: #000; }
+        body { margin: 0; overflow: hidden; background: var(--ha-deep); }
         canvas { display: block; width: 100vw; height: 100vh; }
     </style>
 </head>
-<body>
+<body data-sinter-theme="${active.system}" data-sinter-mode="${active.polarity}">
     <canvas id="glCanvas"></canvas>
     <script>
         const canvas = document.getElementById('glCanvas');
-        const gl = canvas.getContext('webgl');
+        const glOpts = { preserveDrawingBuffer: true };
+        const gl = (${isGlsl300 ? 'true' : 'false'} ? canvas.getContext('webgl2', glOpts) : (canvas.getContext('webgl2', glOpts) || canvas.getContext('webgl', glOpts))) || canvas.getContext('webgl', glOpts);
 
         if (!gl) {
-            alert('WebGL not supported');
             throw new Error('WebGL not supported');
         }
+        const usingWebGL2 = typeof WebGL2RenderingContext !== 'undefined' && gl instanceof WebGL2RenderingContext;
 
         function resize() {
             canvas.width = window.innerWidth;
@@ -574,17 +580,21 @@ export class GenericWrapper {
         window.addEventListener('resize', resize);
         resize();
 
-        const vsSource = \`attribute vec4 aVertexPosition; void main() { gl_Position = aVertexPosition; }\`;
         const fsSource = ${scriptString(normalizedCode)};
+        const fragmentIs300 = usingWebGL2 && /^\\s*#version\\s+300\\s+es\\b/m.test(fsSource);
+        const vsSource = fragmentIs300
+            ? \`#version 300 es\nin vec4 aVertexPosition;\nvoid main() { gl_Position = aVertexPosition; }\`
+            : \`attribute vec4 aVertexPosition; void main() { gl_Position = aVertexPosition; }\`;
 
         function loadShader(gl, type, source) {
             const shader = gl.createShader(type);
             gl.shaderSource(shader, source);
             gl.compileShader(shader);
             if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) {
-                console.error('Shader compile error:', gl.getShaderInfoLog(shader));
+                const info = gl.getShaderInfoLog(shader) || 'unknown compile error';
+                console.error('Shader compile error:', info);
                 gl.deleteShader(shader);
-                return null;
+                throw new Error('Shader compile error: ' + info);
             }
             return shader;
         }
@@ -592,102 +602,96 @@ export class GenericWrapper {
         const vertexShader = loadShader(gl, gl.VERTEX_SHADER, vsSource);
         const fragmentShader = loadShader(gl, gl.FRAGMENT_SHADER, fsSource);
 
-        if (!vertexShader || !fragmentShader) {
-            console.error('Shader compilation failed');
-            document.body.innerHTML = '<div style="color:#f66;padding:2rem;font-family:monospace;">Shader compile error — see console</div>';
-        } else {
-            const shaderProgram = gl.createProgram();
-            gl.attachShader(shaderProgram, vertexShader);
-            gl.attachShader(shaderProgram, fragmentShader);
-            gl.linkProgram(shaderProgram);
+        const shaderProgram = gl.createProgram();
+        gl.attachShader(shaderProgram, vertexShader);
+        gl.attachShader(shaderProgram, fragmentShader);
+        gl.linkProgram(shaderProgram);
 
-            if (!gl.getProgramParameter(shaderProgram, gl.LINK_STATUS)) {
-                console.error('Program link error:', gl.getProgramInfoLog(shaderProgram));
-            } else {
-                const positions = new Float32Array([-1.0, 1.0, 1.0, 1.0, -1.0, -1.0, 1.0, -1.0]);
-                const positionBuffer = gl.createBuffer();
-                gl.bindBuffer(gl.ARRAY_BUFFER, positionBuffer);
-                gl.bufferData(gl.ARRAY_BUFFER, positions, gl.STATIC_DRAW);
-
-                const vertexPosition = gl.getAttribLocation(shaderProgram, 'aVertexPosition');
-                gl.enableVertexAttribArray(vertexPosition);
-                gl.vertexAttribPointer(vertexPosition, 2, gl.FLOAT, false, 0, 0);
-
-                const uResolution = gl.getUniformLocation(shaderProgram, 'u_resolution');
-                const uTime = gl.getUniformLocation(shaderProgram, 'u_time');
-                const uMouse = gl.getUniformLocation(shaderProgram, 'u_mouse');
-                const uBeat = gl.getUniformLocation(shaderProgram, 'u_beat');
-
-                let mouseX = 0, mouseY = 0;
-                canvas.addEventListener('mousemove', (e) => {
-                    mouseX = e.clientX;
-                    mouseY = canvas.height - e.clientY;
-                });
-
-                let startTime = Date.now();
-                function render() {
-                    const time = (Date.now() - startTime) / 1000;
-                    gl.useProgram(shaderProgram);
-                    gl.uniform2f(uResolution, canvas.width, canvas.height);
-                    gl.uniform1f(uTime, time);
-                    gl.uniform2f(uMouse, mouseX, mouseY);
-                    gl.uniform1f(uBeat, (window.sinterSignal && window.sinterSignal.beat) || 0);
-                    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
-                    requestAnimationFrame(render);
-                }
-                render();
-            }
+        if (!gl.getProgramParameter(shaderProgram, gl.LINK_STATUS)) {
+            const info = gl.getProgramInfoLog(shaderProgram) || 'unknown link error';
+            console.error('Program link error:', info);
+            throw new Error('Program link error: ' + info);
         }
+        const positions = new Float32Array([-1.0, 1.0, 1.0, 1.0, -1.0, -1.0, 1.0, -1.0]);
+        const positionBuffer = gl.createBuffer();
+        gl.bindBuffer(gl.ARRAY_BUFFER, positionBuffer);
+        gl.bufferData(gl.ARRAY_BUFFER, positions, gl.STATIC_DRAW);
+
+        const vertexPosition = gl.getAttribLocation(shaderProgram, 'aVertexPosition');
+        gl.enableVertexAttribArray(vertexPosition);
+        gl.vertexAttribPointer(vertexPosition, 2, gl.FLOAT, false, 0, 0);
+
+        const uResolution = gl.getUniformLocation(shaderProgram, 'u_resolution');
+        const uTime = gl.getUniformLocation(shaderProgram, 'u_time');
+        const uMouse = gl.getUniformLocation(shaderProgram, 'u_mouse');
+        const uBeat = gl.getUniformLocation(shaderProgram, 'u_beat');
+
+        let mouseX = 0, mouseY = 0;
+        canvas.addEventListener('mousemove', (e) => {
+            mouseX = e.clientX;
+            mouseY = canvas.height - e.clientY;
+        });
+
+        let startTime = Date.now();
+        function render() {
+            const time = (Date.now() - startTime) / 1000;
+            gl.useProgram(shaderProgram);
+            gl.uniform2f(uResolution, canvas.width, canvas.height);
+            gl.uniform1f(uTime, time);
+            gl.uniform2f(uMouse, mouseX, mouseY);
+            gl.uniform1f(uBeat, (window.sinterSignal && window.sinterSignal.beat) || 0);
+            gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+            requestAnimationFrame(render);
+        }
+        render();
     </script>
 </body>
 </html>`;
   }
-
-  private static normalizeShaderForWebGL1(code: string): string {
+  private static normalizeShaderForWebGL(code: string): string {
     let normalized = expandShaderChunks(code)
       .replace(/\biTime\b/g, 'u_time')
       .replace(/\biResolution\b/g, 'u_resolution');
-
-    // Bare `uniform float time;` / `uniform vec2 resolution;` / `uniform vec2 mouse;`
-    // are never set by the host (it binds only u_*), so resolution stays 0 and the
-    // frame renders blank. Rename them unless the u_* form is already declared.
     for (const [bare, host] of [['time', 'u_time'], ['resolution', 'u_resolution'], ['mouse', 'u_mouse']]) {
-      const declaresBare = new RegExp(`\\buniform\\s+\\w+\\s+${bare}\\s*;`).test(normalized);
-      const declaresHost = new RegExp(`\\buniform\\s+\\w+\\s+${host}\\s*;`).test(normalized);
+      const declaresBare = new RegExp(`\\buniform\\s+(?:(?:lowp|mediump|highp)\\s+)?\\w+\\s+${bare}\\s*;`).test(normalized);
+      const declaresHost = new RegExp(`\\buniform\\s+(?:(?:lowp|mediump|highp)\\s+)?\\w+\\s+${host}\\s*;`).test(normalized);
       if (declaresBare && !declaresHost) {
         normalized = normalized.replace(new RegExp(`\\b${bare}\\b`, 'g'), host);
       }
     }
-
-    const outVar = normalized.match(/\bout\s+vec4\s+([A-Za-z_$][\w$]*)\s*;/)?.[1];
-    normalized = normalized
-      .replace(/^\s*#version\s+300\s+es\s*/m, '')
-      .replace(/\bout\s+vec4\s+[A-Za-z_$][\w$]*\s*;\s*/g, '');
-
-    if (outVar) {
-      normalized = normalized.replace(new RegExp(`\\b${outVar}\\b`, 'g'), 'gl_FragColor');
+    const isGlsl300 = /^\s*#version\s+300\s+es\b/m.test(normalized) || /\bout\s+(?:(?:lowp|mediump|highp)\s+)?vec4\s+[A-Za-z_$][\w$]*\s*;/.test(normalized);
+    if (isGlsl300 && !/^\s*#version\s+300\s+es\b/m.test(normalized)) {
+      normalized = `#version 300 es\n${normalized}`;
     }
-
-    // WebGL1 / GLSL ES 1.00 fragment shaders MUST declare a precision for the
-    // default float or compile fails with "No precision specified for default
-    // float". The GLSL 300 strip above has already downgraded the shader, so
-    // inject here. Matches ShaderGenerator.wrapForGallery's behavior so the
-    // gauntlet screenshot never shows a shader-error screen for this case.
     if (!/^\s*precision\s+(?:lowp|mediump|highp)\s+float\s*;/m.test(normalized)) {
-      normalized = `precision mediump float;\n${normalized}`;
+      if (/^\s*#version\s+300\s+es\b/m.test(normalized)) {
+        normalized = normalized.replace(/^(\s*#version\s+300\s+es[^\n]*\n?)/m, '$1precision highp float;\n');
+      } else {
+        normalized = `precision mediump float;\n${normalized}`;
+      }
     }
-
+    if (!/\bvoid\s+main\s*\(/.test(normalized) && /\bvoid\s+mainImage\s*\(/.test(normalized)) {
+      const outMatch = normalized.match(/\bout\s+(?:(?:lowp|mediump|highp)\s+)?vec4\s+([A-Za-z_$][\w$]*)\s*;/);
+      if (outMatch) {
+        normalized += `\nvoid main() { mainImage(${outMatch[1]}, gl_FragCoord.xy); }\n`;
+      } else if (isGlsl300) {
+        normalized = normalized.replace(/^(\s*#version\s+300\s+es[^\n]*\n?)/m, '$1out vec4 __sinterFragColor;\n');
+        normalized += '\nvoid main() { mainImage(__sinterFragColor, gl_FragCoord.xy); }\n';
+      } else {
+        normalized += '\nvoid main() { mainImage(gl_FragColor, gl_FragCoord.xy); }\n';
+      }
+    }
     return normalized;
   }
-
-  private static wrapRevideo(code: string, _showPreview = false): string {
+  private static wrapRevideo(
+    code: string, _showPreview = false, active = resolveActiveHauteAtelierTheme(),
+  ): string {
     const escaped = this.escapeHTML(code);
-
+    const haStyle = buildHauteAtelierWrapperStyleBlock(active.system, active.polarity);
     const durationMatch = code.match(/durationInFrames[=:]\s*(\d+)/);
     const fpsMatch = code.match(/fps[=:]\s*(\d+)/);
     const widthMatch = code.match(/width[=:]\s*(\d+)/);
     const heightMatch = code.match(/height[=:]\s*(\d+)/);
-
     const duration = durationMatch ? parseInt(durationMatch[1]) : 150;
     const fps = fpsMatch ? parseInt(fpsMatch[1]) : 30;
     const width = widthMatch ? parseInt(widthMatch[1]) : 1920;
@@ -697,7 +701,6 @@ export class GenericWrapper {
     const title = this.escapeHTML(labels[0] ?? 'Revideo scene');
     const subtitle = this.escapeHTML(labels[1] ?? 'Generated motion timeline');
     const caption = this.escapeHTML(labels[2] ?? 'Not rendered: a stand-in drawn from the scene code');
-
     return `<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -705,75 +708,93 @@ export class GenericWrapper {
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     ${SECURITY_HEADERS.trim()}
     <title>Revideo Composition</title>
+    ${haStyle}
     <style>
-        :root { color-scheme: dark; }
         * { box-sizing: border-box; }
-        body { margin: 0; min-height: 100vh; background: radial-gradient(circle at 20% 20%, rgba(96,165,250,.18), transparent 32%), #05070d; color: #e0e7ff; font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+        body { margin: 0; min-height: 100vh; background: var(--ha-bg); background-image: var(--ha-weave), var(--ha-grain); color: var(--ha-text); font-family: var(--ha-font-body); }
         main { width: min(1180px, calc(100vw - 32px)); margin: 0 auto; padding: 28px 0 36px; }
-        .header { display: flex; justify-content: space-between; gap: 1rem; align-items: center; margin-bottom: 18px; }
+        .header { display: flex; justify-content: space-between; gap: 1rem; align-items: center; margin-bottom: 18px; flex-wrap: wrap; }
         .badge {
             display: inline-block;
-            padding: 0.25rem 0.75rem;
-            border-radius: 6px;
-            background: rgba(59, 130, 246, 0.3);
-            color: #60a5fa;
-            font-size: 0.8rem;
+            padding: 4px 10px;
+            border-radius: var(--ha-radius-sm);
+            border: 1px solid var(--ha-line-strong);
+            background: var(--ha-surface-2);
+            color: var(--ha-accent);
+            font-family: var(--ha-font-mono);
+            font-size: 0.78rem;
             margin-right: 0.5rem;
         }
-        .meta { display: flex; gap: 1rem; flex-wrap: wrap; color: #94a3b8; font: 12px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; }
-        .meta-value { color: #e2e8f0; font-weight: 700; }
+        .meta { display: flex; gap: 1rem; flex-wrap: wrap; color: var(--ha-muted); font: 12px/1.4 var(--ha-font-mono); }
+        .meta-value { color: var(--ha-text); font-weight: 700; }
         [data-revideo-timeline-preview] { display: grid; gap: 16px; }
-        .revideo-stage { position: relative; aspect-ratio: ${width} / ${height}; min-height: 360px; overflow: hidden; border-radius: 24px; border: 1px solid rgba(148,163,184,.28); background: linear-gradient(135deg, #090b17, #14162f 50%, #250b28); box-shadow: 0 24px 80px rgba(0,0,0,.42); }
-        .revideo-frame-grid { position: absolute; inset: 0; background-image: linear-gradient(rgba(255,255,255,.05) 1px, transparent 1px), linear-gradient(90deg, rgba(255,255,255,.05) 1px, transparent 1px); background-size: 80px 80px; opacity: .28; }
-        .orb { position: absolute; width: 30%; aspect-ratio: 1; border-radius: 999px; filter: blur(1px); background: radial-gradient(circle at 35% 35%, #ecfeff, #22d3ee 24%, #7c3aed 58%, transparent 70%); left: 9%; top: 18%; animation: revideo-orbit ${durationSec}s ease-in-out infinite alternate; }
-        .title-card { position: absolute; left: 8%; right: 8%; bottom: 14%; padding: clamp(18px, 4vw, 54px); border: 1px solid rgba(255,255,255,.18); border-radius: 22px; background: rgba(7,10,22,.58); backdrop-filter: blur(12px); animation: revideo-title ${durationSec}s ease-in-out infinite; }
-        .eyebrow { color: #67e8f9; letter-spacing: .22em; text-transform: uppercase; font-size: clamp(11px, 1.1vw, 14px); font-weight: 800; }
-        h1 { margin: 8px 0 0; font-size: clamp(40px, 8vw, 116px); line-height: .9; letter-spacing: -.06em; }
-        .subtitle { margin-top: 14px; color: #c4b5fd; font-size: clamp(18px, 2.6vw, 42px); font-weight: 700; }
-        .caption { margin-top: 8px; color: #94a3b8; font-size: clamp(13px, 1.4vw, 18px); }
-        .timeline { position: relative; height: 68px; border: 1px solid rgba(148,163,184,.24); border-radius: 16px; background: rgba(15,23,42,.74); overflow: hidden; }
-        .track { position: absolute; left: 18px; right: 18px; top: 22px; height: 12px; border-radius: 999px; background: linear-gradient(90deg, #38bdf8, #a78bfa, #f472b6); }
-        .ticks { position: absolute; left: 18px; right: 18px; bottom: 12px; display: grid; grid-template-columns: repeat(8, 1fr); color: #64748b; font: 10px ui-monospace, monospace; }
-        .timeline-playhead { position: absolute; top: 9px; bottom: 9px; width: 3px; border-radius: 999px; background: #fff; box-shadow: 0 0 18px #67e8f9; animation: revideo-playhead ${durationSec}s linear infinite; }
-        .frame-readout { position: absolute; right: 18px; top: 43px; color: #cbd5e1; font: 11px ui-monospace, monospace; }
-        details { margin-top: 18px; border: 1px solid rgba(148,163,184,.22); border-radius: 16px; background: rgba(2,6,23,.66); }
-        summary { cursor: pointer; padding: 14px 16px; color: #bfdbfe; font-weight: 700; }
-        pre { white-space: pre-wrap; word-wrap: break-word; margin: 0; padding: 0 16px 16px; overflow-x: auto; color: #dbeafe; font: 12px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; }
-        .note { color: #94a3b8; font-size: 12px; margin-top: 10px; }
-        @keyframes revideo-playhead { from { left: 18px; } to { left: calc(100% - 18px); } }
-        @keyframes revideo-orbit { from { transform: translate3d(0, 0, 0) scale(.92); } to { transform: translate3d(145%, 38%, 0) scale(1.24); } }
-        @keyframes revideo-title { 0% { transform: translateY(18px); opacity: .72; } 35%, 80% { transform: translateY(0); opacity: 1; } 100% { transform: translateY(-10px); opacity: .86; } }
+        .revideo-stage { position: relative; aspect-ratio: ${width} / ${height}; min-height: 320px; overflow: hidden; border-radius: var(--ha-radius-sm); border: 1px solid var(--ha-line-strong); background: var(--ha-deep); display: grid; grid-template-rows: auto 1fr auto; }
+        .sheet-head { display: flex; justify-content: space-between; gap: 12px; padding: 12px 16px; border-bottom: 1px solid var(--ha-line-strong); font: 600 11px/1.2 var(--ha-font-mono); text-transform: uppercase; letter-spacing: .08em; color: var(--ha-muted); }
+        .sheet-body { display: grid; grid-template-columns: 1.5fr 1fr; gap: 18px; padding: 22px 18px; align-content: center; }
+        .sheet-title h1 { margin: 8px 0 0; font-family: var(--ha-font-display); font-size: clamp(28px, 4.4vw, 56px); line-height: .96; letter-spacing: -.03em; color: var(--ha-text); }
+        .subtitle { margin-top: 10px; color: var(--ha-muted); font-size: clamp(14px, 1.5vw, 19px); font-weight: 500; }
+        .caption { margin-top: 6px; color: var(--ha-dim); font: 12px/1.4 var(--ha-font-mono); }
+        .sheet-spec { border-left: 1px solid var(--ha-line-strong); padding-left: 16px; display: grid; gap: 8px; align-content: start; font: 12px/1.4 var(--ha-font-mono); color: var(--ha-text); }
+        .sheet-spec div { display: flex; justify-content: space-between; border-bottom: 1px dashed var(--ha-line); padding-bottom: 4px; }
+        .contact-strip { display: grid; grid-template-columns: repeat(4, 1fr); border-top: 1px solid var(--ha-line-strong); }
+        .contact-cell { padding: 12px 14px; border-right: 1px solid var(--ha-line); font: 11px/1.3 var(--ha-font-mono); color: var(--ha-dim); display: grid; gap: 6px; }
+        .contact-cell:last-child { border-right: 0; }
+        .contact-frame { height: 42px; border: 1px dashed var(--ha-line-strong); background: var(--ha-slab-sunken); display: grid; place-items: center; font-size: 10px; color: var(--ha-muted); }
+        .timeline { position: relative; height: 54px; border: 1px solid var(--ha-line-strong); border-radius: var(--ha-radius-sm); background: var(--ha-shell); overflow: hidden; }
+        .track { position: absolute; left: 16px; right: 16px; top: 18px; height: 6px; background: var(--ha-accent); }
+        .ticks { position: absolute; left: 16px; right: 16px; bottom: 10px; display: grid; grid-template-columns: repeat(8, 1fr); color: var(--ha-dim); font: 10px var(--ha-font-mono); }
+        .timeline-playhead { position: absolute; top: 8px; bottom: 8px; width: 2px; background: var(--ha-text); animation: revideo-playhead ${durationSec}s linear infinite; }
+        .frame-readout { position: absolute; right: 16px; top: 28px; color: var(--ha-muted); font: 11px var(--ha-font-mono); }
+        .tag-rect { display: inline-block; padding: 3px 8px; border: 1px solid var(--ha-line-strong); border-radius: var(--ha-radius-sm); font: 600 11px var(--ha-font-mono); text-transform: uppercase; letter-spacing: .06em; color: var(--ha-text); background: var(--ha-shell); }
+        details { margin-top: 16px; border: 1px solid var(--ha-line-strong); border-radius: var(--ha-radius-sm); background: var(--ha-shell); }
+        summary { cursor: pointer; padding: 12px 14px; color: var(--ha-accent); font: 700 12px var(--ha-font-mono); }
+        pre { white-space: pre-wrap; word-wrap: break-word; margin: 0; padding: 0 14px 14px; overflow-x: auto; color: var(--ha-text); font: 12px/1.5 var(--ha-font-mono); }
+        .note { color: var(--ha-muted); font: 12px/1.4 var(--ha-font-mono); margin-top: 8px; }
+        @keyframes revideo-playhead { from { left: 16px; } to { left: calc(100% - 16px); } }
     </style>
 </head>
-<body>
+<body data-sinter-theme="${active.system}" data-sinter-mode="${active.polarity}">
     <main data-revideo-timeline-preview>
         <div class="header">
             <div>
-                <span class="badge">Revideo</span>
-                <span class="badge">Not rendered</span>
+                <span class="tag-rect">Revideo</span>
+                <span class="tag-rect">Unrendered source</span>
             </div>
             <div class="meta">
                 <div>Duration: <span class="meta-value">${durationSec}s</span> (${duration} frames @ ${fps}fps)</div>
                 <div>Resolution: <span class="meta-value">${width}×${height}</span></div>
             </div>
         </div>
-        <section class="revideo-stage" aria-label="Unrendered Revideo stand-in">
-            <div class="revideo-frame-grid"></div>
-            <div class="orb"></div>
-            <article class="title-card">
-                <div class="eyebrow">Revideo scene, not rendered</div>
-                <h1>${title}</h1>
-                <div class="subtitle">${subtitle}</div>
-                <div class="caption">${caption}</div>
-            </article>
+        <section class="revideo-stage" aria-label="Unrendered Revideo contact-sheet diagnostic">
+            <div class="sheet-head"><span>CONTACT SHEET · DIAGNOSTIC ONLY</span><span>${width}×${height} · ${fps} FPS</span></div>
+            <div class="sheet-body">
+                <div class="sheet-title">
+                    <span class="tag-rect">No rendered frames</span>
+                    <h1>${title}</h1>
+                    <div class="subtitle">${subtitle}</div>
+                    <div class="caption">${caption}</div>
+                </div>
+                <aside class="sheet-spec">
+                    <div><span>DURATION</span><span>${durationSec}s</span></div>
+                    <div><span>FRAMES</span><span>${duration}f</span></div>
+                    <div><span>RATE</span><span>${fps} fps</span></div>
+                    <div><span>RASTER</span><span>${width}×${height}</span></div>
+                </aside>
+            </div>
+            <div class="contact-strip">
+                <div class="contact-cell"><div class="contact-frame">NO FRAME</div><span>F000 · 0.00s</span></div>
+                <div class="contact-cell"><div class="contact-frame">NO FRAME</div><span>F${String(Math.round(duration * 0.33)).padStart(3, '0')} · ${(Number(durationSec) * 0.33).toFixed(2)}s</span></div>
+                <div class="contact-cell"><div class="contact-frame">NO FRAME</div><span>F${String(Math.round(duration * 0.66)).padStart(3, '0')} · ${(Number(durationSec) * 0.66).toFixed(2)}s</span></div>
+                <div class="contact-cell"><div class="contact-frame">NO FRAME</div><span>F${String(duration).padStart(3, '0')} · ${durationSec}s</span></div>
+            </div>
         </section>
-        <section class="timeline" aria-label="Timeline scrub preview">
+        <section class="timeline" aria-label="Timeline marker">
             <div class="track"></div>
             <div class="timeline-playhead"></div>
             <div class="ticks"><span>0f</span><span>${Math.round(duration * .14)}f</span><span>${Math.round(duration * .28)}f</span><span>${Math.round(duration * .42)}f</span><span>${Math.round(duration * .56)}f</span><span>${Math.round(duration * .70)}f</span><span>${Math.round(duration * .84)}f</span><span>${duration}f</span></div>
-            <div class="frame-readout">looping ${duration} frames</div>
+            <div class="frame-readout">source-only ${duration} frames</div>
         </section>
-        <p class="note">Not rendered. This stand-in shows the scene's title, length and size, not its frames. The source below is what a Revideo render would play.</p>
+        <p class="note">Not rendered. This contact sheet reports scene metadata only — inspect the source below.</p>
         <details open>
             <summary>Source code and export details</summary>
             <pre><code>${escaped}</code></pre>
@@ -782,10 +803,11 @@ export class GenericWrapper {
 </body>
 </html>`;
   }
-
-  private static wrapHyperframes(code: string, title = 'HyperFrames Preview'): string {
+  private static wrapHyperframes(
+    code: string, title = 'HyperFrames Preview', active = resolveActiveHauteAtelierTheme(),
+  ): string {
     const escapedSource = this.escapeHTML(code);
-    const previewCode = this.injectHyperframesPreviewRunner(code);
+    const previewCode = this.injectHyperframesPreviewRunner(this.vendoredStageScripts(code));
     const escapedSrcdoc = previewCode
       .replace(/&/g, '&amp;')
       .replace(/"/g, '&quot;')
@@ -799,42 +821,42 @@ export class GenericWrapper {
     const timelineCount = (code.match(/gsap\.(?:timeline|from|to)\s*\(/g) ?? []).length;
     const safeTitle = this.escapeHTML(title);
     const safeCompositionId = this.escapeHTML(compositionId);
-
+    const haStyle = buildHauteAtelierWrapperStyleBlock(active.system, active.polarity);
     return `<!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>${safeTitle}</title>
+  ${haStyle}
   <style>
-    :root { color-scheme: dark; }
     * { box-sizing: border-box; }
-    body { margin: 0; min-height: 100vh; background: radial-gradient(circle at 18% 12%, rgba(45,212,191,.22), transparent 30%), radial-gradient(circle at 82% 0%, rgba(129,140,248,.2), transparent 32%), #05070d; color: #eaf2ff; font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+    body { margin: 0; min-height: 100vh; background: var(--ha-bg); background-image: var(--ha-weave), var(--ha-grain); color: var(--ha-text); font-family: var(--ha-font-body); }
     [data-hyperframes-preview-shell] { width: min(1180px, calc(100vw - 32px)); margin: 0 auto; padding: 28px 0 36px; display: grid; gap: 16px; }
     .hyperframes-header { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; }
-    .eyebrow { display: inline-flex; align-items: center; gap: 8px; border: 1px solid rgba(125,211,252,.32); background: rgba(8,47,73,.42); color: #7dd3fc; border-radius: 999px; padding: 6px 10px; font-size: 12px; font-weight: 800; letter-spacing: .14em; text-transform: uppercase; }
-    h1 { margin: 10px 0 0; font-size: clamp(34px, 6vw, 76px); line-height: .92; letter-spacing: -.055em; }
-    .summary { color: #cbd5e1; max-width: 56ch; line-height: 1.55; }
-    .meta { display: flex; flex-wrap: wrap; gap: 10px; justify-content: flex-end; color: #bfdbfe; font: 12px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; }
-    .pill { border: 1px solid rgba(148,163,184,.22); border-radius: 999px; background: rgba(15,23,42,.74); padding: 6px 10px; }
-    .hyperframes-stage-wrap { border: 1px solid rgba(148,163,184,.28); border-radius: 28px; overflow: hidden; background: linear-gradient(135deg, rgba(15,23,42,.96), rgba(30,41,59,.76)); box-shadow: 0 28px 90px rgba(0,0,0,.42); }
-    .hyperframes-stage { display: block; width: 100%; aspect-ratio: ${width} / ${height}; min-height: 420px; border: 0; background: #050816; }
-    .timeline { position: relative; height: 72px; border: 1px solid rgba(148,163,184,.22); border-radius: 18px; background: rgba(2,6,23,.72); overflow: hidden; }
-    .timeline-label { position: absolute; left: 18px; top: 12px; color: #a5b4fc; font: 11px ui-monospace, monospace; }
-    .track { position: absolute; left: 18px; right: 18px; top: 34px; height: 14px; border-radius: 999px; background: linear-gradient(90deg, #2dd4bf, #38bdf8, #a78bfa, #f472b6); box-shadow: 0 0 22px rgba(56,189,248,.24); }
-    .playhead { position: absolute; top: 14px; bottom: 12px; width: 3px; border-radius: 999px; background: #fff; box-shadow: 0 0 22px #67e8f9; animation: hf-playhead 5s linear infinite; }
-    .note { color: #94a3b8; font-size: 12px; margin: 0; }
-    details { border: 1px solid rgba(148,163,184,.22); border-radius: 16px; background: rgba(2,6,23,.62); }
-    summary { cursor: pointer; padding: 14px 16px; color: #93c5fd; font-weight: 800; }
-    pre { white-space: pre-wrap; word-break: break-word; margin: 0; padding: 0 16px 16px; max-height: 320px; overflow: auto; color: #dbeafe; font: 12px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; }
+    .eyebrow { display: inline-flex; align-items: center; gap: 8px; border: 1px solid var(--ha-line-strong); background: var(--ha-surface-2); color: var(--ha-accent); border-radius: var(--ha-radius-sm); padding: 5px 10px; font-family: var(--ha-font-mono); font-size: 12px; font-weight: 700; letter-spacing: .12em; text-transform: uppercase; }
+    h1 { margin: 10px 0 0; font-family: var(--ha-font-display); font-size: clamp(34px, 5.6vw, 68px); line-height: .96; letter-spacing: -.04em; color: var(--ha-text); }
+    .summary { color: var(--ha-muted); max-width: 56ch; line-height: 1.55; }
+    .meta { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; color: var(--ha-muted); font: 12px/1.4 var(--ha-font-mono); }
+    .pill { border: 1px solid var(--ha-line-strong); border-radius: var(--ha-radius-sm); background: var(--ha-shell); padding: 5px 10px; color: var(--ha-text); }
+    .hyperframes-stage-wrap { border: 1px solid var(--ha-line-strong); border-radius: var(--ha-radius); overflow: hidden; background: var(--ha-slab-1); box-shadow: var(--ha-rabbet); }
+    .hyperframes-stage { display: block; width: 100%; aspect-ratio: ${width} / ${height}; min-height: 420px; border: 0; background: var(--ha-deep); }
+    .timeline { position: relative; height: 72px; border: 1px solid var(--ha-line-strong); border-radius: var(--ha-radius); background: var(--ha-shell); box-shadow: var(--ha-rabbet); overflow: hidden; }
+    .timeline-label { position: absolute; left: 18px; top: 12px; color: var(--ha-accent); font: 11px var(--ha-font-mono); }
+    .track { position: absolute; left: 18px; right: 18px; top: 34px; height: 10px; border-radius: var(--ha-radius-sm); background: linear-gradient(90deg, var(--ha-accent), var(--ha-action)); }
+    .playhead { position: absolute; top: 14px; bottom: 12px; width: 3px; border-radius: 2px; background: var(--ha-text); animation: hf-playhead 5s linear infinite; }
+    .note { color: var(--ha-muted); font-size: 12px; margin: 0; }
+    details { border: 1px solid var(--ha-line-strong); border-radius: var(--ha-radius); background: var(--ha-shell); box-shadow: var(--ha-rabbet); }
+    summary { cursor: pointer; padding: 14px 16px; color: var(--ha-accent); font-weight: 700; }
+    pre { white-space: pre-wrap; word-break: break-word; margin: 0; padding: 0 16px 16px; max-height: 320px; overflow: auto; color: var(--ha-text); font: 12px/1.5 var(--ha-font-mono); }
     @keyframes hf-playhead { from { left: 18px; } to { left: calc(100% - 18px); } }
     @media (max-width: 820px) { .hyperframes-header { display: grid; } .meta { justify-content: flex-start; } .hyperframes-stage { min-height: 280px; } }
   </style>
 </head>
-<body>
-  <main data-hyperframes-preview-shell>
+<body data-sinter-theme="${active.system}" data-sinter-mode="${active.polarity}">
+  <main data-hyperframes-preview-shell ${SINTER_SHELL_MARKER}>
     <section class="hyperframes-stage-wrap" aria-label="Rendered HyperFrames stage preview">
-      <iframe class="hyperframes-stage" title="HyperFrames rendered stage" srcdoc="${escapedSrcdoc}" sandbox="allow-scripts allow-same-origin"></iframe>
+      <iframe class="hyperframes-stage" title="HyperFrames rendered stage" srcdoc="${escapedSrcdoc}" sandbox="allow-scripts"></iframe>
     </section>
     <section class="hyperframes-header">
       <div>
@@ -863,7 +885,17 @@ export class GenericWrapper {
 </body>
 </html>`;
 }
-
+  private static vendoredStageScripts(code: string): string {
+    const scriptSrc = /<script\b[^>]*\bsrc\s*=\s*(["'])(.*?)\1/gi;
+    const vendored = (src: string) => vendorPathForUrl(src.trim());
+    const stage = code.replace(scriptSrc, (tag, quote: string, src: string) => {
+      const local = vendored(src);
+      return local ? tag.replace(`${quote}${src}${quote}`, () => `${quote}${local}${quote}`) : tag;
+    });
+    if ([...code.matchAll(scriptSrc)].some(match => vendored(match[2]) === VENDOR_ASSETS.gsap)) return stage;
+    const gsap = `<script src="${VENDOR_ASSETS.gsap}"></script>`;
+    return injectIntoHtmlHead(stage, gsap, 'start');
+  }
   private static injectHyperframesPreviewRunner(code: string): string {
     const runner = `<script data-hyperframes-preview-runner>
 (function () {
@@ -885,36 +917,43 @@ export class GenericWrapper {
     stage.style.left = Math.max(0, (window.innerWidth - width * scale) / 2) + 'px';
     stage.style.top = Math.max(0, (window.innerHeight - height * scale) / 2) + 'px';
   }
-  function runHyperframesTimelines() {
+  var started = typeof WeakSet === 'function' ? new WeakSet() : null;
+  function runHyperframesTimelines(attempt) {
     fitHyperframesStage();
+    var found = 0;
     const timelines = Object.values(window.__timelines || {});
     for (const timeline of timelines) {
       if (!timeline || typeof timeline.progress !== 'function') continue;
+      found++;
+      // The runner fires on load and again on a timer; a timeline starts once.
+      if (started && started.has(timeline)) continue;
+      if (started) started.add(timeline);
       try {
         timeline.progress(0.35);
+        // A piece that plays once leaves a wall of still cards after one pass (#1737).
+        if (typeof timeline.repeat === 'function' && timeline.repeat() === 0) timeline.repeat(-1);
         if (typeof timeline.play === 'function') timeline.play(0);
       } catch (error) {
         console.error('HyperFrames preview timeline issue:', error);
       }
     }
+    // gsap and the piece's script can still be loading on a crowded wall: look again.
+    if (!found && attempt < 20) setTimeout(function () { runHyperframesTimelines(attempt + 1); }, 250);
   }
   window.addEventListener('resize', fitHyperframesStage);
-  window.addEventListener('load', () => setTimeout(runHyperframesTimelines, 250));
-  setTimeout(runHyperframesTimelines, 800);
+  window.addEventListener('load', () => setTimeout(() => runHyperframesTimelines(0), 250));
+  setTimeout(() => runHyperframesTimelines(0), 800);
 })();
 </script>`;
     if (/<\/body>/i.test(code)) return code.replace(/<\/body>/i, `${runner}\n</body>`);
     return `${code}\n${runner}`;
   }
-
-  private static wrapASCII(code: string, _width: number, compositionForeground = false, title?: string): string {
+  private static wrapASCII(
+    code: string, _width: number, compositionForeground = false, title?: string, active = resolveActiveHauteAtelierTheme(),
+  ): string {
     const lines = code.split('\n');
     const columns = lines.reduce((width, line) =>
       Math.max(width, Array.from(line.replace(/\t/g, '    ')).length), 1);
-    // Previews are shown everywhere from a full browser tab down to a 360px
-    // gallery thumbnail. Fixed-px padding floors ate most of a small frame and
-    // the font shrank to unreadable, so chrome now scales with the smaller
-    // viewport side and a runtime fitter (below) sizes the text exactly.
     const bodyPadding = compositionForeground ? 'clamp(20px, 4vw, 56px)' : 'clamp(4px, 3vmin, 56px)';
     const bodyPad2 = compositionForeground ? 'clamp(40px, 8vw, 112px)' : 'clamp(8px, 6vmin, 112px)';
     const prePad2 = compositionForeground ? 'clamp(48px, 10vw, 144px)' : 'clamp(12px, 8vmin, 144px)';
@@ -922,35 +961,22 @@ export class GenericWrapper {
       .replace(/&/g, '&amp;')
       .replace(/</g, '&lt;')
       .replace(/>/g, '&gt;');
-    const bodyBackground = compositionForeground
-      ? 'transparent'
-      : 'radial-gradient(circle at 18% 16%, rgba(34, 197, 94, 0.18), transparent 30%), #0a0a0f';
-    const preBackground = compositionForeground
-      ? 'transparent'
-      : 'linear-gradient(135deg, rgba(0,0,0,.95), rgba(15,23,42,.86))';
-    const preBoxShadow = compositionForeground ? 'none' : '0 28px 90px rgba(0,0,0,.42)';
-    // As a composition foreground layer the ascii must be content-only: a card
-    // border, padding, min-size box and the "ASCII Art" label are preview chrome
-    // that otherwise leak into the blended composite (a labelled bordered box
-    // over the other layers). Strip them when compositionForeground.
-    const preBorder = compositionForeground ? 'none' : '1px solid rgba(134, 239, 172, 0.26)';
-    const preBorderRadius = compositionForeground ? '0' : '24px';
+    const haStyle = buildHauteAtelierWrapperStyleBlock(active.system, active.polarity);
+    const bodyBackground = compositionForeground ? 'transparent' : 'var(--ha-bg)';
+    const preBackground = compositionForeground ? 'transparent' : 'var(--ha-slab-1)';
+    const preBoxShadow = compositionForeground ? 'none' : 'var(--ha-rabbet)';
+    const preBorder = compositionForeground ? 'none' : '1px solid var(--ha-line-strong)';
+    const preBorderRadius = compositionForeground ? '0' : 'var(--ha-radius)';
     const prePadding = compositionForeground ? '0' : 'clamp(6px, 4vmin, 72px)';
     const preMinWidth = compositionForeground ? 'auto' : 'min(760px, 100%)';
     const preMinHeight = compositionForeground ? 'auto' : '0';
-    // A named page (title given) is a judged/shared artwork, not the ascii preview:
-    // no generic label over it (a textgen poem was framed as "ASCII Art").
     const labelHtml = compositionForeground || title ? '' : '<div class="label">ASCII Art</div>';
     const labelReserve = labelHtml || compositionForeground ? '50px' : '0px';
-    // Prose (a textgen poem) must be read, not shrunk to fit like a picture:
-    // it gets a readable size, wraps, and scrolls. ASCII art still fits whole.
     const nonSpace = code.replace(/\s/g, '');
     const prose = !compositionForeground && nonSpace.length > 0
       && (nonSpace.match(/\p{L}/gu)?.length ?? 0) / nonSpace.length >= 0.7;
     const modeAttr = prose ? ' data-text-mode="read"' : '';
     const fitFont = `min(34px, calc((min(980px, 96vw, calc(100vw - ${bodyPad2})) - ${prePad2} - 2px) / ${columns * 0.61}), calc((100vh - ${bodyPad2} - ${prePad2} - ${labelReserve}) / ${Math.max(1, lines.length) * 1.2}))`;
-    // CSS can only estimate glyph width (0.61em) per font; the fitter measures
-    // the real text box at two sizes and solves for the largest font that fits.
     const fitScript = compositionForeground ? '' : `
     <script data-ascii-fit>
     (function () {
@@ -991,10 +1017,7 @@ export class GenericWrapper {
     })();
     </script>`;
     const pageTitle = GenericWrapper.escapeHTML(title ?? 'ASCII Art');
-    const shellAttr = compositionForeground
-      ? ' data-composition-foreground-ascii'
-      : '';
-
+    const shellAttr = compositionForeground ? ' data-composition-foreground-ascii' : '';
     return `<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -1002,11 +1025,12 @@ export class GenericWrapper {
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     ${SECURITY_HEADERS.trim()}
     <title>${pageTitle}</title>
+    ${haStyle}
     <style>
         body {
             margin: 0;
             background: ${bodyBackground};
-            color: #86efac;
+            color: var(--ha-text);
             font-family: 'Courier New', 'Courier', monospace;
             display: flex;
             justify-content: center;
@@ -1033,14 +1057,13 @@ export class GenericWrapper {
             display: inline-block;
             min-width: ${preMinWidth};
             min-height: ${preMinHeight};
-            text-shadow: 0 0 12px rgba(134, 239, 172, 0.6);
             box-shadow: ${preBoxShadow};
         }
         body:has([data-text-mode="read"]), body:has([data-text-tall]) { align-items: flex-start; overflow-y: auto; scrollbar-width: none; }
         [data-text-mode="read"] pre { text-align: left; }
         [data-text-wrap] pre { white-space: pre-wrap; overflow-wrap: anywhere; }
         .label {
-            color: #bbf7d0;
+            color: var(--ha-accent);
             font-size: 12px;
             margin-bottom: 14px;
             text-transform: uppercase;
@@ -1049,7 +1072,7 @@ export class GenericWrapper {
         }
     </style>
 </head>
-<body>
+<body data-sinter-theme="${active.system}" data-sinter-mode="${active.polarity}">
     <div class="container" data-ascii-preview-shell${shellAttr}${modeAttr}>
         ${labelHtml}
         <pre><span>${escaped}</span></pre>
@@ -1057,15 +1080,13 @@ export class GenericWrapper {
 </body>
 </html>`;
   }
-
-  private static wrapToneJS(code: string): string {
+  private static wrapToneJS(code: string, active = resolveActiveHauteAtelierTheme()): string {
     const cleanedCode = this.stripLLMToolMarkup(code);
-    if (this.isHTMLDocument(cleanedCode) || this.isHTMLFragment(cleanedCode)) return this.wrapToneHTML(cleanedCode);
-
-    // Backtick escaping corrupted legit template literals in the artwork (H5).
-    const safeCode = scriptSafe(cleanedCode);
+    if (cleanedCode.includes(SINTER_SHELL_MARKER)) { return cleanedCode; }
+    if (this.isHTMLDocument(cleanedCode) || this.isHTMLFragment(cleanedCode)) return this.wrapToneHTML(cleanedCode, active);
+    const safeCode = scriptSafe(normalizeToneModuleSyntax(cleanedCode));
     const bpm = this.extractToneBpm(cleanedCode) ?? 120;
-
+    const haStyle = buildHauteAtelierWrapperStyleBlock(active.system, active.polarity);
     return `<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -1075,12 +1096,15 @@ export class GenericWrapper {
     <title>Tone.js Audio Synthesizer</title>
     ${AUDIO_SCOPE_SCRIPT}
     <script src="${TONE_CDN}"></script>
+    ${TONE_DOM_PROXY_SCRIPT}
+    ${haStyle}
     <style>
         body {
             margin: 0;
-            background: #0a0a0f;
-            color: #e2e8f0;
-            font-family: 'Monaco', 'Menlo', 'Ubuntu Mono', monospace;
+            background: var(--ha-bg);
+            background-image: var(--ha-weave), var(--ha-grain);
+            color: var(--ha-text);
+            font-family: var(--ha-font-mono);
             display: flex;
             flex-direction: column;
             align-items: center;
@@ -1089,7 +1113,8 @@ export class GenericWrapper {
             padding: 20px;
         }
         h3 {
-            color: #f59e0b;
+            color: var(--ha-accent);
+            font-family: var(--ha-font-display);
             margin-bottom: 20px;
         }
         /* Artworks add full-page canvases and fixed panels and reuse #controls;
@@ -1103,46 +1128,48 @@ export class GenericWrapper {
         button {
             padding: 12px 24px;
             font-size: 16px;
-            border: none;
-            border-radius: 8px;
+            border: 1px solid var(--ha-line-strong);
+            border-radius: var(--ha-radius-sm);
             cursor: pointer;
-            transition: all 0.3s;
+            transition: transform 0.2s, box-shadow 0.2s;
             font-family: inherit;
         }
         #start {
-            background: linear-gradient(135deg, #f59e0b, #ef4444);
-            color: #08111f;
+            background: linear-gradient(135deg, var(--ha-action-hi), var(--ha-action));
+            color: ${active.tokens.emberInk};
+            border-color: var(--ha-action-deep);
         }
         #start:hover {
             transform: translateY(-2px);
-            box-shadow: 0 8px 20px rgba(245, 158, 11, 0.4);
+            box-shadow: var(--ha-rabbet);
         }
         #stop {
-            background: #334155;
-            color: #e2e8f0;
+            background: var(--ha-slab-2);
+            color: var(--ha-text);
         }
         #stop:hover {
-            background: #475569;
+            background: var(--ha-surface-2);
         }
         #status {
             padding: 8px 16px;
-            border-radius: 4px;
+            border-radius: var(--ha-radius-sm);
             font-size: 14px;
         }
-        #status.ready { color: #94a3b8; }
-        #status.playing { color: #f59e0b; }
+        #status.ready { color: var(--ha-muted); }
+        #status.playing { color: var(--ha-accent); }
         #paper {
             width: min(640px, 90vw);
             height: 160px;
-            background: linear-gradient(180deg, #020617, #1e293b);
-            border-radius: 8px;
-            border: 1px solid rgba(148, 163, 184, 0.24);
+            background: var(--ha-shell);
+            border-radius: var(--ha-radius);
+            border: 1px solid var(--ha-line-strong);
+            box-shadow: var(--ha-rabbet);
             margin-top: 20px;
         }
     </style>
 </head>
-<body data-tone-preview-shell data-tone-tempo-sync="true" data-tone-bpm="${bpm}">
-    <h3>🎹 Tone.js Audio Synthesizer</h3>
+<body data-sinter-theme="${active.system}" data-sinter-mode="${active.polarity}" data-tone-preview-shell ${SINTER_SHELL_MARKER} data-tone-tempo-sync="true" data-tone-bpm="${bpm}">
+    <h3>Tone.js Audio Synthesizer</h3>
     <div id="controls" data-sinter-controls>
         <button id="start">▶ Play</button>
         <button id="stop">⏹ Stop</button>
@@ -1176,6 +1203,7 @@ export class GenericWrapper {
             console.error('Tone artifact runtime issue:', err);
             statusEl.className = 'ready';
             statusEl.textContent = 'Tone runtime issue: ' + err.message;
+            setTimeout(() => { throw err; }, 0);
         } finally {
             syncSinterToneTempo();
         }
@@ -1220,14 +1248,13 @@ export class GenericWrapper {
 </body>
 </html>`;
   }
-
-  private static wrapToneHTML(code: string): string {
+  private static wrapToneHTML(code: string, active = resolveActiveHauteAtelierTheme()): string {
     const bodyFragment = this.stripExecutableHTML(this.extractBodyFragment(code)) ||
       '<p class="tone-empty">The generated Tone artifact did not include visible body controls.</p>';
-    const inlineScripts = scriptSafe(this.extractInlineScripts(code).join('\n\n'));
+    const inlineScripts = scriptSafe(normalizeToneModuleSyntax(this.extractInlineScripts(code).join('\n\n')));
     const escapedSource = this.escapeHTML(code);
     const bpm = this.extractToneBpm(code) ?? 120;
-
+    const haStyle = buildHauteAtelierWrapperStyleBlock(active.system, active.polarity);
     return `<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -1237,35 +1264,36 @@ export class GenericWrapper {
     <title>Tone.js Preview</title>
     ${AUDIO_SCOPE_SCRIPT}
     <script src="${TONE_CDN}"></script>
+    ${TONE_DOM_PROXY_SCRIPT}
+    ${haStyle}
     <style>
-        :root { color-scheme: dark; }
         * { box-sizing: border-box; }
-        body { margin: 0; min-height: 100vh; background: radial-gradient(circle at 20% 18%, rgba(245,158,11,.24), transparent 28%), radial-gradient(circle at 80% 8%, rgba(236,72,153,.18), transparent 30%), #07080f; color: #f8fafc; font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; display: grid; place-items: center; padding: 28px; }
+        body { margin: 0; min-height: 100vh; background: var(--ha-bg); background-image: var(--ha-weave), var(--ha-grain); color: var(--ha-text); font-family: var(--ha-font-body); display: grid; place-items: center; padding: 28px; }
         [data-tone-preview-shell] { width: min(1120px, 100%); display: grid; grid-template-columns: minmax(280px, .9fr) minmax(320px, 1.1fr); gap: 20px; align-items: stretch; }
-        .tone-panel, .tone-artifact { border: 1px solid rgba(248,250,252,.14); border-radius: 24px; background: rgba(15,23,42,.72); box-shadow: 0 24px 80px rgba(0,0,0,.36); overflow: hidden; }
+        .tone-panel, .tone-artifact { border: 1px solid var(--ha-line-strong); border-radius: var(--ha-radius); background: var(--ha-slab-1); box-shadow: var(--ha-rabbet); overflow: hidden; }
         .tone-panel { padding: 24px; display: grid; gap: 18px; align-content: center; }
-        .eyebrow { color: #fbbf24; letter-spacing: .18em; text-transform: uppercase; font-size: 12px; font-weight: 800; }
-        h1 { margin: 0; font-size: clamp(36px, 6vw, 72px); line-height: .9; letter-spacing: -.06em; }
-        .hint { color: #cbd5e1; line-height: 1.55; max-width: 46ch; }
+        .eyebrow { color: var(--ha-accent); letter-spacing: .16em; text-transform: uppercase; font-family: var(--ha-font-mono); font-size: 12px; font-weight: 700; }
+        h1 { margin: 0; font-family: var(--ha-font-display); font-size: clamp(32px, 5vw, 62px); line-height: .96; letter-spacing: -.04em; color: var(--ha-text); }
+        .hint { color: var(--ha-muted); line-height: 1.55; max-width: 46ch; }
         .controls { display: flex; gap: 12px; flex-wrap: wrap; }
         [data-sinter-controls] { position: relative; z-index: 2147483647; }
-        #sinter-tone-start, #sinter-tone-stop { border: 0; border-radius: 999px; padding: 12px 18px; color: #08111f; font-weight: 800; cursor: pointer; }
-        #sinter-tone-start { background: linear-gradient(135deg, #facc15, #fb7185); }
-        #sinter-tone-stop { background: #cbd5e1; }
-        #sinter-tone-status { color: #fef3c7; font: 12px ui-monospace, SFMono-Regular, Menlo, monospace; }
-        #sinter-tone-visualizer { width: 100%; height: 160px; border-radius: 18px; background: linear-gradient(180deg, rgba(2,6,23,.98), rgba(30,41,59,.86)); border: 1px solid rgba(148,163,184,.22); }
+        #sinter-tone-start, #sinter-tone-stop { border: 1px solid var(--ha-line-strong); border-radius: var(--ha-radius-sm); padding: 12px 18px; font-weight: 700; cursor: pointer; }
+        #sinter-tone-start { background: linear-gradient(135deg, var(--ha-action-hi), var(--ha-action)); color: var(--ha-action-ink); border-color: var(--ha-action-deep); }
+        #sinter-tone-stop { background: var(--ha-slab-2); color: var(--ha-text); }
+        #sinter-tone-status { color: var(--ha-muted); font: 12px var(--ha-font-mono); }
+        #sinter-tone-visualizer { width: 100%; height: 160px; border-radius: var(--ha-radius); background: var(--ha-shell); border: 1px solid var(--ha-line-strong); }
         .tone-artifact { padding: 18px; display: flex; flex-direction: column; gap: 12px; }
-        .tone-artifact h2 { margin: 0; color: #fed7aa; font-size: 13px; letter-spacing: .16em; text-transform: uppercase; }
-        #tone-artifact-surface { min-height: 220px; display: grid; place-items: center; border-radius: 18px; background: rgba(2,6,23,.62); border: 1px solid rgba(148,163,184,.18); padding: 20px; }
-        #tone-artifact-surface button, #tone-artifact-surface [role="button"] { border: 0; border-radius: 999px; padding: 10px 15px; background: linear-gradient(135deg, #38bdf8, #a78bfa); color: white; font-weight: 800; cursor: pointer; }
-        details { border-top: 1px solid rgba(148,163,184,.18); padding-top: 8px; }
-        summary { cursor: pointer; color: #93c5fd; font-weight: 700; }
-        pre { white-space: pre-wrap; word-break: break-word; color: #dbeafe; font: 11px/1.45 ui-monospace, SFMono-Regular, Menlo, monospace; max-height: 240px; overflow: auto; }
+        .tone-artifact h2 { margin: 0; color: var(--ha-accent); font-family: var(--ha-font-mono); font-size: 13px; letter-spacing: .14em; text-transform: uppercase; }
+        #tone-artifact-surface { min-height: 220px; display: grid; place-items: center; border-radius: var(--ha-radius); background: var(--ha-shell); border: 1px solid var(--ha-line); padding: 20px; }
+        #tone-artifact-surface button, #tone-artifact-surface [role="button"] { border: 1px solid var(--ha-action-deep); border-radius: var(--ha-radius-sm); padding: 10px 15px; background: var(--ha-action); color: var(--ha-action-ink); font-weight: 700; cursor: pointer; }
+        details { border-top: 1px solid var(--ha-line); padding-top: 8px; }
+        summary { cursor: pointer; color: var(--ha-accent); font-weight: 700; }
+        pre { white-space: pre-wrap; word-break: break-word; color: var(--ha-text); font: 11px/1.45 var(--ha-font-mono); max-height: 240px; overflow: auto; }
         @media (max-width: 820px) { [data-tone-preview-shell] { grid-template-columns: 1fr; } }
     </style>
 </head>
-<body>
-    <main data-tone-preview-shell data-tone-tempo-sync="true" data-tone-bpm="${bpm}">
+<body data-sinter-theme="${active.system}" data-sinter-mode="${active.polarity}">
+    <main data-tone-preview-shell ${SINTER_SHELL_MARKER} data-tone-tempo-sync="true" data-tone-bpm="${bpm}">
         <section class="tone-panel" aria-label="Tone playback controls">
             <div class="eyebrow">Tone.js artifact</div>
             <h1>Audio preview</h1>
@@ -1307,6 +1335,7 @@ export class GenericWrapper {
         } catch (error) {
             console.error('Tone artifact script error:', error);
             liminalToneStatus.textContent = 'Tone artifact script error: ' + error.message;
+            setTimeout(() => { throw error; }, 0);
         } finally {
             syncSinterToneTempo();
         }
@@ -1347,5 +1376,4 @@ export class GenericWrapper {
 </html>`;
   }
 }
-
 export default GenericWrapper;

@@ -5,6 +5,7 @@ import type { FailureRecord } from '../../../src/harness/FailureLogger.js';
 
 const {
   mockWriteFileSync,
+  mockRenameSync,
   mockExistsSync,
   mockReadFileSync,
   mockReaddirSync,
@@ -16,6 +17,7 @@ const {
   mockLoggerWarn,
 } = vi.hoisted(() => ({
   mockWriteFileSync: vi.fn(),
+  mockRenameSync: vi.fn(),
   mockExistsSync: vi.fn().mockReturnValue(true),
   mockReadFileSync: vi.fn(),
   mockReaddirSync: vi.fn().mockReturnValue([]),
@@ -29,6 +31,7 @@ const {
 
 vi.mock('fs', () => ({
   writeFileSync: mockWriteFileSync,
+  renameSync: mockRenameSync,
   existsSync: mockExistsSync,
   readFileSync: mockReadFileSync,
   readdirSync: mockReaddirSync,
@@ -166,6 +169,7 @@ describe('FailureLogger', () => {
       pruningLogger.log(makeFailure());
 
       expect(mockWriteFileSync).toHaveBeenCalledTimes(1);
+      expect(mockRenameSync).toHaveBeenCalledTimes(1);
       expect(mockUnlinkSync).toHaveBeenCalledWith('/home/testuser/.sinter/failures/0-abcdefghi.json');
     });
 
@@ -209,8 +213,9 @@ describe('FailureLogger', () => {
 
       expect(mockWriteFileSync).toHaveBeenCalledTimes(1);
       const [filepath, content] = mockWriteFileSync.mock.calls[0];
+      const [, destPath] = mockRenameSync.mock.calls[0];
       expect(filepath).toContain('/home/testuser/.sinter/failures/');
-      expect(filepath).toMatch(/\.json$/);
+      expect(destPath).toMatch(/\.json$/);
 
       const parsed: FailureRecord = JSON.parse(content as string);
       expect(parsed.model).toBe('test-model');
@@ -321,7 +326,7 @@ describe('FailureLogger', () => {
       const result = logger.log(makeFailure());
 
       expect(result.written).toBe(true);
-      expect(result.written === true && result.path).toBe(mockWriteFileSync.mock.calls[0][0]);
+      expect(result.written === true && result.path).toBe(mockRenameSync.mock.calls[0][1]);
       expect(logger.getUnwrittenFailures()).toEqual([]);
     });
 

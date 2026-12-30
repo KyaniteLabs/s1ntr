@@ -778,13 +778,6 @@ describe('governed campaign registration', () => {
       .toThrow('GOVERNED_OWNER_CLOSURE_REVIEW_COVERAGE_INVALID');
   });
 
-  it('refuses revision-decision sessions before an owner closure context exists', () => {
-    const service = makeService();
-    const { sessionId } = service.createSession();
-    expect(() => service.registerGovernedRevisionDecisionSession(sessionId, 'camp-1', 'b1'))
-      .toThrow('GOVERNED_OWNER_CLOSURE_CONTEXT_MISSING');
-  });
-
   it('requires owner closure context after owner authentication', async () => {
     const service = makeService(hostAuth({ principalId: 'owner-1', role: 'owner' }));
     const { sessionId } = service.createSession();

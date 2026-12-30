@@ -94,7 +94,7 @@ describe('runHillClimb step log and port failures (#1423)', () => {
     expect(result.portFailures).toBe(0);
   });
 
-  it('a checkpoint check that throws rolls back to the checkpoint', async () => {
+  it('a checkpoint check that throws preserves incumbent and records port failure', async () => {
     const cal: AcceptanceCalibration = {
       schema: 'sinter.hillclimb-calibration.v1', alphaAccept: 0.1, alphaMiss: 0.1, delta: 0.1, samples: 261,
       improvements: 61, acceptAt: 0.8, rejectAt: 0.2, rejectErrorCeiling: 0.02, coverage: 0.9, ece: 0.1, brier: 0.01,
@@ -105,8 +105,8 @@ describe('runHillClimb step log and port failures (#1423)', () => {
       verify: async () => { throw new Error('judge panel down'); },
     };
     const result = await runHillClimb(0, ports, { ...base, calibration: cal, maxSteps: 2 });
-    expect(result.incumbent).toBe(0);
-    expect(result).toMatchObject({ rollbacks: 1, portFailures: 1 });
+    expect(result.incumbent).toBe(2);
+    expect(result).toMatchObject({ rollbacks: 0, portFailures: 1 });
   });
 
   it('a sink that throws stops the run', async () => {

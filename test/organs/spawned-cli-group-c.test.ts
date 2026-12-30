@@ -27,7 +27,7 @@ describe('daemon: living-site cycle runs through the spawned CLI with a fake ana
     expect(off.out).toMatch(/PostHog not configured/);
     expect(fake.calls.length).toBe(before);
     const on = await runSinterAsync(['site', 'evolve', '--once', '--dry-run'],
-      { ...env, LIMINAL_POSTHOG_KEY: 'phc_fake_organ_key', LIMINAL_POSTHOG_HOST: fake.baseUrl.replace('/v1', '') });
+      { ...env, LIMINAL_POSTHOG_KEY: 'phc_fake_organ_key', LIMINAL_POSTHOG_HOST: fake.baseUrl.replace('/v1', ''), SINTER_TELEMETRY_OPT_IN: '1' });
     expect(on.out).not.toMatch(/PostHog not configured/);
     expect(on.out).toMatch(/Running single evolution cycle/);
     // The cycle reaches generation (RalphLoop starts) under the governed per-call grant: the old refusal is gone.
@@ -58,7 +58,7 @@ describe('daemon: a challenger is created, evaluated and promoted end to end on 
     try {
       const home = path.join(work, 'home-e2e'); const state = path.join(work, 'state-e2e');
       const env = { ...fakeProviderEnv(p5fake, { home, stateRoot: state }), LIMINAL_LOG_LEVEL: 'info',
-        LIMINAL_POSTHOG_KEY: 'phc_fake_organ_key', LIMINAL_POSTHOG_HOST: phUrl, LIMINAL_POSTHOG_API_HOST: phUrl,
+        LIMINAL_POSTHOG_KEY: 'phc_fake_organ_key', LIMINAL_POSTHOG_HOST: phUrl, LIMINAL_POSTHOG_API_HOST: phUrl, SINTER_TELEMETRY_OPT_IN: '1',
         LIMINAL_POSTHOG_PERSONAL_API_KEY: 'phx_fake', LIMINAL_POSTHOG_PROJECT_ID: '1', LIMINAL_DISABLE_SANDBOX: 'true', SINTER_SITE_ASSET_DIR: path.join(work, 'site-assets') };
       expect((await runSinterAsync(['site', 'seed', '--slots', '1'], env)).status).toBe(0);
       const slotsFile = path.join(home, '.sinter', 'site', 'slots.json');

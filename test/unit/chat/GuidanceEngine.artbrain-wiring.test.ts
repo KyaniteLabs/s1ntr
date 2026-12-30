@@ -14,9 +14,9 @@
  * and that without an artBrain the static fallback is used.
  */
 import { describe, it, expect } from 'vitest';
-import { GuidanceEngine } from '../../../src/chat/GuidanceEngine.js';
+import { GuidanceEngine } from '../../../src/conversation/GuidanceEngine.js';
 import { SemanticArtMemory } from '../../../src/brain/archive/SemanticArtMemory.js';
-import type { GenerationContext } from '../../../src/chat/types.js';
+import type { GenerationContext } from '../../../src/conversation/types.js';
 
 /**
  * Drive the engine into the state where `shouldSuggestTechnique()` fires:

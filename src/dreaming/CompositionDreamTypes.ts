@@ -1,12 +1,10 @@
 import type { ControlRecipe, DomainType } from '../composition/index.js';
 import type { CompositionEvaluationResult } from '../evaluation/index.js';
 import type { StudioLineageInput } from '../tui-bridge/StudioLineage.js';
-
 export type CompositionDreamMutation =
   | { kind: 'mapping'; mappingId: string; scale: number; offset?: number }
   | { kind: 'timing'; cadenceMs?: number; bufferSize?: number; staleAfterMs?: number }
   | { kind: 'compatible-domain'; layerId: string; domain: DomainType };
-
 export interface CompositionDreamProvenance {
   lineageId: string;
   sourceDigest: string;
@@ -16,13 +14,7 @@ export interface CompositionDreamProvenance {
   taintSources: string[];
   corroboration: string[];
 }
-
-export interface CompositionDreamPlan {
-  parentRecipe: ControlRecipe;
-  mutation: CompositionDreamMutation;
-  provenance: CompositionDreamProvenance;
-}
-
+export interface CompositionDreamPlan { parentRecipe: ControlRecipe; mutation: CompositionDreamMutation; provenance: CompositionDreamProvenance; }
 export interface CompositionDreamRecord {
   parentRecipeId: string;
   mutation: CompositionDreamMutation;
@@ -34,7 +26,6 @@ export interface CompositionDreamRecord {
   provenance: CompositionDreamProvenance;
   cognitiveReceipts: Array<{ organ: string; status: string; detail: string }>;
 }
-
 export interface DreamFailureRecord {
   parentRecipeId: string;
   mutation: CompositionDreamMutation;

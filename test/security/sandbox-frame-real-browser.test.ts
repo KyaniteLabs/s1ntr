@@ -14,7 +14,8 @@
  */
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import puppeteer, { type Browser, type Page } from 'puppeteer';
+import { chromium } from 'playwright';
+import type { Browser, Page } from 'playwright';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
   SANDBOX_ATTRIBUTE,
@@ -66,7 +67,7 @@ interface Run { probes: Probes; leaks: string[]; pwned: string[] }
 async function runFrame(sandbox: string, srcdoc: string): Promise<Run> {
   leaks = [];
   await page.goto(`${origin}/host`);
-  const probes = await page.evaluate(async (attr, doc) => {
+  const probes = await page.evaluate(async ({ attr, doc }: { attr: string; doc: string }) => {
     const w = window as unknown as { __pwned: string[] };
     w.__pwned = [];
     return await new Promise<Probes>((resolve) => {
@@ -80,7 +81,7 @@ async function runFrame(sandbox: string, srcdoc: string): Promise<Run> {
       document.body.appendChild(f);
       setTimeout(() => resolve({ timeout: 'no report from frame' }), 8000);
     });
-  }, sandbox, srcdoc);
+  }, { attr: sandbox, doc: srcdoc });
   // Let in-flight network probes land (or be refused) before counting.
   await new Promise((r) => setTimeout(r, 800));
   const pwned = await page.evaluate(() => (window as unknown as { __pwned: string[] }).__pwned);
@@ -110,7 +111,7 @@ beforeAll(async () => {
 
   const executablePath = resolveChromiumExecutablePath();
   if (!executablePath) throw new Error('No Chromium found for the real-browser sandbox test');
-  browser = await puppeteer.launch({
+  browser = await chromium.launch({
     headless: true,
     executablePath,
     args: getChromeArgs({ forceDisableSandbox: process.env.LIMINAL_DISABLE_SANDBOX === 'true' }),

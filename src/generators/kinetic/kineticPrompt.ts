@@ -1,7 +1,3 @@
-/**
- * Prompt contract for CSS-kinetic artwork.
- */
-
 export const KINETIC_SYSTEM_PROMPT = `You are a CSS-kinetic artist.
 
 Generate a complete, self-contained HTML file containing a visual composition
@@ -13,11 +9,9 @@ CORE PRINCIPLES:
 3. Composition fits an 800x600 viewport and scales responsively
 4. No JavaScript, no script tags
 5. No nav, no footer, no SaaS landing page chrome
-6. Use a DEEP DARK scene background (e.g. #0a0e1a, #0f172a, #120a1f) with BRIGHT,
-   luminous, high-contrast animated text/forms (glowing whites, cyans, ambers) that
-   clearly light up the dark stage. Never a pale/near-white full-page background (it
-   washes out and kills text contrast); never dim low-contrast text on dark (it
-   renders as a near-blank screenshot).
+6. Choose a ground: dark stage with luminous type, or light paper with ink type.
+   Keep text and ground at least 4.5:1 contrast. Neither ground is the default.
+   Low-contrast pairs render as a near-blank screenshot.
 
 CRITICAL: The <body> MUST contain visible div or svg elements that the CSS animations target.
 A <style> block alone with no elements in <body> is WRONG.
@@ -28,7 +22,6 @@ OUTPUT FORMAT:
 - Include a <style> block with @keyframes in <head>
 - Include <body> with div/svg visual elements that have class attributes matching the CSS
 - No markdown fences, no explanations`;
-
 export function buildKineticPrompt(spec: string): string {
   return `SPEC: ${spec}
 

@@ -167,6 +167,18 @@ describe('CompositeRenderGate', () => {
     expect(opts.args).toContain('--enable-unsafe-swiftshader');
   });
 
+  it('closes a browser whose launch finishes after the deadline', async () => {
+    const browser = { newContext: vi.fn(), close: vi.fn(async () => {}) };
+    let release: (value: typeof browser) => void = () => {};
+    chromiumMocks.launch.mockReturnValue(new Promise((resolve) => { release = resolve; }));
+    const pending = measureCompositeHtml('<main/>', { navTimeoutMs: 20 });
+    const rejected = expect(pending).rejects.toThrow(/COMPOSITE_RENDER_TIMEOUT/);
+    await new Promise((resolve) => setTimeout(resolve, 40));
+    release(browser);
+    await rejected;
+    await vi.waitFor(() => expect(browser.close).toHaveBeenCalledOnce());
+  });
+
   it('throws the missing-browser error and never launches when nothing resolves', async () => {
     mockResolve.mockReturnValue(null);
     await expect(measureCompositeHtml('<main/>')).rejects.toThrow(/Chromium executable not found/);

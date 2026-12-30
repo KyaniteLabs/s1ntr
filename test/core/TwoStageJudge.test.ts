@@ -255,3 +255,177 @@ describe('two-stage judge: glitch is beauty (owner rule, #1731)', () => {
     expect(evaluation.score).toBeLessThanOrEqual(DEFECT_SCORE_CAP);
   });
 });
+
+describe('two-stage judge: difficulty, bonus, qwen4 vision & logprob scoring (#1627 / #1731)', () => {
+  it('accepts qwen/qwen4-max:free as a vision seat and records confirmed difficulty + bonus', async () => {
+    scoreMock.mockResolvedValue({ score: 0.8, confidence: 0.9, failureClass: 'none', reasoning: 'strong' });
+    const audit = JSON.stringify({
+      findings: [],
+      score: 0.9,
+      difficulty: 9,
+      bonus: { creativity: 2, coding: 3, technical: 2 },
+      bonus_why: 'custom raymarched SDF caustics',
+    });
+    const bugs = JSON.stringify({
+      pass: true,
+      bugs: [],
+      difficultyConfirmed: true,
+      bonusConfirmed: true,
+    });
+    const { evaluation, receipt } = await judgeTwoStage(
+      { evidence, source: ZOOM_SOURCE, brief: 'caustics', domain: 'glsl' },
+      { auditor: seat('glm-5.3', () => audit), vision: seat('qwen/qwen4-max:free', () => bugs) },
+    );
+    expect(evaluation.difficulty).toBe(9);
+    expect(receipt.difficulty).toBe(9);
+    expect(receipt.bonus).toEqual({ creativity: 2, coding: 3, technical: 2 });
+    expect(receipt.bonus_why).toBe('custom raymarched SDF caustics');
+    expect(receipt.bonusConfirmed).toBe(true);
+    expect(receipt.aesthetics?.scoreMethod).toBe('written-integer');
+  });
+
+  it('zeroes proposed bonus when vision does not confirm it, and clamps bonus/difficulty ranges', () => {
+    const parsed = parseAuditorReply(JSON.stringify({
+      findings: [],
+      score: 1,
+      difficulty: 15,
+      bonus: { creativity: 5, coding: -1, technical: 2.4 },
+      bonus_why: 'ambitious shader',
+    }));
+    expect(parsed.difficulty).toBe(10);
+    expect(parsed.bonus).toEqual({ creativity: 3, coding: 0, technical: 2 });
+  });
+
+  it('zeroes auditor bonus when B1 reports bonusConfirmed: false', async () => {
+    scoreMock.mockResolvedValue({ score: 0.7, confidence: 0.8, failureClass: 'none', reasoning: 'ok' });
+    const audit = JSON.stringify({
+      findings: [],
+      score: 0.9,
+      difficulty: 8,
+      bonus: { creativity: 2, coding: 2, technical: 2 },
+      bonus_why: 'complex math in source',
+    });
+    const { receipt } = await judgeTwoStage(
+      { evidence, source: ZOOM_SOURCE, brief: 'caustics', domain: 'glsl' },
+      {
+        auditor: seat('glm-5.3', () => audit),
+        vision: seat('glm-5.3-flash', () => '{"pass":true,"bugs":[],"difficultyConfirmed":false,"bonusConfirmed":false}'),
+      },
+    );
+    expect(receipt.bonus).toEqual({ creativity: 0, coding: 0, technical: 0 });
+    expect(receipt.bonusConfirmed).toBe(false);
+    expect(receipt.bonus_why).toBeUndefined();
+    expect(receipt.difficulty).toBeUndefined();
+  });
+
+  it('supports two-pass logprob scoring in Stage B2 with score scrubbing and provenance', async () => {
+    let visionTurn = 0;
+    const visionPrompts: string[] = [];
+    const visionClient = {
+      getConfig: () => ({ provider: 'glm', model: 'qwen/qwen4-max:free' }),
+      generate: vi.fn(),
+      generateWithImages: vi.fn(async (_sys: string, user: string) => {
+        visionTurn += 1;
+        visionPrompts.push(user);
+        if (visionTurn === 1) {
+          return { success: true, code: '{"pass":true,"bugs":[],"bonusConfirmed":true}' };
+        }
+        if (visionTurn === 2) {
+          return { success: true, code: 'Balanced composition and clean rim light. "score": 9' };
+        }
+        return {
+          success: true,
+          code: '8',
+          tokenLogprobs: [{
+            token: '8',
+            logprob: Math.log(0.6),
+            topLogprobs: [
+              { token: '8', logprob: Math.log(0.6) },
+              { token: '6', logprob: Math.log(0.4) },
+            ],
+          }],
+        };
+      }),
+    };
+    const { receipt } = await judgeTwoStage(
+      { evidence, source: ZOOM_SOURCE, brief: 'caustics', domain: 'glsl' },
+      {
+        auditor: seat('glm-5.3', () => '{"findings":[],"score":0.9}'),
+        vision: { client: visionClient as never, reasoning: 'high', strictness: 'standard' },
+        logprobScoring: 'two-pass',
+      },
+    );
+    expect(scoreMock).not.toHaveBeenCalled();
+    expect(visionPrompts[2]).toContain('Balanced composition and clean rim light.');
+    expect(visionPrompts[2]).not.toMatch(/"score"\s*:\s*9/);
+    expect(receipt.aesthetics?.scoreMethod).toBe('logprob-expected');
+    expect(receipt.aesthetics?.score).toBeCloseTo(7.2 / 9, 6);
+    expect(receipt.aesthetics?.distribution?.['8']).toBeCloseTo(0.6, 6);
+    expect(receipt.stages.find(s => s.stage === 'aesthetics')?.scoreMethod).toBe('logprob-expected');
+  });
+
+  it('keeps native [0, 1] score in auto mode and includes audio/renderMeasure summaries + JudgeStageReplyError wrapping in two-pass', async () => {
+    scoreMock.mockResolvedValue({
+      score: 0.72,
+      confidence: 0.85,
+      failureClass: 'none',
+      reasoning: 'ok',
+      tokenLogprobs: [{ token: '7', logprob: Math.log(0.9), topLogprobs: [{ token: '7', logprob: Math.log(0.9) }] }],
+    });
+    const autoRes = await judgeTwoStage(
+      { evidence, source: ZOOM_SOURCE, brief: 'caustics', domain: 'glsl' },
+      {
+        auditor: seat('glm-5.3', () => '{"findings":[],"score":0.9}'),
+        vision: seat('qwen/qwen4-max:free', () => '{"pass":true,"bugs":[]}'),
+        logprobScoring: 'auto',
+      },
+    );
+    expect(autoRes.receipt.aesthetics?.scoreMethod).toBe('written-integer');
+    expect(autoRes.receipt.aesthetics?.score).toBe(0.72);
+
+    const seenObserve: string[] = [];
+    const audioEvidence = {
+      screenshot: { mimeType: 'image/png', dataBase64: 'AAAA' },
+      timingMs: 10,
+      audio: {
+        success: true,
+        peakAmplitude: 0.8,
+        rmsAmplitude: 0.2,
+        silentShare: 0.1,
+        noisiness: 0.25,
+        spectralChange: 0.4,
+        durationSeconds: 6,
+      },
+      renderMeasure: {
+        verdict: 'ok',
+        meanLuminance: 0.5,
+        brightFraction: 0.2,
+        darkFraction: 0.2,
+        clippedHighlightFraction: 0,
+        clippedBoundsFill: 0,
+        brightnessStd: 0.15,
+      },
+    } as never;
+    const visionEmpty = {
+      getConfig: () => ({ provider: 'glm', model: 'qwen/qwen4-max:free' }),
+      generate: vi.fn(),
+      generateWithImages: vi.fn(async (_sys: string, user: string) => {
+        if (seenObserve.length === 0 && user.includes('Frames attached:')) {
+          return { success: true, code: '{"pass":true,"bugs":[]}' };
+        }
+        seenObserve.push(user);
+        return { success: true, code: 'Score: 8/10' };
+      }),
+    };
+    await expect(judgeTwoStage(
+      { evidence: audioEvidence, source: 'Synth()', brief: 'warm pad', domain: 'tone' },
+      {
+        auditor: seat('glm-5.3', () => '{"findings":[],"score":0.9}'),
+        vision: { client: visionEmpty as never, reasoning: 'high', strictness: 'standard' },
+        logprobScoring: 'two-pass',
+      },
+    )).rejects.toThrow(JudgeStageReplyError);
+    expect(seenObserve[0]).toContain('Measured audio: audible; peak 0.8; rms 0.2; silentShare 0.100; noisiness 0.250; spectralChange 0.400; duration 6.00s');
+    expect(seenObserve[0]).toContain('Render measure:');
+  });
+});

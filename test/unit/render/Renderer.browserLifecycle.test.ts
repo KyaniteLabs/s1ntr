@@ -5,7 +5,7 @@ const { launch, makeBrowser } = vi.hoisted(() => {
   return { launch: vi.fn(), makeBrowser };
 });
 
-vi.mock('puppeteer', () => ({ default: { launch } }));
+vi.mock('playwright', () => ({ chromium: { launch } }));
 vi.mock('../../../src/utils/browserAssetFallbacks.js', () => ({
   resolveChromiumExecutablePath: () => '/usr/bin/chromium',
   getLocalP5ScriptForUrl: () => null,

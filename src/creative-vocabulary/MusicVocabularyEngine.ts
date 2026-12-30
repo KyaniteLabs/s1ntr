@@ -1,6 +1,5 @@
 import { CHORD_PROGRESSIONS, SCALE_INTERVALS } from '../music/TheoryEngine.js';
 import type { CreativeQuestion, CreativeTerm, CreativeVocabularyEngine } from './types.js';
-
 export interface MusicPreferences extends Record<string, unknown> {
   tempo?: 'slow' | 'moderate' | 'fast';
   rhythm?: 'straight' | 'syncopated' | 'polyrhythmic';
@@ -10,10 +9,8 @@ export interface MusicPreferences extends Record<string, unknown> {
   chords?: string;
   density?: 'sparse' | 'dense';
 }
-
 export class MusicVocabularyEngine implements CreativeVocabularyEngine<MusicPreferences> {
   readonly domain = 'music' as const;
-
   describeTerms(): CreativeTerm[] {
     return [
       term('tempo', 'Tempo', 'The felt speed or pulse of the music.'),
@@ -26,7 +23,6 @@ export class MusicVocabularyEngine implements CreativeVocabularyEngine<MusicPref
       term('density', 'Density', 'How much musical material happens at once.'),
     ];
   }
-
   inferPreferences(text: string): Partial<MusicPreferences> {
     const lower = text.toLowerCase();
     return {
@@ -42,14 +38,9 @@ export class MusicVocabularyEngine implements CreativeVocabularyEngine<MusicPref
       ...(/(modal|dorian|lydian|minor|major)/.test(lower) ? { harmony: 'modal' as const } : {}),
     };
   }
-
   suggestQuestions(): CreativeQuestion[] {
-    return [
-      { id: 'music.tempo-rhythm', question: 'Should the music feel slow, moderate, fast, straight, or syncopated?', terms: ['tempo', 'rhythm'], optional: true },
-      { id: 'music.harmony-instrumentation', question: 'Do you want sparse texture, chord movement, or a specific instrumentation?', terms: ['harmony', 'chords', 'instrumentation', 'density'], optional: true },
-    ];
+    return [ { id: 'music.tempo-rhythm', question: 'Should the music feel slow, moderate, fast, straight, or syncopated?', terms: ['tempo', 'rhythm'], optional: true }, { id: 'music.harmony-instrumentation', question: 'Do you want sparse texture, chord movement, or a specific instrumentation?', terms: ['harmony', 'chords', 'instrumentation', 'density'], optional: true }, ];
   }
-
   buildPromptHints(preferences: Partial<MusicPreferences>): string[] {
     const hints: string[] = [];
     if (preferences.tempo) hints.push(`Prefer a ${preferences.tempo} tempo feel.`);
@@ -62,7 +53,4 @@ export class MusicVocabularyEngine implements CreativeVocabularyEngine<MusicPref
     return hints;
   }
 }
-
-function term(id: string, label: string, description: string): CreativeTerm {
-  return { id, label, description, layer: 'creative-preference' };
-}
+function term(id: string, label: string, description: string): CreativeTerm { return { id, label, description, layer: 'creative-preference' }; }

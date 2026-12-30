@@ -30,7 +30,8 @@ describe('generation time budget', () => {
     await effectsWith(generate, 40 * 60_000).generate(request());
 
     const primary = String(generate.mock.calls[0][1]);
-    expect(primary.startsWith('Layered parallax')).toBe(true);
+    // The brief travels inside its fence (BriefCraftSection.fenceOperatorBrief).
+    expect(primary.startsWith('BEGIN_OPERATOR_BRIEF\nLayered parallax\nEND_OPERATOR_BRIEF')).toBe(true);
     expect(primary).toMatch(/TIME BUDGET: about 40 minutes/);
     expect(primary).toMatch(/aim to finish within 28 minutes/);
     expect(String(generate.mock.calls[1][1])).toMatch(/TIME BUDGET: about 40 minutes/);

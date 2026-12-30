@@ -225,4 +225,26 @@ describe('StrudelGenerator', () => {
 
     expect(result).toContain('cutoff(900)');
   });
+
+  it('strips trailing prose sentences with punctuation and feeds validation error into retry prompt', async () => {
+    mockComplete
+      .mockResolvedValueOnce({
+        text: 'note("c3 e3 g3").delayTime(0.25)\nThis pattern creates a calm mood, with gentle echoes.',
+        success: true,
+      })
+      .mockResolvedValueOnce({
+        text: 'setcpm(20)\nnote("c3 e3 g3").s("sine").delay(0.3).delaytime(0.25)\nThis explanation has commas, periods, and no code.',
+        success: true,
+      });
+
+    const gen = new StrudelGenerator();
+    const result = await gen.generate('80 bpm ambient sine arpeggio');
+
+    expect(result).toContain('delaytime(0.25)');
+    expect(result).not.toContain('This explanation has commas');
+    expect(mockComplete).toHaveBeenCalledTimes(2);
+    expect(mockComplete.mock.calls[0]?.[0].prompt).toContain('setcpm(20)');
+    expect(mockComplete.mock.calls[1]?.[0].prompt).toContain('Previous attempt failed validation:');
+    expect(mockComplete.mock.calls[1]?.[0].prompt).toContain('delayTime');
+  });
 });

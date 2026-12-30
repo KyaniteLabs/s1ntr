@@ -1,17 +1,4 @@
-/**
- * Internal collaboration prompt templates for PromptLibrary.
- *
- * Registers collaboration role prompts, internal prompts for analysis,
- * refinement, scoring, synthesis, and generation at module load time.
- *
- * These are used by DeepCollaboration and CollaborativeClient.
- */
-
 import { PromptLibrary } from './PromptLibrary.js';
-
-/**
- * CREATOR role — DeepCollaboration Phase 1 (practical, technically sound output)
- */
 PromptLibrary.register({
   id: 'collab.role.creator',
   version: '2.0.0',
@@ -34,10 +21,6 @@ Focus on execution quality. Output executable code directly.`,
   updated: '2026-03-20',
   metadata: { role: 'creator', phase: 'divergence' },
 });
-
-/**
- * VISIONARY role — DeepCollaboration Phase 1 (ambitious, creative output)
- */
 PromptLibrary.register({
   id: 'collab.role.visionary',
   version: '2.0.0',
@@ -61,10 +44,6 @@ Focus on artistic merit and creativity. Output executable code directly.`,
   updated: '2026-03-20',
   metadata: { role: 'visionary', phase: 'divergence' },
 });
-
-/**
- * TECHNICAL CRITIC role — DeepCollaboration Phase 2
- */
 PromptLibrary.register({
   id: 'collab.role.technical-critic',
   version: '2.2.0',
@@ -91,10 +70,6 @@ Provide your analysis with ratings for each dimension (1-5) and specific actiona
   updated: '2026-04-11',
   metadata: { role: 'technical-critic', phase: 'analysis' },
 });
-
-/**
- * ARTISTIC CRITIC role — DeepCollaboration Phase 2
- */
 PromptLibrary.register({
   id: 'collab.role.artistic-critic',
   version: '2.2.0',
@@ -121,10 +96,6 @@ Provide your analysis with ratings for each dimension (1-5) and specific artisti
   updated: '2026-04-11',
   metadata: { role: 'artistic-critic', phase: 'analysis' },
 });
-
-/**
- * DOMAIN EXPERT role — DeepCollaboration Phase 2
- */
 PromptLibrary.register({
   id: 'collab.role.domain-expert',
   version: '2.2.0',
@@ -153,10 +124,6 @@ Provide domain-specific quality assessment with ratings (1-5) and expert recomme
   updated: '2026-04-11',
   metadata: { role: 'domain-expert', phase: 'analysis' },
 });
-
-/**
- * INTEGRATOR role — DeepCollaboration Phase 3
- */
 PromptLibrary.register({
   id: 'collab.role.integrator',
   version: '2.0.0',
@@ -190,10 +157,6 @@ Output the complete improved code.`,
   updated: '2026-03-20',
   metadata: { role: 'integrator', phase: 'synthesis' },
 });
-
-/**
- * REFINER role — DeepCollaboration Phase 3
- */
 PromptLibrary.register({
   id: 'collab.role.refiner',
   version: '2.0.0',
@@ -219,10 +182,6 @@ Return the polished final version as executable code.`,
   updated: '2026-03-20',
   metadata: { role: 'refiner', phase: 'synthesis' },
 });
-
-/**
- * collab.synthesis — Synthesis prompt for phaseDivergence
- */
 PromptLibrary.register({
   id: 'collab.synthesis',
   version: '2.0.0',
@@ -250,10 +209,6 @@ The synthesis MUST be better than either alone. Output executable code directly.
   updated: '2026-03-20',
   metadata: { usage: 'phaseDivergence' },
 });
-
-/**
- * collab.scoring — Scoring prompt for CollaborativeClient
- */
 PromptLibrary.register({
   id: 'collab.scoring',
   version: '2.0.0',
@@ -277,10 +232,6 @@ Return ONLY a JSON object: {"score": 0.0-1.0, "reasoning": "brief explanation"}`
   updated: '2026-03-20',
   metadata: { usage: 'scoreOutputs' },
 });
-
-/**
- * collab.analysis — Analysis prompt builder for CollaborativeClient
- */
 PromptLibrary.register({
   id: 'collab.analysis',
   version: '2.0.0',
@@ -309,10 +260,6 @@ Provide structured analysis with strengths, weaknesses, specific suggestions, an
   updated: '2026-03-20',
   metadata: { usage: 'buildAnalysisPrompt' },
 });
-
-/**
- * collab.refine — Refinement prompt builder for CollaborativeClient
- */
 PromptLibrary.register({
   id: 'collab.refine',
   version: '2.0.0',
@@ -336,10 +283,6 @@ Create an improved version that addresses this feedback while maintaining your s
   updated: '2026-03-20',
   metadata: { usage: 'buildRefinePrompt' },
 });
-
-/**
- * collab.generation — Generation prompt for CollaborativeClient parallel generation
- */
 PromptLibrary.register({
   id: 'collab.generation',
   version: '2.0.0',
@@ -353,10 +296,6 @@ Output ONLY executable code. DO NOT wrap in markdown fences. DO NOT add explanat
   updated: '2026-03-20',
   metadata: { usage: 'generateParallel' },
 });
-
-/**
- * collab.generation.alternative — Alternative generation prompt
- */
 PromptLibrary.register({
   id: 'collab.generation.alternative',
   version: '2.0.0',
@@ -370,10 +309,6 @@ Output ONLY executable code. DO NOT wrap in markdown fences. DO NOT add explanat
   updated: '2026-03-20',
   metadata: { usage: 'generateParallel' },
 });
-
-/**
- * eval.heuristic-persona — Default persona for EvaluationFramework heuristic strategy
- */
 PromptLibrary.register({
   id: 'eval.heuristic-persona',
   version: '2.0.0',

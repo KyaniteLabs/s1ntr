@@ -1,25 +1,11 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
-
-const MODES = Object.freeze({
-  'campaign-continuation-e2e': [
-    'test/integration/wave8-campaign-continuation-cli-safe-e2e.test.ts',
-  ],
-  'safe-suite': [
-    'test/integration/cognitive-architecture-cli-contract.test.ts',
-    'test/integration/wave8-cli-help-safe-e2e.test.ts',
-  ],
-  coverage: [
-    'test/integration/cognitive-architecture-cli-contract.test.ts',
-    'test/integration/wave8-cli-help-safe-e2e.test.ts',
-  ],
-});
+const MODES = Object.freeze({ 'campaign-continuation-e2e': ['test/integration/wave8-campaign-continuation-cli-safe-e2e.test.ts',], 'safe-suite': ['test/integration/cognitive-architecture-cli-contract.test.ts', 'test/integration/wave8-cli-help-safe-e2e.test.ts',], coverage: ['test/integration/cognitive-architecture-cli-contract.test.ts', 'test/integration/wave8-cli-help-safe-e2e.test.ts',], });
 const DENY = /runInSandbox|playwright|puppeteer|LLMClient|applyProviderEnv|requestImprovement|\bfetch\s*\(/;
 const IMPORT = /(?:from\s+|import\s*\()\s*['"]([^'"]+)['"]/g;
 const SUBPROCESS = /\b(?:execFileAsync|execFile|spawnSync)\s*\(\s*process\.execPath\s*,\s*\[\s*['"]([^'"]+)['"]\s*,\s*['"]([^'"]+)['"]/gs;
 const SAFE_SUBPROCESSES = new Set(['bin/sinter\0campaign-continue']);
-
 function resolveImport(from, specifier) {
   if (!specifier.startsWith('.')) return undefined;
   const base = path.resolve(path.dirname(from), specifier);
@@ -29,7 +15,6 @@ function resolveImport(from, specifier) {
   }
   throw new Error(`Safe-test closure cannot resolve ${specifier} from ${from}`);
 }
-
 function inspectClosure(repoRoot, files) {
   const queue = files.map(file => path.resolve(repoRoot, file));
   const seen = new Set();
@@ -52,7 +37,6 @@ function inspectClosure(repoRoot, files) {
   }
   return [...seen].map(file => path.relative(repoRoot, file).replaceAll(path.sep, '/')).sort();
 }
-
 const [flag, mode, inspect] = process.argv.slice(2);
 if (flag !== '--mode' || !mode || !(mode in MODES) || !([4, 5].includes(process.argv.length)) || (inspect !== undefined && inspect !== '--inspect')) {
   console.error('Usage: node scripts/quality/wave8-safe-test-allowlist.mjs --mode <campaign-continuation-e2e|safe-suite|coverage>');
@@ -73,12 +57,7 @@ const safeEnv = { ...process.env };
 for (const key of Object.keys(safeEnv)) {
   if (/(?:KEY|TOKEN|AUTHORIZATION|SECRET|PASSWORD|CREDENTIALS)$/i.test(key)) delete safeEnv[key];
 }
-const run = spawnSync('pnpm', ['exec', 'vitest', 'run', mode === 'coverage' ? '--coverage' : '--coverage=false', ...files], {
-  cwd: repoRoot,
-  env: safeEnv,
-  shell: false,
-  stdio: 'inherit',
-});
+const run = spawnSync('pnpm', ['exec', 'vitest', 'run', mode === 'coverage' ? '--coverage' : '--coverage=false', ...files], { cwd: repoRoot, env: safeEnv, shell: false, stdio: 'inherit', });
 if (run.error) throw run.error;
 if (run.status !== 0) process.exit(run.status ?? 1);
 process.stdout.write(`wave8-safe-test-allowlist: ${mode} passed (${closure.length} safe files)\n`);

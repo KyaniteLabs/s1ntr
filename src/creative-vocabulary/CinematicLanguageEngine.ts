@@ -1,15 +1,12 @@
 import type { CreativeQuestion, CreativeTerm, CreativeVocabularyEngine } from './types.js';
-
 export interface CinematicPreferences extends Record<string, unknown> {
   structure?: 'hook-first' | 'atmospheric' | 'storyboarded';
   transition?: 'cut' | 'dissolve' | 'match-cut';
   framing?: 'wide' | 'close' | 'macro';
   captionRole?: 'none' | 'supportive' | 'primary';
 }
-
 export class CinematicLanguageEngine implements CreativeVocabularyEngine<CinematicPreferences> {
   readonly domain = 'cinematic' as const;
-
   describeTerms(): CreativeTerm[] {
     return [
       term('shot', 'Shot', 'A continuous visual unit with a framing and camera relationship.'),
@@ -21,7 +18,6 @@ export class CinematicLanguageEngine implements CreativeVocabularyEngine<Cinemat
       term('caption-timing', 'Caption timing', 'How long words stay on screen and how they align with beats.'),
     ];
   }
-
   inferPreferences(text: string): Partial<CinematicPreferences> {
     const lower = text.toLowerCase();
     return {
@@ -35,14 +31,9 @@ export class CinematicLanguageEngine implements CreativeVocabularyEngine<Cinemat
       ...(/(caption|subtitle|text overlay)/.test(lower) ? { captionRole: 'supportive' as const } : {}),
     };
   }
-
   suggestQuestions(): CreativeQuestion[] {
-    return [
-      { id: 'cinematic.structure', question: 'Should the video lead with a hook, mood, or a storyboarded sequence?', terms: ['shot', 'scene', 'beat', 'sequence'], optional: true },
-      { id: 'cinematic.captions', question: 'Should captions be absent, supportive, or carry the main message?', terms: ['caption-timing'], optional: true },
-    ];
+    return [ { id: 'cinematic.structure', question: 'Should the video lead with a hook, mood, or a storyboarded sequence?', terms: ['shot', 'scene', 'beat', 'sequence'], optional: true }, { id: 'cinematic.captions', question: 'Should captions be absent, supportive, or carry the main message?', terms: ['caption-timing'], optional: true }, ];
   }
-
   buildPromptHints(preferences: Partial<CinematicPreferences>): string[] {
     const hints: string[] = [];
     if (preferences.structure) hints.push(`Use a ${preferences.structure} cinematic structure.`);
@@ -52,7 +43,4 @@ export class CinematicLanguageEngine implements CreativeVocabularyEngine<Cinemat
     return hints;
   }
 }
-
-function term(id: string, label: string, description: string): CreativeTerm {
-  return { id, label, description, layer: 'creative-preference' };
-}
+function term(id: string, label: string, description: string): CreativeTerm { return { id, label, description, layer: 'creative-preference' }; }

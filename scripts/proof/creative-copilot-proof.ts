@@ -1,18 +1,10 @@
 #!/usr/bin/env tsx
-/**
- * Creative copilot automated proof runner.
- *
- * Runs representative creative prompts through Sinter generators and writes
- * durable artifacts, screenshot previews, JSON, Markdown, and issue evidence.
- */
-
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import process from 'node:process';
 import { pathToFileURL } from 'node:url';
-import puppeteer from 'puppeteer';
+import { chromium } from 'playwright';
 import sharp from 'sharp';
-
 import { LLMClient, type LLMConfig } from '../../src/llm/LLMClient.js';
 import { getProviderConfig, type ProviderType } from '../../src/harness/MultiProviderConfig.js';
 import { P5GeneratorV2 } from '../../src/generators/p5/P5GeneratorV2.js';
@@ -27,22 +19,16 @@ import { HydraGenerator } from '../../src/generators/hydra/HydraGenerator.js';
 import { ToneGenerator } from '../../src/generators/tone/ToneGenerator.js';
 import { HTMLWebGenerator } from '../../src/generators/html/HTMLWebGenerator.js';
 import { createColorTheoryPalette, type ColorTheoryPalette } from '../../src/aesthetic/ColorTheoryEngine.js';
-
 type DomainName = 'p5' | 'shader' | 'three' | 'kinetic' | 'svg' | 'ascii' | 'textgen' | 'strudel' | 'hydra' | 'tone' | 'html';
 type Status = 'pass' | 'fail' | 'blocked';
 type PreviewKind = 'image' | 'inline-text' | 'code-display' | 'audio-playable' | 'audio-external' | 'blocked';
-
 interface DomainSpec {
   domain: DomainName;
   prompt: string;
   artifactExtension: 'js' | 'html' | 'svg' | 'txt';
   previewKind: PreviewKind;
-  generator: new (llm?: LLMClient | Partial<LLMConfig>) => {
-    generate(prompt: string, options?: unknown): Promise<string> | string;
-    wrapForGallery?: (code: string) => string;
-  };
+  generator: new (llm?: LLMClient | Partial<LLMConfig>) => { generate(prompt: string, options?: unknown): Promise<string> | string; wrapForGallery?: (code: string) => string; };
 }
-
 interface DomainResult {
   domain: DomainName;
   status: Status;
@@ -60,7 +46,6 @@ interface DomainResult {
   error?: string;
   notes?: string[];
 }
-
 interface ProofReport {
   generatedAt: string;
   provider: string;
@@ -70,15 +55,8 @@ interface ProofReport {
   colorTheory: ColorTheoryPalette;
   summary: { total: number; passed: number; failed: number; blocked: number };
   results: DomainResult[];
-  issues: Array<{
-    domain: DomainName;
-    severity: 'p0' | 'p1' | 'p2';
-    failureClass: string;
-    error: string;
-    recommendedFix: string;
-  }>;
+  issues: Array<{ domain: DomainName; severity: 'p0' | 'p1' | 'p2'; failureClass: string; error: string; recommendedFix: string; }>;
 }
-
 const DOMAIN_SPECS: DomainSpec[] = [
   { domain: 'p5', artifactExtension: 'js', previewKind: 'image', generator: P5GeneratorV2, prompt: 'Create an interactive cybernetic koi pond at night with glowing koi fish, ripples following the mouse, neon lily pads, and drifting fireflies. Return concise raw p5.js sketch code only, no HTML document, no markdown fences, keep under 180 lines.' },
   { domain: 'shader', artifactExtension: 'js', previewKind: 'image', generator: ShaderGenerator, prompt: 'Create a GLSL fragment shader with bioluminescent waves and slow domain-warped color fields.' },
@@ -92,15 +70,8 @@ const DOMAIN_SPECS: DomainSpec[] = [
   { domain: 'tone', artifactExtension: 'js', previewKind: 'audio-playable', generator: ToneGenerator, prompt: 'Create a Tone.js ambient patch with slow bell-like notes, filtered shimmer, delay, and reverb.' },
   { domain: 'html', artifactExtension: 'html', previewKind: 'image', generator: HTMLWebGenerator, prompt: 'Create a single-page HTML piece for “Nocturnal Pond”: a dark pond scene with animated ripples and a glowing title, no marketing copy, self-contained.' },
 ];
-
 const DEFAULT_GENERATION_TIMEOUT_MS = 120_000;
-const PROOF_COLOR_THEORY = createColorTheoryPalette({
-  seed: '#2563eb',
-  harmonyMode: 'split-complementary',
-  temperatureBalance: 'cool',
-  contrastTarget: 4.5,
-});
-
+const PROOF_COLOR_THEORY = createColorTheoryPalette({ seed: '#2563eb', harmonyMode: 'split-complementary', temperatureBalance: 'cool', contrastTarget: 4.5, });
 function parseArgs() {
   const args = process.argv.slice(2);
   const get = (name: string) => {
@@ -119,26 +90,19 @@ function parseArgs() {
     generationTimeoutMs: Number(get('timeout-ms') || DEFAULT_GENERATION_TIMEOUT_MS),
   };
 }
-
 function slug(value: string): string {
   return value.replace(/[^a-zA-Z0-9_-]/g, '-').replace(/-+/g, '-').replace(/^-|-$/g, '');
 }
-
-async function writeJson(filePath: string, value: unknown) {
-  await fs.writeFile(filePath, JSON.stringify(value, null, 2) + '\n', 'utf8');
-}
-
+async function writeJson(filePath: string, value: unknown) { await fs.writeFile(filePath, JSON.stringify(value, null, 2) + '\n', 'utf8'); }
 async function renderScreenshot(htmlPath: string, screenshotPath: string): Promise<void> {
-  const browser = await puppeteer.launch({ headless: true, args: ['--no-sandbox', '--disable-setuid-sandbox'] });
+  const browser = await chromium.launch({ headless: true, args: ['--no-sandbox', '--disable-setuid-sandbox'] });
   let page: Awaited<ReturnType<typeof browser.newPage>> | null = null;
   const runtimeErrors: string[] = [];
   try {
     page = await browser.newPage();
-    page.on('console', msg => {
-      if (msg.type() === 'error') runtimeErrors.push(msg.text());
-    });
+    page.on('console', msg => { if (msg.type() === 'error') runtimeErrors.push(msg.text()); });
     page.on('pageerror', err => runtimeErrors.push(err.message));
-    await page.setViewport({ width: 960, height: 640 });
+    await page.setViewportSize({ width: 960, height: 640 });
     await page.goto(pathToFileURL(path.resolve(htmlPath)).href, { waitUntil: 'load', timeout: 30000 });
     await new Promise(resolve => setTimeout(resolve, 3000));
     if (runtimeErrors.length > 0) {
@@ -150,7 +114,6 @@ async function renderScreenshot(htmlPath: string, screenshotPath: string): Promi
     await browser.close().catch(() => undefined);
   }
 }
-
 async function validateScreenshotVisible(screenshotPath: string): Promise<string | null> {
   const stats = await sharp(screenshotPath).stats();
   const channels = stats.channels.slice(0, 3);
@@ -160,12 +123,9 @@ async function validateScreenshotVisible(screenshotPath: string): Promise<string
     ? `Screenshot appears blank (avg RGB stdev ${avgStdDev.toFixed(2)}, max channel spread ${maxSpread}).`
     : null;
 }
-
 function wrapArtifact(spec: DomainSpec, code: string): string {
   if (spec.artifactExtension === 'html') return code;
-  if (spec.generator.prototype.wrapForGallery) {
-    return spec.generator.prototype.wrapForGallery.call(Object.create(spec.generator.prototype), code);
-  }
+  if (spec.generator.prototype.wrapForGallery) { return spec.generator.prototype.wrapForGallery.call(Object.create(spec.generator.prototype), code); }
   const escaped = code.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
   return `<!DOCTYPE html>
 <html>
@@ -175,38 +135,24 @@ function wrapArtifact(spec: DomainSpec, code: string): string {
 </body>
 </html>`;
 }
-
-function shouldRenderScreenshot(kind: PreviewKind): boolean {
-  return kind === 'image' || kind === 'inline-text';
-}
-
+function shouldRenderScreenshot(kind: PreviewKind): boolean { return kind === 'image' || kind === 'inline-text'; }
 function nativePendingNote(kind: PreviewKind): string | null {
   if (kind === 'audio-playable') return 'Playable Tone.js HTML artifact saved; click Play in the HTML page to hear it.';
   if (kind === 'audio-external') return 'Native Strudel audio capture pending; saved pattern with external playback link.';
   return null;
 }
-
 function isEmptyGenerationFailure(reason: string): boolean {
   return /empty (?:code|output)|returned empty code|returned empty output/i.test(reason);
 }
-
 function promptWithColorTheory(prompt: string): string {
-  return [
-    prompt,
-    '',
-    'Launch color theory guidance:',
-    PROOF_COLOR_THEORY.guidance,
-    'Apply this palette as a principle-based design system, not as a brand or artist imitation.',
-  ].join('\n');
+  return [prompt, '', 'Launch color theory guidance:', PROOF_COLOR_THEORY.guidance, 'Apply this palette as a principle-based design system, not as a brand or artist imitation.',].join('\n');
 }
-
 async function runDomain(spec: DomainSpec, llm: LLMClient, outDir: string, provider: string, model: string, dryRun: boolean, generationTimeoutMs: number): Promise<DomainResult> {
   const started = Date.now();
   const base = slug(spec.domain);
   const artifactPath = path.join(outDir, `${base}.${spec.artifactExtension}`);
   const htmlPath = path.join(outDir, `${base}.html`);
   const screenshotPath = path.join(outDir, `${base}.png`);
-
   if (dryRun) {
     return {
       domain: spec.domain,
@@ -222,7 +168,6 @@ async function runDomain(spec: DomainSpec, llm: LLMClient, outDir: string, provi
       notes: ['Dry run: no provider call made.'],
     };
   }
-
   try {
     const generator = new spec.generator(llm);
     const notes: string[] = [];
@@ -252,21 +197,16 @@ async function runDomain(spec: DomainSpec, llm: LLMClient, outDir: string, provi
         generationAttempts++;
         try {
           const generated = await generateWithTimeout(prompt);
-          if (!generated || generated.trim().length === 0) {
-            throw new Error('Generator returned empty output');
-          }
+          if (!generated || generated.trim().length === 0) { throw new Error('Generator returned empty output'); }
           return generated;
         } catch (err) {
           const reason = err instanceof Error ? err.message : String(err);
-          if (!isEmptyGenerationFailure(reason) || attempt === maxEmptyGenerationAttempts) {
-            throw err;
-          }
+          if (!isEmptyGenerationFailure(reason) || attempt === maxEmptyGenerationAttempts) { throw err; }
           notes.push(`${label} empty response retry ${attempt}/${maxEmptyGenerationAttempts}: ${reason}`);
         }
       }
       throw new Error('Generator returned empty output');
     };
-
     try {
       code = await generateWithEmptyRetry(promptWithColorTheory(spec.prompt), 'Initial generation');
     } catch (firstErr) {
@@ -280,12 +220,10 @@ async function runDomain(spec: DomainSpec, llm: LLMClient, outDir: string, provi
       ].join('\n'), 'Generation recovery');
       notes.push(`Recovered after generation retry: ${reason}`);
     }
-
     if (!code || code.trim().length === 0) throw new Error('Generator returned empty output');
     await fs.writeFile(artifactPath, code, 'utf8');
     let html = wrapArtifact(spec, code);
     await fs.writeFile(htmlPath, html, 'utf8');
-
     let status: Status = 'pass';
     let screenshotWritten = false;
     const retryPreview = async (reason: string): Promise<string | null> => {
@@ -304,7 +242,6 @@ async function runDomain(spec: DomainSpec, llm: LLMClient, outDir: string, provi
       await renderScreenshot(htmlPath, screenshotPath);
       return validateScreenshotVisible(screenshotPath);
     };
-
     const pendingNote = nativePendingNote(spec.previewKind);
     if (pendingNote) notes.push(pendingNote);
     if (shouldRenderScreenshot(spec.previewKind)) {
@@ -345,7 +282,6 @@ async function runDomain(spec: DomainSpec, llm: LLMClient, outDir: string, provi
         }
       }
     }
-
     return {
       domain: spec.domain,
       status,
@@ -399,7 +335,6 @@ async function runDomain(spec: DomainSpec, llm: LLMClient, outDir: string, provi
     };
   }
 }
-
 function issueFor(result: DomainResult): ProofReport['issues'][number] | null {
   if (result.status === 'pass') return null;
   const error = result.error || result.notes?.join('; ') || 'No artifact/preview produced';
@@ -411,7 +346,6 @@ function issueFor(result: DomainResult): ProofReport['issues'][number] | null {
     recommendedFix: result.status === 'blocked' ? 'Implement or document this domain preview path before manual launch testing.' : `Fix ${result.domain} generator/validator so it produces a valid artifact and preview.`,
   };
 }
-
 function markdownReport(report: ProofReport): string {
   const lines = [
     '# Creative Copilot Proof Report',
@@ -448,7 +382,6 @@ function markdownReport(report: ProofReport): string {
   ];
   return lines.join('\n');
 }
-
 async function main() {
   const options = parseArgs();
   const providerConfig = getProviderConfig(options.provider);
@@ -457,7 +390,6 @@ async function main() {
   const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
   const outDir = path.join(options.outputRoot, timestamp);
   await fs.mkdir(outDir, { recursive: true });
-
   if (!providerConfig?.apiKey && !['lmstudio', 'ollama'].includes(providerName)) {
     const report: ProofReport = {
       generatedAt: new Date().toISOString(),
@@ -491,7 +423,6 @@ async function main() {
     console.log(`Report: ${path.join(outDir, 'report.md')}`);
     process.exit(1);
   }
-
   const llm = new LLMClient({ baseUrl: providerConfig?.baseUrl || '', model, apiKey: providerConfig?.apiKey, temperature: 0.7, maxTokens: options.maxTokens });
   const specs = options.domains.map(domain => DOMAIN_SPECS.find(spec => spec.domain === domain)).filter(Boolean) as DomainSpec[];
   const results: DomainResult[] = [];
@@ -501,7 +432,6 @@ async function main() {
     results.push(result);
     console.log(`${spec.domain}: ${result.status}${result.error ? ` - ${result.error}` : ''}`);
   }
-
   const report: ProofReport = { generatedAt: new Date().toISOString(), provider: providerName, model, dryRun: options.dryRun, outputDir: outDir, colorTheory: PROOF_COLOR_THEORY, summary: { total: results.length, passed: results.filter(r => r.status === 'pass').length, failed: results.filter(r => r.status === 'fail').length, blocked: results.filter(r => r.status === 'blocked').length }, results, issues: results.map(issueFor).filter(Boolean) as ProofReport['issues'] };
   await writeJson(path.join(outDir, 'report.json'), report);
   await fs.writeFile(path.join(outDir, 'report.md'), markdownReport(report), 'utf8');
@@ -509,8 +439,4 @@ async function main() {
   console.log(`Summary: ${report.summary.passed} pass, ${report.summary.failed} fail, ${report.summary.blocked} blocked`);
   process.exit(report.summary.failed > 0 ? 1 : 0);
 }
-
-main().catch(err => {
-  console.error(err);
-  process.exit(1);
-});
+main().catch(err => { console.error(err); process.exit(1); });

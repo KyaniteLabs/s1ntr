@@ -4,6 +4,10 @@ import { auditRotation, executorForLane } from '../../../src/atelier/DispatchRot
 describe('Dispatch rotation health', () => {
   it('maps only exact art adapters and model IDs', () => {
     expect(executorForLane({ modelId: 'glm-5.3', provider: 'anthropic', baseUrl: 'https://api.z.ai/api/anthropic' })).toBe('zai-glm');
+    expect(executorForLane({ modelId: 'glm-5.4', provider: 'anthropic', baseUrl: 'https://api.z.ai/api/anthropic' })).toBe('zai-glm');
+    expect(executorForLane({ modelId: 'gpt-6.3-astra', provider: 'cli', baseUrl: 'cli://codex' })).toBe('codex-astra');
+    expect(executorForLane({ modelId: 'gpt-6.2-sol', provider: 'cli', baseUrl: 'cli://codex' })).toBe('codex-sol');
+    expect(executorForLane({ modelId: 'gpt-6.1-terra', provider: 'cli', baseUrl: 'cli://codex' })).toBe('codex-terra');
     expect(executorForLane({ modelId: 'minimax-m3', provider: 'openai', baseUrl: 'https://api.minimax.io/v1' })).toBe('minimax-m3');
     expect(executorForLane({ modelId: 'Qwen/Qwen3-235B-A22B-Instruct-2507', provider: 'openai', baseUrl: 'https://api.deepinfra.com/v1/openai' })).toBeNull();
     expect(executorForLane({ modelId: 'glm-5.3', provider: 'anthropic', baseUrl: 'https://other.example/v1' })).toBeNull();

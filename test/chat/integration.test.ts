@@ -4,8 +4,7 @@
  */
 
 import { describe, it, expect, beforeEach, vi } from 'vitest';
-import { ConversationManager } from '../../src/chat/ConversationManager.js';
-import { ChatCLI } from '../../src/chat/ChatCLI.js';
+import { ConversationManager } from '../../src/conversation/ConversationManager.js';
 import { RalphLoop } from '../../src/core/RalphLoop.js';
 
 // Mock RalphLoop to avoid requiring LLM configuration in tests
@@ -23,45 +22,49 @@ vi.mock('../../src/core/RalphLoop.js', () => ({
   }
 }));
 
+async function sendInput(manager: ConversationManager, input: string) {
+  if (!manager.currentSession) manager.startNewSession();
+  return manager.processUserMessage(input);
+}
+
 describe('Chat Input Integration', () => {
   describe('End-to-end interview flow', () => {
     it('should complete full interview from greeting to generating', async () => {
       const manager = new ConversationManager();
-      const cli = new ChatCLI(manager);
 
       // Start the conversation
       manager.startNewSession();
 
       // Greeting phase
-      let response = await manager.processUserMessage('I want to create a p5.js sketch');
+      let response = await sendInput(manager, 'I want to create a p5.js sketch');
       expect(response.nextPhase).toBe('discovery');
 
       // Discovery phase - context
-      response = await manager.processUserMessage('Web background for portfolio');
+      response = await sendInput(manager, 'Web background for portfolio');
       expect(response.message).toContain('mood');
 
       // Discovery phase - mood
-      response = await manager.processUserMessage('Meditative and calming');
+      response = await sendInput(manager, 'Meditative and calming');
       expect(response.message).toContain('references');
 
       // Discovery phase - references
-      response = await manager.processUserMessage('Tyler Hobbs and similar generative artists');
+      response = await sendInput(manager, 'Tyler Hobbs and similar generative artists');
       expect(response.message).toContain('constraints');
 
       // Discovery phase - constraints
-      response = await manager.processUserMessage('Must run at 60fps, keep file size under 100KB');
+      response = await sendInput(manager, 'Must run at 60fps, keep file size under 100KB');
       expect(response.message).toContain('voice');
 
       // Discovery phase - audio preference
-      response = await manager.processUserMessage('No audio needed');
+      response = await sendInput(manager, 'No audio needed');
       expect(response.message).toContain('aesthetic');
 
       // Discovery phase - aesthetic preset
-      response = await manager.processUserMessage('Cinematic');
+      response = await sendInput(manager, 'Cinematic');
       expect(response.nextPhase).toBe('confirm');
 
       // Confirm phase
-      response = await manager.processUserMessage('Yes, generate!');
+      response = await sendInput(manager, 'Yes, generate!');
       expect(response.nextPhase).toBe('generating');
       expect(response.type).toBe('generating');
 
@@ -75,41 +78,39 @@ describe('Chat Input Integration', () => {
 
     it('should handle partial interview with some optional answers skipped', async () => {
       const manager = new ConversationManager();
-      const cli = new ChatCLI(manager);
 
       manager.startNewSession();
 
       // Answer only required questions
-      await manager.processUserMessage('Create shader art');
-      await manager.processUserMessage('Installation piece');
-      await manager.processUserMessage('Dreamy');
-      await manager.processUserMessage('No, text only');
-      await manager.processUserMessage('Surprise me');
-      await manager.processUserMessage('No audio');
-      await manager.processUserMessage('Vibrant');
+      await sendInput(manager, 'Create shader art');
+      await sendInput(manager, 'Installation piece');
+      await sendInput(manager, 'Dreamy');
+      await sendInput(manager, 'No, text only');
+      await sendInput(manager, 'Surprise me');
+      await sendInput(manager, 'No audio');
+      await sendInput(manager, 'Vibrant');
       // Should still reach confirm phase
       expect(manager.interviewPhase).toBe('confirm');
     });
 
     it('should build creative brief from interview answers', async () => {
       const manager = new ConversationManager();
-      const cli = new ChatCLI(manager);
 
       manager.startNewSession();
 
       // Complete interview
-      await manager.processUserMessage('I want to create three.js abstract art');
-      await manager.processUserMessage('Interactive web experience');
-      await manager.processUserMessage('Energetic and dynamic');
-      await manager.processUserMessage('TeamLab, Refik Anadol');
-      await manager.processUserMessage('Must support mobile devices');
-      await manager.processUserMessage('No, text only');
-      await manager.processUserMessage('Surprise me');
+      await sendInput(manager, 'I want to create three.js abstract art');
+      await sendInput(manager, 'Interactive web experience');
+      await sendInput(manager, 'Energetic and dynamic');
+      await sendInput(manager, 'TeamLab, Refik Anadol');
+      await sendInput(manager, 'Must support mobile devices');
+      await sendInput(manager, 'No, text only');
+      await sendInput(manager, 'Surprise me');
 
       // Answer audioPreference
-      await manager.processUserMessage('No, text only');
+      await sendInput(manager, 'No, text only');
       // Answer aestheticPreset
-      await manager.processUserMessage('Surprise me');
+      await sendInput(manager, 'Surprise me');
 
       // Build brief
       const brief = manager.buildCreativeBrief();
@@ -122,12 +123,11 @@ describe('Chat Input Integration', () => {
     });
   });
 
-  describe('ChatCLI integration', () => {
+  describe('conversation manager integration', () => {
     it('should route input through to ConversationManager', async () => {
       const manager = new ConversationManager();
-      const cli = new ChatCLI(manager);
 
-      await cli.handleUserInput('I want to create art');
+      await sendInput(manager, 'I want to create art');
 
       // Verify manager received and processed the input
       expect(manager.sessionHistory).toHaveLength(1);
@@ -136,11 +136,10 @@ describe('Chat Input Integration', () => {
 
     it('should maintain conversation state across multiple inputs', async () => {
       const manager = new ConversationManager();
-      const cli = new ChatCLI(manager);
 
-      await cli.handleUserInput('First message');
-      await cli.handleUserInput('Web background');
-      await cli.handleUserInput('Meditative');
+      await sendInput(manager, 'First message');
+      await sendInput(manager, 'Web background');
+      await sendInput(manager, 'Meditative');
 
       expect(manager.sessionHistory[0].messages).toHaveLength(6);
       expect(manager.interviewPhase).toBe('discovery');
@@ -150,10 +149,9 @@ describe('Chat Input Integration', () => {
   describe('Message persistence', () => {
     it('should preserve all messages with correct roles', async () => {
       const manager = new ConversationManager();
-      const cli = new ChatCLI(manager);
 
-      await cli.handleUserInput('Test');
-      await cli.handleUserInput('Another test');
+      await sendInput(manager, 'Test');
+      await sendInput(manager, 'Another test');
 
       const messages = manager.sessionHistory[0].messages;
 
@@ -165,10 +163,9 @@ describe('Chat Input Integration', () => {
 
     it('should include unique IDs for all messages', async () => {
       const manager = new ConversationManager();
-      const cli = new ChatCLI(manager);
 
-      await cli.handleUserInput('Message 1');
-      await cli.handleUserInput('Message 2');
+      await sendInput(manager, 'Message 1');
+      await sendInput(manager, 'Message 2');
 
       const messages = manager.sessionHistory[0].messages;
       const ids = new Set(messages.map(m => m.id));
@@ -178,9 +175,8 @@ describe('Chat Input Integration', () => {
 
     it('should timestamp all messages', async () => {
       const manager = new ConversationManager();
-      const cli = new ChatCLI(manager);
 
-      await cli.handleUserInput('Timestamp test');
+      await sendInput(manager, 'Timestamp test');
 
       const messages = manager.sessionHistory[0].messages;
 
@@ -193,25 +189,22 @@ describe('Chat Input Integration', () => {
   describe('Error handling', () => {
     it('should handle empty input gracefully', async () => {
       const manager = new ConversationManager();
-      const cli = new ChatCLI(manager);
 
-      await expect(cli.handleUserInput('')).resolves.not.toThrow();
+      await expect(sendInput(manager, '')).resolves.not.toThrow();
     });
 
     it('should handle whitespace input', async () => {
       const manager = new ConversationManager();
-      const cli = new ChatCLI(manager);
 
-      await expect(cli.handleUserInput('   \n\t  ')).resolves.not.toThrow();
+      await expect(sendInput(manager, '   \n\t  ')).resolves.not.toThrow();
     });
 
     it('should handle very long input', async () => {
       const manager = new ConversationManager();
-      const cli = new ChatCLI(manager);
 
       const longInput = 'a'.repeat(10000);
 
-      await expect(cli.handleUserInput(longInput)).resolves.not.toThrow();
+      await expect(sendInput(manager, longInput)).resolves.not.toThrow();
       expect(manager.sessionHistory[0].messages[0].content).toBe(longInput);
     });
   });

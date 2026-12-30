@@ -48,11 +48,15 @@ describe("LivingSiteDaemon", () => {
 	beforeEach(() => {
 		tmpDir = mkdtempSync(join(tmpdir(), "sinter-daemon-test-"));
 		statePath = join(tmpDir, "slots.json");
+		process.env.SINTER_TELEMETRY_OPT_IN = "1";
 		process.env.LIMINAL_POSTHOG_KEY = "phc_test_daemon";
+		process.env.LIMINAL_POSTHOG_HOST = "https://example.invalid/ph";
 	});
 
 	function cleanup() {
+		delete process.env.SINTER_TELEMETRY_OPT_IN;
 		delete process.env.LIMINAL_POSTHOG_KEY;
+		delete process.env.LIMINAL_POSTHOG_HOST;
 		if (existsSync(tmpDir)) rmSync(tmpDir, { recursive: true, force: true });
 	}
 

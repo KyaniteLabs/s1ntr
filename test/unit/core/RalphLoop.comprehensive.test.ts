@@ -829,7 +829,7 @@ describe('RalphLoop — comprehensive', () => {
 
       await RalphLoop.run('create a sketch', {
         maxIterations: 2,
-        useSwarm: true,
+        swarm: { enabled: true },
         _disableIterationExtension: true,
       });
 
@@ -1130,11 +1130,11 @@ describe('RalphLoop — comprehensive', () => {
       expect(RalphLoop.isRunning()).toBe(false);
     });
 
-    it('returns true when history has entries', () => {
+    it('stays false when history has entries but no run is in progress', () => {
       mockContextAccumulationGetHistory.mockReturnValue([
         { iteration: 1, evaluation: { score: 0.5 } },
       ]);
-      expect(RalphLoop.isRunning()).toBe(true);
+      expect(RalphLoop.isRunning()).toBe(false);
     });
   });
 

@@ -252,7 +252,8 @@ describe('GenericWrapper', () => {
 
       expect(result).toContain('worker-src blob:');
       expect(result).toContain("script-src 'self' 'wasm-unsafe-eval' 'unsafe-inline' blob:;");
-      expect(result).toContain('connect-src blob:;');
+      expect(result).toContain("connect-src 'self' blob:;");
+      expect(result).not.toMatch(/connect-src[^;]*https?:/);
     });
 
     it('wraps Tone.js code', () => {
@@ -427,7 +428,7 @@ document.body.innerHTML = ` + '`' + `<button id="startButton">Start Ambient Sequ
       expect(result).toContain('glCanvas');
     });
 
-    it('normalizes GLSL 300 and Shadertoy aliases for the browser wrapper', () => {
+    it('preserves GLSL 300 for WebGL2 and maps Shadertoy aliases for the browser wrapper', () => {
       const code = `#version 300 es
 precision highp float;
 uniform float iTime;
@@ -439,13 +440,13 @@ void main() {
 }`;
       const result = GenericWrapper.wrap(code, { domain: 'shader' });
 
-      expect(result).not.toContain('#version 300 es');
-      expect(result).not.toContain('out vec4 fragColor');
+      expect(result).toContain('#version 300 es');
+      expect(result).toContain('out vec4 fragColor');
       expect(result).not.toContain('iTime');
       expect(result).not.toContain('iResolution');
       expect(result).toContain('uniform float u_time');
       expect(result).toContain('uniform vec2 u_resolution');
-      expect(result).toContain('gl_FragColor = vec4');
+      expect(result).toContain('canvas.getContext(\'webgl2\'');
     });
 
     it('maps bare time/resolution uniforms onto the host-bound u_* names', () => {
@@ -473,15 +474,16 @@ void main() { gl_FragColor = vec4(vec3(time), 1.0); }`;
       expect(result.match(/uniform float u_time;/g)).toHaveLength(1);
     });
 
-    it('normalizes GLSL out variables even when the model omits #version 300', () => {
+    it('promotes GLSL out variables to #version 300 es when the model omits #version 300', () => {
       const code = `precision highp float;
 uniform vec2 u_resolution;
 out vec4 fragColor;
 void main() { fragColor = vec4(1.0); }`;
       const result = GenericWrapper.wrap(code, { domain: 'shader' });
 
-      expect(result).not.toContain('out vec4 fragColor');
-      expect(result).toContain('gl_FragColor = vec4(1.0)');
+      expect(result).toContain('#version 300 es');
+      expect(result).toContain('out vec4 fragColor');
+      expect(result).toContain('fragColor = vec4(1.0)');
     });
 
     it('auto-injects precision mediump float when the model omits it (WebGL1 GLSL ES 1.00 requirement)', () => {
@@ -559,8 +561,9 @@ export default makeScene2D("PreviewScene", function* (view) {
     it('says the stand-in is not rendered and opens the source by default', () => {
       const result = GenericWrapper.wrap('export default makeScene2D("S", function* () {});', { domain: 'revideo' });
 
-      expect(result).toContain('<span class="badge">Not rendered</span>');
-      expect(result).toContain('aria-label="Unrendered Revideo stand-in"');
+      expect(result).toContain('<span class="tag-rect">No rendered frames</span>');
+      expect(result).toContain('Not rendered: a stand-in drawn from the scene code');
+      expect(result).toContain('aria-label="Unrendered Revideo contact-sheet diagnostic"');
       expect(result).toContain('<details open>');
       expect(result).not.toMatch(/Frame-accurate|Rendered Revideo/);
     });
@@ -662,7 +665,9 @@ export default makeScene2D("PreviewScene", function* (view) {
       // Foreground composite layers must be content-only: no preview chrome
       // (the "ASCII Art" label or the card border) leaking into the composite.
       expect(result).not.toContain('<div class="label">ASCII Art</div>');
-      expect(result).not.toContain('border: 1px solid rgba(134, 239, 172, 0.26)');
+      const preRule = result.match(/\bpre\s*\{([^}]+)\}/)?.[1] ?? '';
+      expect(preRule).toContain('border: none;');
+      expect(preRule).not.toContain('var(--ha-line-strong)');
     });
 
     it('keeps the label and card border in standalone (non-foreground) preview', () => {
@@ -671,7 +676,7 @@ export default makeScene2D("PreviewScene", function* (view) {
 
       // Standalone preview keeps the shell — only composition foreground strips it.
       expect(result).toContain('<div class="label">ASCII Art</div>');
-      expect(result).toContain('border: 1px solid rgba(134, 239, 172, 0.26)');
+      expect(result).toContain('border: 1px solid var(--ha-line-strong)');
     });
 
     it('uses a caller title and drops the generic "ASCII Art" label for named pages', () => {

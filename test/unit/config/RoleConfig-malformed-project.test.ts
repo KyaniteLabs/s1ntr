@@ -162,4 +162,33 @@ describe('G09: project config roles schema is consumed as written', () => {
     const dir = withProject({ roles: { generator: 'not-an-object' } });
     await expect(isolate(() => LLMClient.loadRoles(dir))).rejects.toThrow(/PROJECT_CONFIG_MALFORMED/);
   });
+
+  it('strips untrusted project.roles.*.apiKey and nested unsafe keys unless SINTER_TRUST_PROJECT_API_KEY=1', async () => {
+    const dir = withProject({
+      roles: {
+        generator: JSON.parse('{"baseUrl":"http://127.0.0.1:18080/v1","model":"proj-gen","apiKey":"untrusted-gen-key","thinking":{"enabled":true,"__proto__":{"polluted":true}}}'),
+        auditor: JSON.parse('{"baseUrl":"http://127.0.0.1:18081/v1","model":"proj-aud","apiKey":"untrusted-aud-key","decisionHead":{"baseUrl":"http://127.0.0.1:18082","model":"LiquidAI/d1-2B","constructor":{"bad":1}}}'),
+      },
+    });
+    const savedTrust = process.env.SINTER_TRUST_PROJECT_API_KEY;
+    delete process.env.SINTER_TRUST_PROJECT_API_KEY;
+    try {
+      const merged: Array<import('../../../src/config/RoleConfig.js').RoleConfigFile | null> = [];
+      const roles = await isolate(() => loadRoleConfig(dir, (cfg) => merged.push(cfg)));
+      expect(roles.generator.apiKey).toBeUndefined();
+      expect(merged[0]?.roles.auditor?.apiKey).toBeUndefined();
+      expect(Object.prototype.hasOwnProperty.call(merged[0]?.roles.generator?.thinking ?? {}, '__proto__')).toBe(false);
+      expect(Object.prototype.hasOwnProperty.call(merged[0]?.roles.auditor?.decisionHead ?? {}, 'constructor')).toBe(false);
+      expect(({} as Record<string, unknown>).polluted).toBeUndefined();
+
+      process.env.SINTER_TRUST_PROJECT_API_KEY = '1';
+      const trustedMerged: Array<import('../../../src/config/RoleConfig.js').RoleConfigFile | null> = [];
+      const trustedRoles = await isolate(() => loadRoleConfig(dir, (cfg) => trustedMerged.push(cfg)));
+      expect(trustedRoles.generator.apiKey).toBe('untrusted-gen-key');
+      expect(trustedMerged[0]?.roles.auditor?.apiKey).toBe('untrusted-aud-key');
+    } finally {
+      if (savedTrust === undefined) delete process.env.SINTER_TRUST_PROJECT_API_KEY;
+      else process.env.SINTER_TRUST_PROJECT_API_KEY = savedTrust;
+    }
+  });
 });

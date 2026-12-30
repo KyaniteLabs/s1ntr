@@ -1,8 +1,6 @@
 import { LLMGenerationError } from '../errors/LLMGenerationError.js';
 import { LLMError } from './errors.js';
-
 export type LLMEndpointStyle = 'openai' | 'ollama' | 'anthropic';
-
 export interface LLMRequestProvenance {
   provider?: string;
   model?: string;
@@ -12,14 +10,12 @@ export interface LLMRequestProvenance {
   fallbackFrom?: string;
   fallbackTo?: string;
 }
-
 export interface LLMErrorProvenance extends LLMRequestProvenance {
   errorSource?: 'provider' | 'client' | 'network' | 'unknown';
   statusCode?: number;
   retryable?: boolean;
   responseBody?: string;
 }
-
 export function extractLLMErrorProvenance(error: unknown): LLMErrorProvenance {
   if (error instanceof LLMGenerationError) {
     return compact({
@@ -48,15 +44,11 @@ export function extractLLMErrorProvenance(error: unknown): LLMErrorProvenance {
       responseBody: error.responseBody,
     });
   }
-  if (error instanceof Error && 'cause' in error) {
-    return extractLLMErrorProvenance((error as Error & { cause?: unknown }).cause);
-  }
+  if (error instanceof Error && 'cause' in error) { return extractLLMErrorProvenance((error as Error & { cause?: unknown }).cause); }
   return {};
 }
-
 export function compactLLMErrorProvenance(
-  provenance: LLMErrorProvenance,
-  fallback: LLMErrorProvenance = {},
+  provenance: LLMErrorProvenance, fallback: LLMErrorProvenance = {},
 ): LLMErrorProvenance {
   return compact({
     provider: provenance.provider ?? fallback.provider,
@@ -72,7 +64,4 @@ export function compactLLMErrorProvenance(
     responseBody: provenance.responseBody ?? fallback.responseBody,
   });
 }
-
-function compact(value: LLMErrorProvenance): LLMErrorProvenance {
-  return Object.fromEntries(Object.entries(value).filter(([, entry]) => entry !== undefined && entry !== '')) as LLMErrorProvenance;
-}
+function compact(value: LLMErrorProvenance): LLMErrorProvenance { return Object.fromEntries(Object.entries(value).filter(([, entry]) => entry !== undefined && entry !== '')) as LLMErrorProvenance; }

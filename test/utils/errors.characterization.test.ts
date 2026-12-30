@@ -142,14 +142,13 @@ describe('Error Formatting Patterns (Characterization)', () => {
         'scripts/test-qwen-models.ts:165',
         'src/render/CanvasRecorder.ts:116',
         'src/plugins/PluginLoader.ts:123',
-        'src/guardrails/SemanticValidator.ts:99',
         'src/guardrails/AccessibilityGuardrails.ts:175',
         'src/guardrails/RuntimeHealthMonitor.ts:207',
         'src/core/RalphLoop.ts:520',
       ];
 
-      // Verify we have documented all 19 locations
-      expect(locations.length).toBe(19);
+      // Verify we have documented all 18 locations
+      expect(locations.length).toBe(18);
 
       // All should follow the pattern (file path with line number)
       locations.forEach(location => {

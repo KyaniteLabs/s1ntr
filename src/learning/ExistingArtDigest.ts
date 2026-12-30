@@ -1,16 +1,14 @@
-/** Inventory finished runs and replay only verified Create evidence into project stores. */
 import { createHash } from 'node:crypto';
-import { appendFileSync, closeSync, existsSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { acquireFileLockSync } from '../utils/fileLock.js';
+import { writeFileAtomicSync } from '../utils/atomicWrite.js';
 import { resolveFitnessObservationPath } from '../quality/FitnessObservationStore.js';
-import { LiminalCommandService, bootstrapProductionReceiptAuthority,
-  type LiminalCommandResult, type LiminalReceiptAuthority } from '../runtime-core/LiminalCommandService.js';
+import { LiminalCommandService, bootstrapProductionReceiptAuthority, type LiminalCommandResult, type LiminalReceiptAuthority } from '../runtime-core/LiminalCommandService.js';
 import { FileLiminalArtifactStore, FileLiminalOperationJournal } from '../runtime-core/LiminalCommandFilePersistence.js';
 import { isGovernedAccepted, recordGovernedOutcome } from '../cli/GovernedProjectRecord.js';
-
 export type DigestPieceVote = 'up' | 'down';
-
 export interface DigestPiece {
   readonly key: string;
   readonly root: string;
@@ -20,7 +18,6 @@ export interface DigestPiece {
   readonly promptId: string;
   readonly domain: string;
   readonly model: string | null;
-  /** ISO finish time from the manifest ('' when unknown: such pieces sort last). */
   readonly finishedUtc: string;
   readonly artifactDir: string | null;
   readonly sourcePath: string | null;
@@ -36,27 +33,20 @@ export interface DigestPiece {
   readonly voteAt: string | null;
   readonly held: boolean;
 }
-
 export const PASS1_ORGANS = ['corpus', 'fitness', 'archive', 'lineage', 'gallery', 'trend', 'champion', 'rejects', 'compost'] as const;
 export const REBUILD_ORGANS = ['source-votes', 'motifs', 'taste-profile', 'owner-downvotes'] as const;
 export const PASS2_ORGANS = ['compost-add'] as const;
 export type DigestOrgan = typeof PASS1_ORGANS[number] | typeof REBUILD_ORGANS[number] | typeof PASS2_ORGANS[number];
-
 export interface DigestOptions {
   readonly roots: readonly string[];
-  /** Where project stores go (`.sinter`, `.omx/atelier`, `compost/heap` live under it). */
   readonly projectRoot: string;
-  /** Home for `~/.sinter` (fitness observations, failures). */
   readonly home: string;
-  /** Learning dir: corpus.jsonl, votes, motifs, profile, holdout files, digest receipts. */
   readonly learningDir: string;
   readonly likesFile?: string;
   readonly wallDir?: string;
-  /** Shared journal for batch output directories. */
   readonly stateRoot?: string;
   readonly holdoutPrompts?: string;
   readonly holdoutFiles?: string;
-  /** Freeze this percentage of pieces (by source digest) as the holdout when no holdout files exist yet. */
   readonly freezeHoldoutPercent?: number;
   readonly dryRun: boolean;
   readonly withModelCalls: boolean;
@@ -65,7 +55,6 @@ export interface DigestOptions {
   readonly now?: () => string;
   readonly log?: (line: string) => void;
 }
-
 export interface OrganCount { wouldWrite: number; written: number; alreadyDone: number; notApplicable: number; failed: number }
 export interface RootStats {
   readonly root: string; pieces: number; withCode: number; withRender: number; withScore: number; accepted: number;
@@ -82,7 +71,6 @@ export interface DigestReport {
   readonly organs: Record<string, OrganCount>;
   readonly notes: string[];
 }
-
 const sha256 = (value: string | Buffer): string => createHash('sha256').update(value).digest('hex');
 const readJson = (file: string): unknown => { try { return JSON.parse(readFileSync(file, 'utf8')); } catch { return null; } };
 const lines = (file: string): string[] => { try { return readFileSync(file, 'utf8').split('\n').map(l => l.trim()).filter(Boolean); } catch { return []; } };
@@ -90,7 +78,6 @@ function inside(root: string, candidate: string): boolean {
   const relative = path.relative(root, candidate);
   return relative !== '..' && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative);
 }
-
 function holdoutLines(file: string): string[] {
   try {
     return readFileSync(file, 'utf8').split('\n').map(line => line.trim()).filter(Boolean);
@@ -99,11 +86,8 @@ function holdoutLines(file: string): string[] {
     throw error;
   }
 }
-
 const SKIP_DIRS = new Set(['node_modules', '.git', 'work', 'artifacts', 'compost', '.omx', '.sinter']);
 const MAX_DEPTH = 6;
-
-/** Run folders under a root: any folder holding manifest.json (batch layout `<root>/<seat>/<piece>/manifest.json`). Symlinks are not followed. */
 export function findRunDirs(root: string): string[] {
   const out: string[] = [];
   const walk = (dir: string, depth: number): void => {
@@ -116,9 +100,7 @@ export function findRunDirs(root: string): string[] {
   walk(root, 0);
   return out.sort();
 }
-
 interface LikeRow { seat?: string; id?: string; uid?: string; vote?: string; liked?: boolean; at?: string }
-/** Owner votes from one or more comma-separated jsonl logs ({seat,id,vote:'up'|'down'} or the older {seat,id,liked:bool}); the latest `at` per piece wins. */
 export function loadLikes(files: string | undefined): Map<string, { vote: DigestPieceVote; at: string }> {
   const last = new Map<string, { vote: DigestPieceVote; at: string }>();
   for (const file of (files ?? '').split(',').map(f => f.trim()).filter(Boolean)) {
@@ -132,9 +114,7 @@ export function loadLikes(files: string | undefined): Map<string, { vote: Digest
   }
   return last;
 }
-
 const isNumber = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
-
 function readPiece(root: string, runDir: string, likes: Map<string, { vote: DigestPieceVote; at: string }>, holdout: { prompts: Set<string>; files: Set<string> }): DigestPiece | null {
   const man = readJson(path.join(runDir, 'manifest.json')) as Record<string, unknown> | null;
   if (!man || typeof man !== 'object') return null;
@@ -169,7 +149,6 @@ function readPiece(root: string, runDir: string, likes: Map<string, { vote: Dige
     artifactDir, sourcePath, sourceSha, hasRender, hasScore: score !== null, score, accepted, result, createKey,
     vote: vote?.vote ?? null, voteAt: vote?.at ?? null, held };
 }
-
 export function discoverPieces(opts: Pick<DigestOptions, 'roots' | 'wallDir' | 'likesFile' | 'learningDir' | 'holdoutPrompts' | 'holdoutFiles'>): { pieces: DigestPiece[]; duplicates: number; holdout: { prompts: Set<string>; files: Set<string> } } {
   const likes = loadLikes(opts.likesFile);
   const holdout = { prompts: new Set(holdoutLines(opts.holdoutPrompts ?? path.join(opts.learningDir, 'holdout-prompts.txt'))),
@@ -184,8 +163,6 @@ export function discoverPieces(opts: Pick<DigestOptions, 'roots' | 'wallDir' | '
       byKey.set(p.key, p);
     }
   }
-  // Wall-only pieces: the wall holds code for pieces no scanned run folder has (other hosts, later batches). They carry code, date and
-  // owner vote but no governed result, so they feed the corpus and the owner-vote organs only.
   const wallHtml = opts.wallDir ? path.join(opts.wallDir, 'index.html') : '';
   if (opts.wallDir && existsSync(wallHtml)) {
     const seen = new Set([...byKey.values()].map(p => p.sourceSha).filter(Boolean));
@@ -209,19 +186,32 @@ export function discoverPieces(opts: Pick<DigestOptions, 'roots' | 'wallDir' | '
         held: holdout.prompts.has(promptId) || holdout.files.has(sourceSha) });
     }
   }
-  // Creation-date order: the learning follows the timeline. Unknown dates sort last, ties break on the stable key.
-  const pieces = [...byKey.values()].sort((a, b) => {
-    const da = a.finishedUtc || '9999'; const db = b.finishedUtc || '9999';
-    return da < db ? -1 : da > db ? 1 : a.key < b.key ? -1 : 1;
-  });
+  const pieces = [...byKey.values()].sort((a, b) => { const da = a.finishedUtc || '9999'; const db = b.finishedUtc || '9999'; return da < db ? -1 : da > db ? 1 : a.key < b.key ? -1 : 1; });
   return { pieces, duplicates, holdout };
 }
-
-/** Deterministic holdout slice: a piece is held when its source digest hashes into the first `percent` of 100 buckets. */
 export function inFrozenSlice(sourceSha: string, percent: number): boolean {
   return parseInt(sha256(`holdout:${sourceSha}`).slice(0, 8), 16) % 100 < percent;
 }
-
+function sanitizeJsonlTail(file: string): void {
+  if (!existsSync(file)) return;
+  const raw = readFileSync(file, 'utf8');
+  if (raw.length === 0) return;
+  const rawLines = raw.split('\n');
+  const cleanLines: string[] = [];
+  let needsRewrite = !raw.endsWith('\n');
+  for (const line of rawLines) {
+    if (!line.trim()) continue;
+    try {
+      JSON.parse(line);
+      cleanLines.push(line);
+    } catch {
+      needsRewrite = true;
+    }
+  }
+  if (needsRewrite) {
+    writeFileAtomicSync(file, cleanLines.length > 0 ? `${cleanLines.join('\n')}\n` : '');
+  }
+}
 class Receipts {
   private readonly done = new Set<string>();
   constructor(private readonly file: string, private readonly target: string) {
@@ -239,9 +229,7 @@ class Receipts {
   }
   doneSteps(key: string): Set<string> { return new Set(PASS1_ORGANS.filter(organ => this.has(key, organ))); }
 }
-
 const emptyCount = (): OrganCount => ({ wouldWrite: 0, written: 0, alreadyDone: 0, notApplicable: 0, failed: 0 });
-
 function statsFor(pieces: DigestPiece[], roots: readonly string[]): RootStats[] {
   return roots.map(root => {
     const ps = pieces.filter(p => p.root === root);
@@ -252,14 +240,10 @@ function statsFor(pieces: DigestPiece[], roots: readonly string[]): RootStats[] 
       first: dates[0] ?? '', last: dates[dates.length - 1] ?? '' };
   });
 }
-
-/** The run projection is an index. The signed operation journal authorizes the write. */
-async function verifyPiece(piece: DigestPiece, opts: DigestOptions, heldFiles: Set<string>,
-  authority: LiminalReceiptAuthority | undefined): Promise<DigestPiece> {
+async function verifyPiece(piece: DigestPiece, opts: DigestOptions, heldFiles: Set<string>, authority: LiminalReceiptAuthority | undefined): Promise<DigestPiece> {
   if (!authority || piece.held || !piece.createKey || !piece.artifactDir || !piece.sourceSha) return piece;
   const localJournal = path.join(piece.runDir, 'operation-journal.json');
-  const journal = existsSync(localJournal) ? localJournal
-    : opts.stateRoot && path.join(opts.stateRoot, 'operation-journal.json');
+  const journal = existsSync(localJournal) ? localJournal : opts.stateRoot && path.join(opts.stateRoot, 'operation-journal.json');
   if (!journal || !existsSync(journal)) return piece;
   const unavailable = (): Promise<never> => Promise.reject(new Error('DIGEST_REQUIRES_EXISTING_CREATE'));
   const reader = new LiminalCommandService({ authority,
@@ -275,18 +259,11 @@ async function verifyPiece(piece: DigestPiece, opts: DigestOptions, heldFiles: S
     return { ...piece, result, domain: result.domain, score: result.evaluation.score,
       accepted: isGovernedAccepted(result.evaluation),
       held: heldFiles.has(result.receipt.artifactDigest), verifiedSource: artifact.source };
-  } catch {
-    return piece;
-  }
+  } catch { return piece; }
 }
-
 function takeLock(dir: string): () => void {
-  const lock = path.join(dir, 'lock');
-  const descriptor = openSync(lock, 'wx');
-  try { writeFileSync(descriptor, String(process.pid)); } finally { closeSync(descriptor); }
-  return () => unlinkSync(lock);
+  return acquireFileLockSync(path.join(dir, 'lock'), { timeoutMs: 10_000 });
 }
-
 function canonicalDestination(candidate: string): string {
   const absolute = path.resolve(candidate);
   try { lstatSync(absolute); } catch (error) {
@@ -295,7 +272,6 @@ function canonicalDestination(candidate: string): string {
   }
   return realpathSync(absolute);
 }
-
 function assertLocalWriteTree(directory: string): void {
   let entries;
   try { entries = readdirSync(directory, { withFileTypes: true }); }
@@ -309,7 +285,6 @@ function assertLocalWriteTree(directory: string): void {
     if (entry.isDirectory()) assertLocalWriteTree(child);
   }
 }
-
 export async function runDigest(opts: DigestOptions): Promise<DigestReport> {
   const log = opts.log ?? (() => undefined);
   const now = opts.now ?? ((): string => new Date().toISOString());
@@ -345,8 +320,7 @@ export async function runDigest(opts: DigestOptions): Promise<DigestReport> {
   }
   const { pieces: found, duplicates, holdout } = discoverPieces(opts);
   let pieces = opts.limit ? found.slice(0, opts.limit) : found;
-  const holdoutExists = existsSync(holdoutFile)
-    || existsSync(opts.holdoutPrompts ?? path.join(opts.learningDir, 'holdout-prompts.txt'));
+  const holdoutExists = existsSync(holdoutFile) || existsSync(opts.holdoutPrompts ?? path.join(opts.learningDir, 'holdout-prompts.txt'));
   let frozenNow = 0;
   if (!holdoutExists && opts.freezeHoldoutPercent && opts.freezeHoldoutPercent > 0) {
     const shas = pieces.filter(p => p.sourceSha && inFrozenSlice(p.sourceSha, opts.freezeHoldoutPercent!)).map(p => p.sourceSha!);
@@ -357,17 +331,11 @@ export async function runDigest(opts: DigestOptions): Promise<DigestReport> {
   }
   const unfrozen = !holdoutExists && frozenNow === 0;
   if (unfrozen) notes.push('HOLDOUT-UNFROZEN: no holdout files; nothing is excluded from training (pass --freeze-holdout-percent N to freeze a slice first)');
-
   const keyFile = path.join(os.homedir(), '.sinter', 'authority', 'liminal-command-receipt.key');
-  const authority = existsSync(keyFile)
-    ? await bootstrapProductionReceiptAuthority(keyFile, { readOnly: true }) : undefined;
-  if (holdout.prompts.size > 0) {
-    notes.push('Historical replay paused: prompt IDs are unsigned. Use a source or artifact digest holdout file for signed replay.');
-  } else {
+  const authority = existsSync(keyFile) ? await bootstrapProductionReceiptAuthority(keyFile, { readOnly: true }) : undefined;
+  if (holdout.prompts.size > 0) { notes.push('Historical replay paused: prompt IDs are unsigned. Use a source or artifact digest holdout file for signed replay.'); } else {
     const verifiedPieces = [];
-    for (const piece of pieces) {
-      verifiedPieces.push(await verifyPiece(piece, opts, holdout.files, authority));
-    }
+    for (const piece of pieces) { verifiedPieces.push(await verifyPiece(piece, opts, holdout.files, authority)); }
     pieces = verifiedPieces;
   }
   const organs: Record<string, OrganCount> = {};
@@ -380,7 +348,6 @@ export async function runDigest(opts: DigestOptions): Promise<DigestReport> {
     dateRange: { first: pieces.map(p => p.finishedUtc).filter(Boolean).sort()[0] ?? '', last: pieces.map(p => p.finishedUtc).filter(Boolean).sort().pop() ?? '' },
     roots: statsFor(pieces, opts.wallDir ? [...opts.roots, opts.wallDir] : opts.roots), holdout: { prompts: holdout.prompts.size, files: holdout.files.size, heldPieces: pieces.filter(p => p.held).length, frozenNow, state: unfrozen ? 'unfrozen' : 'frozen' },
     organs, notes });
-
   if (!opts.dryRun) mkdirSync(digestDir, { recursive: true });
   const release = opts.dryRun ? () => undefined : takeLock(digestDir);
   try {
@@ -388,16 +355,21 @@ export async function runDigest(opts: DigestOptions): Promise<DigestReport> {
       mkdirSync(path.dirname(holdoutFile), { recursive: true });
       writeFileSync(holdoutFile, [...holdout.files].sort().join('\n') + '\n', { flag: 'wx' });
     }
+    if (!opts.dryRun) {
+      sanitizeJsonlTail(receiptsFile);
+      sanitizeJsonlTail(corpusFile);
+    }
     const receipts = new Receipts(receiptsFile, target);
-    const existing = new Set(lines(corpusFile).flatMap(line => {
-      try { return [JSON.parse(line).digest_key]; } catch { return []; }
-    }));
+    const existing = new Set(lines(corpusFile).flatMap(line => { try { return [JSON.parse(line).digest_key]; } catch { return []; } }));
     for (const p of pieces) {
       const at = now();
-      // corpus row (same schema learn_after_batch.py writes; holdout rows are kept, flagged, and never trained on)
       const tally = (organ: string, applicable: boolean): 'todo' | 'skip' => {
         const c = organs[organ];
         if (!applicable) { c.notApplicable += 1; return 'skip'; }
+        if (organ === 'corpus') {
+          if (receipts.has(p.key, 'corpus') && existing.has(p.key)) { c.alreadyDone += 1; return 'skip'; }
+          return 'todo';
+        }
         if (receipts.has(p.key, organ)) { c.alreadyDone += 1; return 'skip'; }
         return 'todo';
       };
@@ -415,10 +387,10 @@ export async function runDigest(opts: DigestOptions): Promise<DigestReport> {
             appendFileSync(corpusFile, JSON.stringify(row) + '\n');
             existing.add(p.key);
           }
-          receipts.add(p.key, 'corpus', runId, at); organs.corpus.written += 1;
+          if (!receipts.has(p.key, 'corpus')) receipts.add(p.key, 'corpus', runId, at);
+          organs.corpus.written += 1;
         }
       }
-      // organs that record into the project stores via the one governed finisher
       const recordable = !!p.result && !!p.artifactDir && p.verifiedSource !== undefined && !p.held;
       const expected: string[] = p.accepted ? ['fitness', 'archive', 'lineage', 'gallery', 'trend', 'champion'] : ['fitness', 'rejects'];
       for (const organ of PASS1_ORGANS) if (organ !== 'corpus' && !expected.includes(organ)) { organs[organ].notApplicable += 1; }
@@ -433,30 +405,12 @@ export async function runDigest(opts: DigestOptions): Promise<DigestReport> {
         if (outcome.alreadyRecorded.includes(name)) {
           receipts.add(p.key, name, runId, at);
           organs[name].alreadyDone += 1;
-        } else if (!outcome.recorded.includes(name)) {
-          organs[name].failed += 1;
-        }
+        } else if (!outcome.recorded.includes(name)) { organs[name].failed += 1; }
       }
       for (const f of outcome.failed) log(`FAIL ${p.seat}/${p.id}: ${f}`);
     }
-
     for (const organ of REBUILD_ORGANS) organs[organ].notApplicable += 1;
     notes.push('Wall votes are inventory only. Owner feedback enters through signed intake.');
-
-
   } finally { release(); }
   return report();
-}
-
-export function storeSizes(dirs: Record<string, string>): Record<string, { files: number; bytes: number }> {
-  const out: Record<string, { files: number; bytes: number }> = {};
-  for (const [name, dir] of Object.entries(dirs)) {
-    let files = 0; let bytes = 0;
-    const walk = (d: string): void => {
-      let es: import('node:fs').Dirent[] = []; try { es = readdirSync(d, { withFileTypes: true }); } catch { return; }
-      for (const e of es) { const f = path.join(d, e.name); if (e.isDirectory()) walk(f); else { files += 1; try { bytes += statSync(f).size; } catch { /* vanished */ } } }
-    };
-    walk(dir); out[name] = { files, bytes };
-  }
-  return out;
 }

@@ -1,9 +1,4 @@
-/**
- * Extracted from TuiBridgeService.ts: the retired draft generation stream and best-of-N candidates.
- * Pure move: behavior is unchanged. TuiBridgeService keeps a delegating method for each
- * function here and passes itself as `host`.
- */
-import { ConversationManager } from '../../chat/ConversationManager.js';
+import { ConversationManager } from '../../conversation/ConversationManager.js';
 import { creativeThesisPromptContext } from '../../creative-intelligence/CreativeIntelligence.js';
 import { GeneratorHarnessTools } from '../../generators/GeneratorHarnessTools.js';
 import type { LLMClient } from '../../llm/LLMClient.js';
@@ -18,22 +13,13 @@ import type { TuiInputRequest } from '../types.js';
 import { creativeIdentityFields, logBridge } from './bridgeHelpers.js';
 import { resolveDraftCandidateTimeoutMinutes } from './requestClassification.js';
 import { getRetiredDraftTestAdapter, type RetiredDraftGenerator, type RetiredDraftResult } from './retiredDraftAdapter.js';
-
-/** Retained only as an explicit fail-closed compatibility boundary. */
 export async function streamDraftGeneration(host: TuiBridgeService, sessionId: string, userText: string, conversation: ConversationManager, llm: LLMClient, options: Pick<TuiInputRequest, 'maxIterations' | 'candidateCount' | 'minQualityScore' | 'timeoutMinutes' | 'creativePreferences' | 'guidanceAnswers' | 'idempotencyKey'> = {}): Promise<void> {
     if (!getRetiredDraftTestAdapter()) throw new Error('RETIRED_DRAFT_TEST_ADAPTER_REQUIRED');
     const controller = new AbortController();
     host.activeStreams.set(sessionId, controller);
-
     let config = llm.getConfig();
     const sessionStatus = host.sessions.get(sessionId);
-    const coordinatorRun = host.startCreativeRun(
-      sessionId,
-      userText,
-      config.baseUrl ? host.providerLabelFromBaseUrl(config.baseUrl) : sessionStatus?.provider,
-      config.model,
-      options.idempotencyKey,
-    );
+    const coordinatorRun = host.startCreativeRun(sessionId, userText, config.baseUrl ? host.providerLabelFromBaseUrl(config.baseUrl) : sessionStatus?.provider, config.model, options.idempotencyKey,);
     const creativeThesis = host.requireCreativeThesis(coordinatorRun);
     const creativeIdentity = creativeIdentityFields(coordinatorRun);
     let effectiveModel = sessionStatus?.roles?.generator?.model || config.model || 'unknown';
@@ -49,39 +35,17 @@ export async function streamDraftGeneration(host: TuiBridgeService, sessionId: s
       }
     }
     const provider = config.baseUrl ? host.providerLabelFromBaseUrl(config.baseUrl) : sessionStatus?.provider || 'unknown';
-    if (resolvedEffectiveModel) {
-      host.publishResolvedGeneratorModel(sessionId, provider, config.baseUrl, effectiveModel);
-    }
-    const harnessModelName = resolvedEffectiveModel
-      ? effectiveModel
-      : sessionStatus?.roles?.harness?.model || config.model || 'unknown';
-    const generatorModelName = resolvedEffectiveModel
-      ? effectiveModel
-      : sessionStatus?.roles?.generator?.model || harnessModelName;
-    // Studio owns the operator-visible timeout; the bridge only bounds it so draft runs cannot hang forever.
+    if (resolvedEffectiveModel) { host.publishResolvedGeneratorModel(sessionId, provider, config.baseUrl, effectiveModel); }
+    const harnessModelName = resolvedEffectiveModel ? effectiveModel : sessionStatus?.roles?.harness?.model || config.model || 'unknown';
+    const generatorModelName = resolvedEffectiveModel ? effectiveModel : sessionStatus?.roles?.generator?.model || harnessModelName;
     const timeoutMinutes = Math.min(30, Math.max(1, Number(options.timeoutMinutes) || 1));
-    // Draft is best-of-N: the GUI asks for a few candidates and we keep the
-    // strongest, so a single bad roll never reaches the canvas. Clamped to [1,3]
-    // to bound parallel provider load on the fast-preview path.
     const candidateCount = Math.min(3, Math.max(1, Math.floor(Number(options.candidateCount)) || 1));
     const generationStartedAt = Date.now();
     const intentBrief = buildCreativeIntentBrief(userText);
-    const run = host.beginRun(sessionId, {
-      kind: 'creative',
-      label: 'Creative draft queued',
-      executionMode: 'draft',
-      model: generatorModelName,
-      provider,
-      runId: coordinatorRun.rootRunId,
-    });
-
+    const run = host.beginRun(sessionId, { kind: 'creative', label: 'Creative draft queued', executionMode: 'draft', model: generatorModelName, provider, runId: coordinatorRun.rootRunId, });
     try {
       host.transitionRun(sessionId, 'planning', { label: 'Reading prompt and choosing draft route' });
-      host.emit(sessionId, {
-        type: 'activity.updated',
-        sessionId,
-        message: 'Generating a first artifact before quality scoring.',
-      });
+      host.emit(sessionId, { type: 'activity.updated', sessionId, message: 'Generating a first artifact before quality scoring.', });
       emitIntentBrief(host.intentCtx, sessionId, intentBrief);
       emitReasoningTrace(host.intentCtx, sessionId, {
         phase: 'analysis',
@@ -90,13 +54,11 @@ export async function streamDraftGeneration(host: TuiBridgeService, sessionId: s
         model: harnessModelName,
         source: 'harness',
       });
-
       if (intentBrief.shouldClarify) {
         emitCreativeClarification(host.intentCtx, sessionId, intentBrief, conversation);
         await host.finishCreativeRun(sessionId, 'failed');
         return;
       }
-
       const routeTruth = buildCreativeDomainRouteTruth(userText);
       const domainPlan = routeTruth.domains;
       emitCreativePreferenceGuidance(host.intentCtx, sessionId, userText, routeTruth.selectedDomain);
@@ -116,21 +78,8 @@ export async function streamDraftGeneration(host: TuiBridgeService, sessionId: s
       });
       host.emitDomainTruth(sessionId, routeTruth);
       emitPriorRunReceiptLink(host.intentCtx, sessionId, options);
-      const lineageReady = host.cognitiveWriter.beginGenerationLineage({
-        lineageId: run.runId,
-        sessionId,
-        userText,
-        domain: routeTruth.selectedDomain,
-        executionMode: 'draft',
-      });
-      const memoryReceiptsPromise = lineageReady.then(() =>
-        host.cognitiveWriter.prepareGeneration({
-          sessionId,
-          lineageId: run.runId,
-          userText,
-          domain: routeTruth.selectedDomain,
-        })
-      );
+      const lineageReady = host.cognitiveWriter.beginGenerationLineage({ lineageId: run.runId, sessionId, userText, domain: routeTruth.selectedDomain, executionMode: 'draft', });
+      const memoryReceiptsPromise = lineageReady.then(() => host.cognitiveWriter.prepareGeneration({ sessionId, lineageId: run.runId, userText, domain: routeTruth.selectedDomain, }));
       host.emit(sessionId, {
         type: 'generation.domain_plan',
         sessionId,
@@ -160,42 +109,26 @@ export async function streamDraftGeneration(host: TuiBridgeService, sessionId: s
       }).catch((error) => {
         Logger.warn('TuiBridgeService', `Lineage memory receipt failed for ${run.runId}:`, error);
       });
-
       let result: RetiredDraftResult | undefined;
       let activeDomain = domainPlan[0];
       let lastError: unknown;
       const priorArtifactExcerpt = options.creativePreferences?.priorRunReceipt != null
         ? await host.resolvePriorArtifactExcerpt(options.creativePreferences.priorRunReceipt)
         : undefined;
-
       for (let attempt = 0; attempt < domainPlan.length; attempt++) {
         const attemptStartedAt = Date.now();
         const domain = domainPlan[attempt];
         activeDomain = domain;
-        const baseAttemptPrompt = `${promptForCreativeDomain(userText, domain, attempt > 0, intentBrief, {
-          ...options,
-          priorArtifactExcerpt,
-        })}\n\n${creativeThesisPromptContext(creativeThesis)}`;
+        const baseAttemptPrompt = `${promptForCreativeDomain(userText, domain, attempt > 0, intentBrief, { ...options, priorArtifactExcerpt, })}\n\n${creativeThesisPromptContext(creativeThesis)}`;
         const preparation = host.cognitiveWriter.getPreparedGeneration(domain, sessionId);
         const preparedRequest = injectPreparedGeneration(baseAttemptPrompt, preparation);
-        const requestReceiptReady = host.cognitiveWriter.recordGeneratorRequest({
-          lineageId: run.runId,
-          preparation,
-          request: preparedRequest,
-        });
+        const requestReceiptReady = host.cognitiveWriter.recordGeneratorRequest({ lineageId: run.runId, preparation, request: preparedRequest, });
         const attemptPrompt = preparedRequest.prompt;
         void requestReceiptReady.then((requestReceipt) => {
-          host.emit(sessionId, {
-            type: 'generation.cognitive_receipt',
-            sessionId,
-            lineageId: run.runId,
-            loop: 'creative',
-            receipts: [requestReceipt],
-          });
+          host.emit(sessionId, { type: 'generation.cognitive_receipt', sessionId, lineageId: run.runId, loop: 'creative', receipts: [requestReceipt], });
         }).catch((error) => {
           Logger.warn('TuiBridgeService', `Generator request receipt failed for ${run.runId}:`, error);
         });
-
         host.emit(sessionId, {
           type: 'generation.attempt.started',
           sessionId,
@@ -219,18 +152,9 @@ export async function streamDraftGeneration(host: TuiBridgeService, sessionId: s
           model: generatorModelName,
           source: 'harness',
         });
-
         try {
           const orchestrator = getRetiredDraftTestAdapter()!.create(domain);
-          // Best-of-N: fire candidateCount generations in parallel and keep the
-          // strongest by the retired static draft path,
-          // so a broken or truncated roll never reaches the canvas.
-          // K3 needs its proven five-minute Wave 4 generation window; other
-          // models retain the three-minute fast-path cap.
-          const draftCandidateTimeoutMinutes = resolveDraftCandidateTimeoutMinutes(
-            timeoutMinutes,
-            generatorModelName,
-          );
+          const draftCandidateTimeoutMinutes = resolveDraftCandidateTimeoutMinutes(timeoutMinutes, generatorModelName,);
           const best = await host.generateBestDraftCandidate(
             orchestrator,
             attemptPrompt,
@@ -260,9 +184,7 @@ export async function streamDraftGeneration(host: TuiBridgeService, sessionId: s
             await host.finishCreativeRun(sessionId, 'failed');
             return;
           }
-          if (!attemptResult.code?.trim()) {
-            throw new Error('Generation produced no code');
-          }
+          if (!attemptResult.code?.trim()) { throw new Error('Generation produced no code'); }
           if (controller.signal.aborted) {
             host.emit(sessionId, { type: 'activity.updated', sessionId, message: 'Generation stopped by operator.' });
             return;
@@ -299,11 +221,7 @@ export async function streamDraftGeneration(host: TuiBridgeService, sessionId: s
               host.emit(sessionId, { type: 'activity.updated', sessionId, message: 'Generation stopped by operator.' });
               return;
             }
-            if (retryResult.needsClarification) {
-              attemptResult = retryResult;
-            } else if (retryResult.code?.trim()) {
-              attemptResult = retryResult;
-            }
+            if (retryResult.needsClarification) { attemptResult = retryResult; } else if (retryResult.code?.trim()) { attemptResult = retryResult; }
           }
           if (attemptResult.needsClarification) {
             const clarificationBrief: CreativeIntentBrief = {
@@ -361,27 +279,16 @@ export async function streamDraftGeneration(host: TuiBridgeService, sessionId: s
           if (controller.signal.aborted) throw err;
         }
       }
-
-      if (!result || result.needsClarification) {
-        throw lastError instanceof Error ? lastError : new Error(String(lastError ?? 'All generation attempts failed'));
-      }
-
+      if (!result || result.needsClarification) { throw lastError instanceof Error ? lastError : new Error(String(lastError ?? 'All generation attempts failed')); }
       host.emit(sessionId, { type: 'response.delta', sessionId, delta: result.code });
       host.emit(sessionId, { type: 'response.completed', sessionId, content: result.code });
       host.emit(sessionId, { type: 'response.committed', sessionId, content: result.code });
-      host.emit(sessionId, {
-        type: 'response.metadata',
-        sessionId,
-        model: result.model || generatorModelName,
-        duration: Date.now() - generationStartedAt,
-      });
-
+      host.emit(sessionId, { type: 'response.metadata', sessionId, model: result.model || generatorModelName, duration: Date.now() - generationStartedAt, });
       const codeContent = host.extractCodeContent(result.code);
       if (codeContent) {
         host.emit(sessionId, { type: 'preview.started', sessionId, previewType: 'code' });
         host.emit(sessionId, { type: 'preview.content', sessionId, content: codeContent, previewType: 'code', ...creativeIdentity });
       }
-
       conversation.appendMessage('assistant', `Generated artifact ready:\n\n${result.code}`);
       host.emit(sessionId, {
         type: 'generation.complete',
@@ -427,23 +334,11 @@ export async function streamDraftGeneration(host: TuiBridgeService, sessionId: s
       host.emit(sessionId, {
         type: 'status.updated',
         sessionId,
-        status: host.sessions.update(sessionId, {
-          mode: 'chat',
-          activeTask: 'Generated artifact ready',
-          model: result.model || generatorModelName,
-        }),
+        status: host.sessions.update(sessionId, { mode: 'chat', activeTask: 'Generated artifact ready', model: result.model || generatorModelName, }),
       });
-      host.transitionRun(sessionId, 'rendering', {
-        label: 'Rendering draft preview artifact',
-        model: result.model || generatorModelName,
-        provider,
-      });
+      host.transitionRun(sessionId, 'rendering', { label: 'Rendering draft preview artifact', model: result.model || generatorModelName, provider, });
       await emitPreviewArtifacts(host.previewCtx, sessionId, result.code, activeDomain, routeTruth, creativeThesis);
-      host.completeRun(sessionId, {
-        label: 'Creative draft complete',
-        model: result.model || generatorModelName,
-        provider,
-      });
+      host.completeRun(sessionId, { label: 'Creative draft complete', model: result.model || generatorModelName, provider, });
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       const provenance = host.failureProvenance(err, { provider, model: generatorModelName, endpoint: config.baseUrl });
@@ -452,39 +347,16 @@ export async function streamDraftGeneration(host: TuiBridgeService, sessionId: s
         sessionId,
         message: `Generation stopped before a usable artifact: ${message}. Try again, polish safely, or switch medium.`,
       });
-      host.failRun(sessionId, message, 'failed', {
-        label: 'Creative draft needs recovery',
-        model: generatorModelName,
-        provider,
-        ...(typeof provenance.retryable === 'boolean' ? { retryable: provenance.retryable } : {}),
-      });
+      host.failRun(sessionId, message, 'failed', { label: 'Creative draft needs recovery', model: generatorModelName, provider, ...(typeof provenance.retryable === 'boolean' ? { retryable: provenance.retryable } : {}), });
       throw err;
     } finally {
       host.activeStreams.delete(sessionId);
     }
   }
-
-/**
- * Draft best-of-N. Fires `candidateCount` generations of the same domain in
- * Historical draft helper; unreachable after governed Create retirement.
- * deliberately skips the slow, paid vision evaluator, so selection is a free
- * heuristic — its job is to drop the broken/truncated roll, not to pick the
- * prettiest (that is Polish's job via the real evaluator). Behaviour for
- * candidateCount === 1 is identical to a single generate call. Failure modes
- * fall through to the caller's existing handling: a clarification result still
- * surfaces, an all-rejected batch rethrows so the next fallback domain runs,
- * and an operator stop returns `{ stopped: true }`.
- */
 export async function generateBestDraftCandidate(host: TuiBridgeService, orchestrator: RetiredDraftGenerator, prompt: string, domain: string, candidateCount: number, runController: AbortController, generatorModelName: string, sessionId: string, timeoutMinutes: number, userRequest: string = ''): Promise<{ result: RetiredDraftResult | undefined; stopped: boolean }> {
     void domain;
     const n = Math.min(3, Math.max(1, Math.floor(candidateCount) || 1));
-    // Once one candidate is usable, wait at most this long for the rest before
-    // proceeding with the best-so-far — so a stalled provider call can't hold the
-    // whole batch hostage when we already have a good artifact to show.
     const DRAFT_STRAGGLER_GRACE_MS = 7000;
-    // Spread the candidates with the SAME diversity prompting the prove path uses
-    // (RalphLoop), so best-of-N selects among genuinely different attempts instead
-    // of near-clones that differ only by sampling temperature.
     const harnessTools = new GeneratorHarnessTools({ seededRandom: Math.random });
     const attemptControllers: AbortController[] = [];
     const runOne = async (index: number) => {
@@ -505,61 +377,34 @@ export async function generateBestDraftCandidate(host: TuiBridgeService, orchest
         unlink();
       }
     };
-
     if (n === 1) {
       const result = await runOne(0);
       return { result, stopped: result === undefined && runController.signal.aborted };
     }
-
     type DraftResult = RetiredDraftResult;
     const isUsable = (r: DraftResult | undefined): r is Extract<DraftResult, { needsClarification: false }> =>
       r !== undefined && !r.needsClarification && Boolean(r.code?.trim());
-
-    // Best-of-N must NOT block on a straggler. Promise.allSettled waited for the
-    // SLOWEST candidate, so one stalled provider call (parallel requests the model
-    // queues server-side) held the whole batch for the full per-candidate timeout
-    // — the user saw "still working" for minutes even when other candidates had
-    // already succeeded. Instead: collect candidates as they land; once one is
-    // usable, give the rest a short grace, then proceed with the best so far.
     const results: (DraftResult | undefined)[] = [];
     let firstRejection: unknown;
-    const tasks = Array.from({ length: n }, (_, index) =>
-      runOne(index).then(
-        (r) => { results.push(r); },
-        (err) => { if (firstRejection === undefined) firstRejection = err; },
-      ),
-    );
+    const tasks = Array.from({ length: n }, (_, index) => runOne(index).then((r) => { results.push(r); }, (err) => { if (firstRejection === undefined) firstRejection = err; },),);
     await new Promise<void>((resolve) => {
       let finished = false;
       let grace: ReturnType<typeof setTimeout> | undefined;
       let pending = n;
       const finish = () => { if (!finished) { finished = true; if (grace) clearTimeout(grace); resolve(); } };
       for (const task of tasks) {
-        void task.then(() => {
-          pending -= 1;
-          if (pending === 0) finish();
-          else if (!grace && results.some(isUsable)) grace = setTimeout(finish, DRAFT_STRAGGLER_GRACE_MS);
-        });
+        void task.then(() => { pending -= 1; if (pending === 0) finish(); else if (!grace && results.some(isUsable)) grace = setTimeout(finish, DRAFT_STRAGGLER_GRACE_MS); });
       }
     });
-
-    // Abandon any stragglers still in flight so they stop occupying the provider.
     if (!runController.signal.aborted) {
       for (const c of attemptControllers) if (c && !c.signal.aborted) c.abort();
     }
     if (runController.signal.aborted) return { result: undefined, stopped: true };
-
-    // Prefer fully-generated candidates and keep the highest-scoring one. Score
-    // Historical ordering is retained only for restart-compatible source shape;
-    // among candidates of comparable quality the one that better honors what the
-    // user asked for wins — without letting a noisy adherence signal override a
-    // clearly better artifact.
     const defined = results.filter((r): r is DraftResult => r !== undefined);
     const generated = defined.filter(isUsable);
     if (generated.length > 0) {
       const scoreOf = (code: string) =>
-        (getRetiredDraftTestAdapter()?.score(code, domain) ?? 0)
-          + (userRequest ? 0.1 * scoreContentAdherence(code, userRequest) : 0);
+        (getRetiredDraftTestAdapter()?.score(code, domain) ?? 0) + (userRequest ? 0.1 * scoreContentAdherence(code, userRequest) : 0);
       let best = generated[0];
       let bestScore = scoreOf(best.code);
       for (let i = 1; i < generated.length; i++) {
@@ -571,20 +416,16 @@ export async function generateBestDraftCandidate(host: TuiBridgeService, orchest
       }
       return { result: best, stopped: false };
     }
-
-    // No usable candidate: surface a clarification if one came back, else the
-    // first result (carries the error), else rethrow so the caller falls back.
     const clarify = defined.find((r) => r.needsClarification);
     if (clarify) return { result: clarify, stopped: false };
     if (defined.length > 0) return { result: defined[0], stopped: false };
     if (firstRejection !== undefined) throw firstRejection;
     return { result: undefined, stopped: runController.signal.aborted };
   }
-
 export async function awaitDraftAttempt<T>(_host: TuiBridgeService, generationPromise: Promise<T>, runController: AbortController, attemptController: AbortController, timeoutMinutes: number): Promise<T | undefined> {
+    void generationPromise.catch(() => {});
     const runSignal = runController.signal;
     if (runSignal.aborted) return undefined;
-
     let timeoutId: ReturnType<typeof setTimeout> | undefined;
     let removeAbortListener = () => {};
     const interruptPromise = new Promise<undefined>((resolve, reject) => {
@@ -600,7 +441,6 @@ export async function awaitDraftAttempt<T>(_host: TuiBridgeService, generationPr
         // occupying the provider after the UI has moved to recovery/fallback.
       }, timeoutMinutes * 60_000);
     });
-
     try {
       return await Promise.race([generationPromise, interruptPromise]);
     } finally {
@@ -608,7 +448,6 @@ export async function awaitDraftAttempt<T>(_host: TuiBridgeService, generationPr
       if (timeoutId) clearTimeout(timeoutId);
     }
   }
-
 export function linkDraftAttemptToRun(_host: TuiBridgeService, runSignal: AbortSignal, attemptController: AbortController): () => void {
     if (runSignal.aborted) {
       attemptController.abort(runSignal.reason);

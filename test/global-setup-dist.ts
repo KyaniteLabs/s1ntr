@@ -9,7 +9,7 @@ import path from 'node:path';
  */
 export default function setup(): void {
   const root = path.resolve(import.meta.dirname, '..');
-  if (existsSync(path.join(root, 'dist', 'cli', 'index.js')) || process.env.LIMINAL_SKIP_DIST_BUILD === '1') return;
-  const built = spawnSync('npx', ['tsc', '--incremental', 'false'], { cwd: root, stdio: 'inherit' });
+  if (existsSync(path.join(root, 'dist', 'index.js')) || process.env.LIMINAL_SKIP_DIST_BUILD === '1') return;
+  const built = spawnSync('pnpm', ['run', 'build'], { cwd: root, stdio: 'inherit' });
   if (built.status !== 0) throw new Error('dist build failed; run `pnpm build` and read the errors');
 }

@@ -1,125 +1,150 @@
-/**
- * Value-structure check ("overmixed"): the painter's test on a rendered frame.
- *
- * A painting that was worked until every layer averaged into its neighbours
- * has no real darkest dark, no real lightest light, and no clean colour. Hydra
- * stacks (.blend/.modulate/feedback, sub-1 .color() multipliers over
- * luminance-only generators) average toward the mean of their own palette, so
- * they land here without anyone choosing it.
- *
- * Calibration (2026-11-18, 113 rated hydra pieces, grouped CV by prompt id,
- * 8 folds): held-out precision 0.76, recall 0.83. A deliberately muted piece
- * with a clean colour accent, a real light, or a hue away from the muddy
- * green-teal band passes. Colour stats are a diagnostic: the verdict is only
- * ever advisory feedback plus a score cap, never a hard reject.
- */
 import type { DecodedImagePixels } from './DecodedImageVisibility.js';
-
 export interface ValueStructureMeasure {
-  /** OKLab lightness of the 98th percentile pixel: is there a real light? */
   lightP98: number;
-  /** OKLab lightness of the 2nd percentile pixel. */
   lightP02: number;
-  /** OKLab chroma of the 95th percentile pixel: is there any clean colour? */
+  lumaSpread: number;
   chromaP95: number;
-  /** Saturation x value weight sitting in the muddy yellow-green..cyan band. */
+  meanChroma: number;
+  localContrast: number;
   muddyHueShare: number;
-  /** Share of pixels that are a real light (OKLab L >= 0.8) or a clean colour (chroma >= 0.2): a small bright accent counts. */
   accentShare: number;
   overmixed: boolean;
+  muddyFrame: boolean;
 }
-
 export const OVERMIXED_MAX_LIGHT_P98 = 0.8;
 export const OVERMIXED_MAX_CHROMA_P95 = 0.2;
 export const OVERMIXED_MIN_MUDDY_HUE_SHARE = 0.3;
-/**
- * A dark scene lit by a thin bright line (a lit trace, a cursor, a filament) has a real light even though it covers
- * well under 2% of the frame and so never reaches the 98th percentile. Mud camo has none (0.00% on the thumbed-down
- * frames); the lit-trace circuit board has 0.12%. Anything at or above this share is a deliberate accent.
- */
 export const OVERMIXED_MIN_ACCENT_SHARE = 0.0005;
 export const OVERMIXED_SCORE_CAP = 0.29;
-
+export const MUDDY_FRAME_MAX_LUMA_SPREAD = 0.25;
+export const MUDDY_FRAME_MAX_MEAN_CHROMA = 0.06;
+export const MUDDY_FRAME_MAX_LOCAL_CONTRAST = 0.06;
 const MAX_SAMPLES = 20_000;
-
-function srgbToLinear(c: number): number {
-  const v = c / 255;
-  return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
+function fmt(v: number | undefined): string {
+  return typeof v === 'number' && Number.isFinite(v) ? v.toFixed(2) : 'n/a';
 }
-
+const SRGB_TO_LINEAR = new Float64Array(256);
+for (let i = 0; i < 256; i += 1) {
+  const v = i / 255;
+  SRGB_TO_LINEAR[i] = v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
+}
 function percentile(sorted: Float64Array, q: number): number {
   if (sorted.length === 0) return 0;
   return sorted[Math.min(sorted.length - 1, Math.max(0, Math.round(q * (sorted.length - 1))))] ?? 0;
 }
-
 export function measureValueStructure(decoded: DecodedImagePixels): ValueStructureMeasure | undefined {
-  const pixelCount = decoded.width * decoded.height;
-  if (pixelCount <= 0 || decoded.data.length < pixelCount * 4) return undefined;
-  const step = Math.max(1, Math.floor(pixelCount / MAX_SAMPLES));
-  const lights: number[] = [];
-  const chromas: number[] = [];
+  const { width, height, data } = decoded;
+  const pixelCount = width * height;
+  if (pixelCount <= 0 || data.length < pixelCount * 4) return undefined;
+  const strideX = Math.max(1, Math.floor(Math.sqrt((pixelCount / MAX_SAMPLES) * (width / height))));
+  const strideY = Math.max(1, Math.floor(Math.sqrt((pixelCount / MAX_SAMPLES) * (height / width))));
+  const gridW = Math.ceil(width / strideX);
+  const gridH = Math.ceil(height / strideY);
+  const maxCells = gridW * gridH;
+  const gridL = new Float64Array(maxCells).fill(Number.NaN);
+  const lights = new Float64Array(maxCells);
+  const chromas = new Float64Array(maxCells);
+  let sampleCount = 0;
+  let chromaSum = 0;
   let hueWeight = 0;
   let muddyWeight = 0;
   let accentPixels = 0;
-  for (let p = 0; p < pixelCount; p += step) {
-    const i = p * 4;
-    if ((decoded.data[i + 3] ?? 255) <= 8) continue;
-    const r8 = decoded.data[i] ?? 0;
-    const g8 = decoded.data[i + 1] ?? 0;
-    const b8 = decoded.data[i + 2] ?? 0;
-    const r = srgbToLinear(r8);
-    const g = srgbToLinear(g8);
-    const b = srgbToLinear(b8);
-    const l = Math.cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b);
-    const m = Math.cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b);
-    const s = Math.cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b);
-    const light = 0.2104542553 * l + 0.793617785 * m - 0.0040720468 * s;
-    const chroma = Math.hypot(
-      1.9779984951 * l - 2.428592205 * m + 0.4505937099 * s,
-      0.0259040371 * l + 0.7827717662 * m - 0.808675766 * s,
-    );
-    lights.push(light);
-    chromas.push(chroma);
-    if (light >= OVERMIXED_MAX_LIGHT_P98 || chroma >= OVERMIXED_MAX_CHROMA_P95) accentPixels++;
-    const mx = Math.max(r8, g8, b8) / 255;
-    const d = mx - Math.min(r8, g8, b8) / 255;
-    if (mx > 0) {
-      const w = (d / mx) * mx;
-      hueWeight += w;
-      if (d > 0) {
-        const rr = r8 / 255;
-        const gg = g8 / 255;
-        const bb = b8 / 255;
-        const h = (mx === rr ? (((gg - bb) / d) % 6 + 6) % 6 : mx === gg ? (bb - rr) / d + 2 : (rr - gg) / d + 4) / 6;
-        if (h >= 0.15 && h <= 0.55) muddyWeight += w;
+  let gy = 0;
+  for (let y = 0; y < height; y += strideY, gy++) {
+    const rowOffset = y * width;
+    let gx = 0;
+    for (let x = 0; x < width; x += strideX, gx++) {
+      const i = (rowOffset + x) * 4;
+      if ((data[i + 3] ?? 255) <= 8) continue;
+      const r8 = data[i] ?? 0;
+      const g8 = data[i + 1] ?? 0;
+      const b8 = data[i + 2] ?? 0;
+      const r = SRGB_TO_LINEAR[r8]!;
+      const g = SRGB_TO_LINEAR[g8]!;
+      const b = SRGB_TO_LINEAR[b8]!;
+      const l = Math.cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b);
+      const m = Math.cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b);
+      const s = Math.cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b);
+      const light = 0.2104542553 * l + 0.793617785 * m - 0.0040720468 * s;
+      const chroma = Math.hypot(1.9779984951 * l - 2.428592205 * m + 0.4505937099 * s, 0.0259040371 * l + 0.7827717662 * m - 0.808675766 * s,);
+      lights[sampleCount] = light;
+      chromas[sampleCount] = chroma;
+      sampleCount += 1;
+      chromaSum += chroma;
+      gridL[gy * gridW + gx] = light;
+      if (light >= OVERMIXED_MAX_LIGHT_P98 || chroma >= OVERMIXED_MAX_CHROMA_P95) accentPixels++;
+      const mx = Math.max(r8, g8, b8) / 255;
+      const d = mx - Math.min(r8, g8, b8) / 255;
+      if (mx > 0) {
+        const w = d;
+        hueWeight += w;
+        if (d > 0) {
+          const rr = r8 / 255;
+          const gg = g8 / 255;
+          const bb = b8 / 255;
+          const h = (mx === rr ? (((gg - bb) / d) % 6 + 6) % 6 : mx === gg ? (bb - rr) / d + 2 : (rr - gg) / d + 4) / 6;
+          if (h >= 0.15 && h <= 0.55) muddyWeight += w;
+        }
       }
     }
   }
-  if (lights.length === 0) return undefined;
-  const sortedL = Float64Array.from(lights).sort();
-  const sortedC = Float64Array.from(chromas).sort();
+  if (sampleCount === 0) return undefined;
+  let contrastSum = 0;
+  let contrastCount = 0;
+  for (let y = 0; y < gridH; y++) {
+    const rowOffset = y * gridW;
+    for (let x = 0; x < gridW; x++) {
+      const a = gridL[rowOffset + x] ?? Number.NaN;
+      if (!Number.isFinite(a)) continue;
+      if (x + 1 < gridW) {
+        const b = gridL[rowOffset + x + 1] ?? Number.NaN;
+        if (Number.isFinite(b)) {
+          contrastSum += Math.abs(b - a);
+          contrastCount++;
+        }
+      }
+      if (y + 1 < gridH) {
+        const b = gridL[rowOffset + gridW + x] ?? Number.NaN;
+        if (Number.isFinite(b)) {
+          contrastSum += Math.abs(b - a);
+          contrastCount++;
+        }
+      }
+    }
+  }
+  const sortedL = lights.subarray(0, sampleCount).sort();
+  const sortedC = chromas.subarray(0, sampleCount).sort();
   const lightP98 = percentile(sortedL, 0.98);
   const lightP02 = percentile(sortedL, 0.02);
+  const lumaSpread = percentile(sortedL, 0.95) - percentile(sortedL, 0.05);
   const chromaP95 = percentile(sortedC, 0.95);
+  const meanChroma = chromaSum / sampleCount;
+  const localContrast = contrastCount > 0 ? contrastSum / contrastCount : 0;
   const muddyHueShare = hueWeight > 1e-9 ? muddyWeight / hueWeight : 0;
+  const accentShare = accentPixels / sampleCount;
+  const meanSrgbChroma = hueWeight / sampleCount;
+  const achromaticMidtoneCollapse = meanSrgbChroma < 0.03 && lightP02 >= 0.25 && lightP98 <= 0.65 && lightP98 - lightP02 < 0.18;
+  const overmixed = accentShare < OVERMIXED_MIN_ACCENT_SHARE && lightP98 < OVERMIXED_MAX_LIGHT_P98 && chromaP95 < OVERMIXED_MAX_CHROMA_P95
+    && (muddyHueShare >= OVERMIXED_MIN_MUDDY_HUE_SHARE || achromaticMidtoneCollapse);
+  const muddyFrame = overmixed || (accentShare < OVERMIXED_MIN_ACCENT_SHARE && lightP98 < OVERMIXED_MAX_LIGHT_P98
+    && lumaSpread < MUDDY_FRAME_MAX_LUMA_SPREAD && meanChroma < MUDDY_FRAME_MAX_MEAN_CHROMA && localContrast < MUDDY_FRAME_MAX_LOCAL_CONTRAST);
   return {
     lightP98,
     lightP02,
+    lumaSpread,
     chromaP95,
+    meanChroma,
+    localContrast,
     muddyHueShare,
-    accentShare: accentPixels / lights.length,
-    overmixed: accentPixels / lights.length < OVERMIXED_MIN_ACCENT_SHARE
-      && lightP98 < OVERMIXED_MAX_LIGHT_P98
-      && chromaP95 < OVERMIXED_MAX_CHROMA_P95
-      && muddyHueShare >= OVERMIXED_MIN_MUDDY_HUE_SHARE,
+    accentShare,
+    overmixed,
+    muddyFrame,
   };
 }
-
 export function valueStructureSummary(m: ValueStructureMeasure): string {
-  return `lightP98=${m.lightP98.toFixed(2)}, chromaP95=${m.chromaP95.toFixed(2)}, muddyHue=${m.muddyHueShare.toFixed(2)}`;
+  const base = `lightP98=${fmt(m.lightP98)}, lumaSpread=${fmt(m.lumaSpread)}, meanChroma=${fmt(m.meanChroma)}, chromaP95=${fmt(m.chromaP95)}, localContrast=${fmt(m.localContrast)}, muddyHue=${fmt(m.muddyHueShare)}`;
+  return m.muddyFrame ? `${base}, muddy-frame` : base;
 }
-
-/** Painter-language retry feedback naming the collapse and the mechanism fix. */
 export function overmixedRepairAdvice(m: ValueStructureMeasure) {
   return {
     issue: `Overmixed / lost value structure: the frame has no real lightest light and no clean colour (${valueStructureSummary(m)}); every layer averaged into its neighbours.`,

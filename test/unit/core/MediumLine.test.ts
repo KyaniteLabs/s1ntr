@@ -16,12 +16,15 @@ describe('describeMedium', () => {
     expect(parseMetaDescriptor('<html></html>')).toBeNull();
   });
 
-  it('names a custom medium by its descriptor, never as bare custom', () => {
-    const record = describeMedium({ domain: 'custom', source: CUSTOM,
+  it('names a freeform medium by its descriptor, never as bare custom', () => {
+    const record = describeMedium({ domain: 'freeform', source: CUSTOM,
       decision: { source: 'prompt-cue', reason: 'the prompt asked for a simulation' } });
-    expect(record.medium_line).toBe('S1NTR built a custom medium "reaction-diffusion" (canvas), rendering to #stage. '
+    expect(record.medium_line).toBe('S1NTR built a freeform medium "reaction-diffusion" (canvas), rendering to #stage. '
       + 'Why: the prompt asked for a simulation. Technique: Gray-Scott simulation drawn per frame.');
     expect(record.descriptor?.name).toBe('reaction-diffusion');
+    const legacy = describeMedium({ domain: 'custom', source: CUSTOM,
+      decision: { source: 'prompt-cue', reason: 'the prompt asked for a simulation' } });
+    expect(legacy.medium_line).toBe(record.medium_line);
   });
 
   it('lists the libraries the artifact actually uses', () => {

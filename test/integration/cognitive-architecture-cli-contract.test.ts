@@ -5,7 +5,9 @@ import { describe, expect, it } from 'vitest';
 
 describe('cognitive architecture CLI contract', () => {
   const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
-  const bin = () => fs.readFileSync(path.join(repoRoot, 'bin/sinter'), 'utf8');
+  // Help copy lives in bin/lib/helpText.mjs since the entrypoint extraction.
+  const bin = () => [fs.readFileSync(path.join(repoRoot, 'bin/sinter'), 'utf8'),
+    fs.readFileSync(path.join(repoRoot, 'bin/lib/helpText.mjs'), 'utf8')].join('\n');
 
   it('advertises the cognition report as the finish-line contract receipt', () => {
     const content = bin();

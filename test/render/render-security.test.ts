@@ -28,7 +28,14 @@ describe('isAllowedRenderRequestUrl — deny-by-default egress guard', () => {
     expect(isAllowedRenderRequestUrl('https://cdnjs.cloudflare.com/ajax/libs/p5.js/1.9.0/p5.min.js')).toBe(true);
     expect(isAllowedRenderRequestUrl('https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.min.js')).toBe(true);
     expect(isAllowedRenderRequestUrl('https://unpkg.com/hydra-synth')).toBe(true);
-    expect(isAllowedRenderRequestUrl('https://raw.githubusercontent.com/foo/bar/baz.json')).toBe(true);
+    // raw.githubusercontent.com is not a blanket host: only Strudel's pinned sample-bank prefixes.
+    expect(isAllowedRenderRequestUrl('https://raw.githubusercontent.com/foo/bar/baz.json')).toBe(false);
+    expect(isAllowedRenderRequestUrl('https://raw.githubusercontent.com/tidalcycles/Dirt-Samples/master/strudel.json')).toBe(true);
+    expect(isAllowedRenderRequestUrl('https://raw.githubusercontent.com/ritchse/tidal-drum-machines/main/machines/RolandTR909/rolandtr909-bd/Bassdrum-01.wav')).toBe(true);
+    expect(isAllowedRenderRequestUrl('https://raw.githubusercontent.com/sgossner/VCSL/master/piano.wav')).toBe(true);
+    expect(isAllowedRenderRequestUrl('https://raw.githubusercontent.com/felixroos/dough-samples/main/piano/C4.mp3')).toBe(true);
+    expect(isAllowedRenderRequestUrl('https://raw.githubusercontent.com/ritchse/tidal-drum-machines/main/README.md')).toBe(false);
+    expect(isAllowedRenderRequestUrl('https://raw.githubusercontent.com/felixroos/dough-samples/main/other.js')).toBe(false);
   });
 
   it('blocks analytics beacons during renders', () => {
@@ -76,6 +83,12 @@ describe('isAllowedRenderRequestUrl — deny-by-default egress guard', () => {
     expect(isAllowedRenderRequestUrl('https://strudel.b-cdn.net/tidal-drum-machines.json', 'isolated')).toBe(true);
     expect(isAllowedRenderRequestUrl('https://strudel.b-cdn.net.evil.test/x', 'isolated')).toBe(false);
     expect(isAllowedRenderRequestUrl('https://raw.githubusercontent.com/tidalcycles/Dirt-Samples/master/strudel.json', 'isolated')).toBe(true);
+    expect(isAllowedRenderRequestUrl('https://raw.githubusercontent.com/ritchse/tidal-drum-machines/main/machines/RolandTR909/rolandtr909-bd/Bassdrum-01.wav', 'isolated')).toBe(true);
+    expect(isAllowedRenderRequestUrl('https://raw.githubusercontent.com/sgossner/VCSL/master/piano.wav', 'isolated')).toBe(true);
+    expect(isAllowedRenderRequestUrl('https://raw.githubusercontent.com/felixroos/dough-samples/main/piano/C4.mp3', 'isolated')).toBe(true);
+    expect(isAllowedRenderRequestUrl('https://raw.githubusercontent.com/ritchse/tidal-drum-machines/main/README.md', 'isolated')).toBe(false);
+    expect(isAllowedRenderRequestUrl('https://raw.githubusercontent.com/ritchse/tidal-drum-machines/main/machines/x.wav?leak=1', 'isolated')).toBe(false);
+    expect(isAllowedRenderRequestUrl('https://raw.githubusercontent.com/felixroos/dough-samples/main/piano/%2e%2e/secret.js', 'isolated')).toBe(false);
     expect(isAllowedRenderRequestUrl('https://raw.githubusercontent.com.evil.test/x', 'isolated')).toBe(false);
     expect(isAllowedRenderRequestUrl('https://cdnjs.cloudflare.com/ajax/libs/p5.js/1.9.0/p5.min.js', 'isolated')).toBe(false);
     expect(isAllowedRenderRequestUrl('https://evil.example.com/steal?data=secret', 'isolated')).toBe(false);

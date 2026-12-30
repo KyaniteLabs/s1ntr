@@ -1,13 +1,9 @@
 #!/usr/bin/env node
-// Public Handbook gate: fails when site/ leaks old names, private hosts or
-// paths, documents a `sinter <word>` that the CLI would treat as a paid
-// prompt, or links to a local file that does not exist.
 import { readFileSync, readdirSync, existsSync, statSync } from 'node:fs';
 import { join, dirname, resolve, extname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-
+import { isMainModule } from '../lib/isMainModule.mjs';
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
-
 const RULES = [
   ['old-name', /liminal/i],
   ['home-path', /\/(?:home|Users)\/[a-z][\w-]*/],
@@ -18,21 +14,13 @@ const RULES = [
 ];
 const LINK = /(?:href|src)\s*=\s*["'](?!https?:|data:|mailto:|#)([^"'?#]+)/g;
 const COMMAND = /(?<![\w-])sinter ([a-z][\w-]*)/g;
-
 export function knownCommands(root = ROOT) {
   const src = readFileSync(join(root, 'src/cli/PromptArgs.ts'), 'utf8');
   const block = src.match(/const KNOWN_COMMANDS = new Set\(\[([\s\S]*?)\]\)/);
   if (!block) throw new Error('KNOWN_COMMANDS not found in src/cli/PromptArgs.ts');
   return new Set([...block[1].matchAll(/'([^']+)'/g)].map((m) => m[1]));
 }
-
-function walk(dir) {
-  return readdirSync(dir).flatMap((name) => {
-    const p = join(dir, name);
-    return statSync(p).isDirectory() ? walk(p) : [p];
-  });
-}
-
+function walk(dir) { return readdirSync(dir).flatMap((name) => { const p = join(dir, name); return statSync(p).isDirectory() ? walk(p) : [p]; }); }
 export function checkSite(siteDir, commands) {
   const problems = [];
   for (const file of walk(siteDir)) {
@@ -56,8 +44,7 @@ export function checkSite(siteDir, commands) {
   }
   return problems;
 }
-
-if (process.argv[1] === fileURLToPath(import.meta.url)) {
+if (isMainModule(import.meta.url, process.argv[1])) {
   const siteDir = resolve(process.argv[2] ?? join(ROOT, 'site'));
   const problems = checkSite(siteDir, knownCommands());
   if (problems.length) {

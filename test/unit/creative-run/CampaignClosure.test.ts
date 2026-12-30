@@ -279,8 +279,6 @@ describe('CampaignClosureLedger', () => {
       const restarted = new DurableCampaignClosureEvidenceRegistry(
         fixture.persistence, fixture.envelopeAuthority, fixture.captureAuthority,
       );
-      await expect(restarted.resolveLearningAuthorizationExecution(fixture.id, first, scope.now))
-        .rejects.toThrow('CAMPAIGN_LEARNING_EXECUTION_ARM_REQUIRED');
       await expect(restarted.resolveLearningAuthorizationExecution(fixture.id, first, 'treatment', scope.now))
         .resolves.toMatchObject({ id: fixture.id });
       await expect(restarted.commitLearningAuthorizationExecution(fixture.id, first, scope.now))
@@ -349,5 +347,96 @@ describe('CampaignClosureLedger', () => {
     } finally {
       rmSync(directory, { recursive: true, force: true });
     }
+  });
+
+  it('rejects owner evidence replay conflicts by full normalized body digest and rejects mismatched release decision', async () => {
+    const persistence = new MemoryPersistence();
+    const keys = generateKeyPairSync('ed25519');
+    const privateKeyPem = keys.privateKey.export({ format: 'pem', type: 'pkcs8' }).toString();
+    const envelopeAuthority = createEnvelopeAuthority({ keyId: 'owner-check-env', privateKeyPem });
+    const captureAuthority = createCaptureAuthority({ keyId: 'owner-check-cap', privateKeyPem });
+    const claimSpy: string[] = [];
+    const trackedPersistence: CampaignClosurePersistence = {
+      read: (k) => persistence.read(k),
+      write: (k, d) => persistence.write(k, d),
+      claim: async (k, op) => {
+        claimSpy.push(k);
+        return persistence.claim(k, op);
+      },
+    };
+    const registry = new DurableCampaignClosureEvidenceRegistry(
+      trackedPersistence,
+      envelopeAuthority,
+      captureAuthority,
+    ) as unknown as {
+      putIfAbsent: (kind: 'owner', id: string, value: Record<string, unknown>) => Promise<unknown>;
+      assertResolvedOwnerDecision: (value: Record<string, unknown>) => void;
+    };
+
+    const baseUnsigned = {
+      id: 'owner-replay-1',
+      binding,
+      briefId: 'brief-a',
+      preference: 'treatment-preferred',
+      release: 'release-worthy',
+    };
+    const first = { ...baseUnsigned, signatureBase64: envelopeAuthority.signReview(baseUnsigned), evidenceDigest: digest(baseUnsigned) };
+    await registry.putIfAbsent('owner', 'owner-replay-1', first);
+    expect(claimSpy).toEqual(['campaign-closure:evidence:owner:owner-replay-1']);
+
+    // Same (id, binding, briefId), different release decision -> must throw inside claim().
+    const conflictingUnsigned = { ...baseUnsigned, release: 'not-release-worthy' };
+    const conflicting = { ...conflictingUnsigned, signatureBase64: envelopeAuthority.signReview(conflictingUnsigned), evidenceDigest: digest(conflictingUnsigned) };
+    await expect(registry.putIfAbsent('owner', 'owner-replay-1', conflicting))
+      .rejects.toThrow('CAMPAIGN_CLOSURE_EVIDENCE_IMMUTABLE');
+    expect(claimSpy).toHaveLength(2);
+
+    // Tampered evidenceDigest or invalid signature on stored replay must fail closed.
+    const tamperedDigest = { ...first, evidenceDigest: '0'.repeat(64) };
+    persistence.records.set('campaign-closure:evidence:owner:owner-replay-1', JSON.stringify(tamperedDigest));
+    await expect(registry.putIfAbsent('owner', 'owner-replay-1', first))
+      .rejects.toThrow('CAMPAIGN_CLOSURE_EVIDENCE_IMMUTABLE');
+
+    const tamperedSig = { ...first, signatureBase64: 'invalid-signature' };
+    persistence.records.set('campaign-closure:evidence:owner:owner-replay-1', JSON.stringify(tamperedSig));
+    await expect(registry.putIfAbsent('owner', 'owner-replay-1', first))
+      .rejects.toThrow('CAMPAIGN_CLOSURE_EVIDENCE_IMMUTABLE');
+
+    // Replay of an incomplete owner payload must fail assertResolvedOwnerDecision.
+    persistence.records.set('campaign-closure:evidence:owner:owner-replay-1', JSON.stringify(first));
+    await expect(registry.putIfAbsent('owner', 'owner-replay-1', first))
+      .rejects.toThrow();
+
+    // Public sealOwnerDecision rejects unbranded/forged checkpoints before persisting.
+    const publicRegistry = new DurableCampaignClosureEvidenceRegistry(
+      trackedPersistence,
+      envelopeAuthority,
+      captureAuthority,
+    );
+    await expect(publicRegistry.sealOwnerDecision({
+      id: 'owner-public-invalid',
+      binding,
+      briefId: 'brief-a',
+      checkpoint: {} as never,
+      originalOwnerReview: {} as never,
+    })).rejects.toThrow();
+
+    // assertResolvedOwnerDecision must reject release !== releaseReceipt.decision.
+    expect(() => registry.assertResolvedOwnerDecision({
+      binding,
+      briefId: 'brief-a',
+      sourceBlindPacketDigest: 'd'.repeat(64),
+      baselineArtifactDigest: '1'.repeat(64),
+      comparisonBaselineArtifactDigest: '2'.repeat(64),
+      treatmentArtifactDigest: '3'.repeat(64),
+      preference: 'treatment-preferred',
+      release: 'release-worthy',
+      comparisonPacket: { packetDigest: '4'.repeat(64), candidates: [] },
+      originalQualityPacket: { briefId: 'brief-a', candidates: [], ownerDecisions: { preference: null, releaseWorthiness: null } },
+      originalQualityEnvelope: { campaignRunId: binding.campaignRunId, manifestDigest: binding.manifestDigest, briefId: 'brief-a' },
+      comparisonEnvelope: { campaignRunId: binding.campaignRunId, manifestDigest: binding.manifestDigest, briefId: 'brief-a' },
+      preferenceReceipt: { packetDigest: '4'.repeat(64), owner: { id: 'o', assertionDigest: 'a'.repeat(64) }, authorityRegistryId: 'r', applicationBoundary: 'b', candidates: [] },
+      releaseReceipt: { packetDigest: '4'.repeat(64), owner: { id: 'o', assertionDigest: 'a'.repeat(64) }, authorityRegistryId: 'r', applicationBoundary: 'b', artifactDigest: '3'.repeat(64), decision: 'not-release-worthy' },
+    })).toThrow('CAMPAIGN_CLOSURE_OWNER_EVIDENCE_INVALID');
   });
 });

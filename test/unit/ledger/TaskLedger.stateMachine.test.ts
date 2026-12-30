@@ -22,7 +22,7 @@ import { pick, runModel } from '../../helpers/stateMachineModel.js';
 
 const EXPECTED_TABLE: Record<TaskStatus, TaskStatus[]> = {
   pending: ['in-progress', 'completed', 'failed', 'skipped'],
-  'in-progress': ['completed', 'failed', 'skipped'],
+  'in-progress': ['pending', 'completed', 'failed', 'skipped'],
   failed: ['completed'],
   completed: [],
   skipped: [],
@@ -172,6 +172,26 @@ describe('TaskLedger state machine', () => {
     expect(ledger.listTasks({ status: 'in-progress' }).map(t => t.id)).toContain('OLD-1');
     ledger.updateTaskStatus('OLD-1', 'failed');
     expect(ledger.loadTask('OLD-1')!.status).toBe('failed');
+  });
+
+  it('returns a stale in-progress task to pending and keeps the attempt count', () => {
+    const id = newTask();
+    ledger.recordAttempt({
+      id: 'old-attempt',
+      taskId: id,
+      prompt: 'p',
+      runId: 'r',
+      startedAt: '2026-01-01T00:00:00.000Z',
+      completedAt: '2026-01-01T00:01:00.000Z',
+      duration: 1,
+      iterations: 1,
+      completed: false,
+      reason: 'worker died',
+      finalScore: 0,
+      artifactRef: null,
+    });
+    expect(ledger.listTasks({ status: 'pending' }).map(t => t.id)).toContain(id);
+    expect(ledger.loadTask(id)).toMatchObject({ status: 'pending', attemptCount: 1 });
   });
 
   it('model: random status moves match the transition table', () => {

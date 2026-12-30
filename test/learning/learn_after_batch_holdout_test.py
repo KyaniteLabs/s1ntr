@@ -9,8 +9,13 @@ SCRIPT = os.environ.get("LEARN_SCRIPT") or os.path.join(os.path.dirname(__file__
 PROOF_EXPORT = """// This stub supports --training-filter and returns only fixture-approved runs.
 const output = argv.indexOf('--accepted-sources-out');
 if (output !== -1) {
+  const realArgv = argv.map(a => { try { return fs.realpathSync(a); } catch { return a; } });
   const trusted = JSON.parse(fs.readFileSync(process.env.STUB_PROOFS, 'utf8'));
-  fs.writeFileSync(argv[output + 1], JSON.stringify(trusted.filter(proof => argv.includes(proof.run_dir))));
+  fs.writeFileSync(argv[output + 1], JSON.stringify(trusted.filter(proof => {
+    let realDir = proof.run_dir;
+    try { realDir = fs.realpathSync(proof.run_dir); } catch {}
+    return realArgv.includes(realDir);
+  })));
 }
 """
 STUB = """#!/usr/bin/env node
@@ -24,6 +29,7 @@ process.exit(0);
 
 
 def world(tmp, pieces, renderer="ab" * 32):
+    tmp = os.path.realpath(tmp)
     home = os.path.join(tmp, "home"); base = os.path.join(home, "s1ntr-art"); repo = os.path.join(tmp, "repo")
     os.makedirs(os.path.join(repo, "bin")); open(os.path.join(repo, "bin", "sinter"), "w").write(STUB)
     shas = {}

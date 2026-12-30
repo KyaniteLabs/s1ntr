@@ -4,7 +4,7 @@
  * silent where they are the expected first-run state.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, chmodSync, rmSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, readdirSync, existsSync, chmodSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { Logger } from '../../src/utils/Logger.js';
@@ -65,19 +65,19 @@ describe('silent-catch fixes (wave 3)', () => {
       expect(msgs()).toContain('conductor plan record write failed (adherence check will not run; prompt still ships):');
     });
 
-    it('warns when a torn conductor.state is ignored (kill switch not honoured)', () => {
+    it('fails closed when conductor.state is torn', () => {
       mkdirSync(gameDir(), { recursive: true });
       writeFileSync(join(gameDir(), 'conductor.state'), '{torn');
       new PromptOrgan(dir, CONDUCTOR_SEED).next();
-      expect(msgs()).toContain('conductor.state unreadable (kill switch ignored, lane defaults on):');
+      expect(msgs()).toContain('conductor.state unreadable/corrupt (failing closed, lane disabled):');
     });
 
-    it('warns when a torn daily counter resets the budget', () => {
+    it('quarantines a torn daily counter instead of silently resetting', () => {
       mkdirSync(gameDir(), { recursive: true });
       writeFileSync(join(gameDir(), 'conductor-count.json'), '{torn');
       new PromptOrgan(dir, CONDUCTOR_SEED).next();
-      expect(msgs()).toContain('conductor-count.json unreadable (daily budget treated as fresh):');
-      expect(msgs()).toContain('conductor-count.json unreadable (count restarts at 0):');
+      expect(msgs().some((m) => m.startsWith('Quarantined corrupt JSON state ') && m.includes('conductor-count.json'))).toBe(true);
+      expect(readdirSync(gameDir()).filter((f) => f.startsWith('conductor-count.json.corrupt-'))).toHaveLength(1);
     });
 
     it('warns when a torn combination frontier falls back to priors', () => {
@@ -117,7 +117,9 @@ describe('silent-catch fixes (wave 3)', () => {
       writeFileSync(file, '{torn');
       const persona = getMachinePersona(dir);
       expect(typeof persona?.id).toBe('string');
-      expect(msgs()).toEqual([`active-persona.json unreadable (reassigning persona): ${file}:`]);
+      expect(msgs()).toHaveLength(1);
+      expect(msgs()[0]).toContain('Quarantined corrupt JSON state ');
+      expect(msgs()[0]).toContain('active-persona.json.corrupt-');
     });
 
     it('is silent on first run', () => {
@@ -133,7 +135,9 @@ describe('silent-catch fixes (wave 3)', () => {
       writeFileSync(file, '{torn');
       const book = loadOrCreate(dir);
       expect(book.schema).toBe('sinter.recipes/0.1');
-      expect(msgs()).toEqual([`recipes.json unreadable (reseeding, learned recipes lost): ${file}:`]);
+      expect(msgs()).toHaveLength(1);
+      expect(msgs()[0]).toContain('Quarantined corrupt JSON state ');
+      expect(msgs()[0]).toContain('recipes.json.corrupt-');
     });
 
     it('reseeds silently when the file is absent (ENOENT)', () => {

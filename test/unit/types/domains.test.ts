@@ -18,22 +18,27 @@ describe('normalizeDomain', () => {
     expect(normalizeDomain('textgen')).toBe(Domain.TEXTGEN);
   });
 
-  it('resolves custom, and its deprecated meta alias, to the CUSTOM catch-all domain', () => {
-    expect(normalizeDomain('custom')).toBe(Domain.CUSTOM);
-    expect(normalizeDomain('meta')).toBe(Domain.CUSTOM);
-    expect(normalizeDomain('META')).toBe(Domain.CUSTOM);
-    expect(Domain.CUSTOM).toBe('custom');
+  it('resolves freeform, and its deprecated custom/meta aliases, to the FREEFORM catch-all domain', () => {
+    expect(normalizeDomain('freeform')).toBe(Domain.FREEFORM);
+    expect(normalizeDomain('custom')).toBe(Domain.FREEFORM);
+    expect(normalizeDomain('meta')).toBe(Domain.FREEFORM);
+    expect(normalizeDomain('META')).toBe(Domain.FREEFORM);
+    expect(normalizeDomain('invented')).toBe(Domain.FREEFORM);
+    expect(Domain.FREEFORM).toBe('freeform');
+    expect(Domain.CUSTOM).toBe('freeform');
   });
 
-  it('canonicalDomainId maps deprecated meta to custom, notifies once, and leaves other ids alone', () => {
+  it('canonicalDomainId maps deprecated meta/custom to freeform, notifies once each, and leaves other ids alone', () => {
     const seen: Array<[string, string]> = [];
-    expect(canonicalDomainId('meta', (from, to) => seen.push([from, to]))).toBe('custom');
-    expect(canonicalDomainId(' Meta ')).toBe('custom');
-    expect(seen).toEqual([['meta', 'custom']]);
-    expect(canonicalDomainId('custom', () => seen.push(['x', 'x']))).toBe('custom');
+    expect(canonicalDomainId('meta', (from, to) => seen.push([from, to]))).toBe('freeform');
+    expect(canonicalDomainId(' Meta ')).toBe('freeform');
+    expect(canonicalDomainId('custom', (from, to) => seen.push([from, to]))).toBe('freeform');
+    expect(seen).toEqual([['meta', 'freeform'], ['custom', 'freeform']]);
+    expect(canonicalDomainId('freeform', () => seen.push(['x', 'x']))).toBe('freeform');
+    expect(canonicalDomainId('invented', () => seen.push(['y', 'y']))).toBe('freeform');
     expect(canonicalDomainId('p5')).toBe('p5');
     expect(canonicalDomainId('')).toBe('');
-    expect(seen).toHaveLength(1);
+    expect(seen).toHaveLength(2);
   });
 
   it('resolves blender and its bpy synonym to the BLENDER domain', () => {
@@ -48,6 +53,8 @@ describe('normalizeDomain', () => {
 
   it('returns UNKNOWN for unrecognized labels instead of lying', () => {
     expect(normalizeDomain('not-a-domain')).toBe(Domain.UNKNOWN);
+    expect(normalizeDomain('constructor')).toBe(Domain.UNKNOWN);
+    expect(normalizeDomain('toString')).toBe(Domain.UNKNOWN);
     expect(normalizeDomain('')).toBe(Domain.UNKNOWN);
     expect(normalizeDomain(undefined)).toBe(Domain.UNKNOWN);
     expect(normalizeDomain(null)).toBe(Domain.UNKNOWN);

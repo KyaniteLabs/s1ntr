@@ -40,7 +40,7 @@ describe('Studio read auth with a token set', () => {
   }, 60000);
 
   it('refuses anonymous reads of config, gallery, progress and preview', async () => {
-    for (const p of ['/api/config', '/api/gallery', '/progress', '/preview?version=1']) {
+    for (const p of ['/api/config', '/api/gallery', '/progress', '/progress/', '/preview?version=1', '/PREVIEW/?version=1']) {
       const res = await realFetch(url(p));
       await res.body?.cancel();
       expect([p, res.status]).toEqual([p, 401]);

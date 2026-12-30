@@ -86,6 +86,21 @@ module.exports = {
         'no-control-regex': 'off',
       },
     },
+    {
+      // Intentional CLI stdout/stderr entrypoints and console-pinned teaching/smoke diagnostics.
+      files: [
+        'src/cli/ExistingArtDigestCli.ts',
+        'src/cli/HillClimbCli.ts',
+        'src/cli/LiminalProductionGenerate.ts',
+        'src/conversation/commands/chatReflect.ts',
+        'src/generators/DomainTeaching.ts',
+        'src/generators/GeneratorHarnessTools.ts',
+        'src/runtime-core/LiminalProductionEffects.ts',
+      ],
+      rules: {
+        'no-console': 'off',
+      },
+    },
   ],
   ignorePatterns: ['dist/', 'node_modules/', '/gallery/', 'gui/', 'docs/', '*.cjs', 'src/**/archive/'],
 };

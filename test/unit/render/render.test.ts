@@ -18,11 +18,15 @@ vi.mock('../../../src/utils/validation.js', () => ({
   validateString: vi.fn((_val: string, _label: string) => {}),
 }));
 
-vi.mock('../../../src/utils/htmlWrapper.js', () => ({
-  HTMLWrapper: {
-    wrap: vi.fn((code: string) => `<html><body><canvas></canvas><script>${code}</script></body></html>`),
-  },
-}));
+vi.mock('../../../src/utils/htmlWrapper.js', async () => {
+  const { injectIntoHtmlHead } = await import('../../../src/core/validators/types.js');
+  return {
+    HTMLWrapper: {
+      wrap: vi.fn((code: string) => `<html><body><canvas></canvas><script>${code}</script></body></html>`),
+      injectIntoHead: vi.fn((html: string, snippet: string, position: 'start' | 'end' = 'start') => injectIntoHtmlHead(html, snippet, position)),
+    },
+  };
+});
 
 vi.mock('../../../src/export/VideoExporter.js', () => ({
   VideoExporter: class {
@@ -52,11 +56,12 @@ vi.mock('playwright', () => ({
   },
 }));
 
-vi.mock('puppeteer', () => ({
-  default: {
+vi.mock('playwright', () => ({
+  chromium: {
     launch: vi.fn(async () => ({
       newPage: vi.fn(async () => ({
-        setViewport: vi.fn(async () => {}),
+        setViewportSize: vi.fn(async () => {}),
+        route: vi.fn(async () => {}),
         setContent: vi.fn(async () => {}),
         waitForSelector: vi.fn(async () => {}),
         $: vi.fn(async () => ({
@@ -654,9 +659,10 @@ describe('HeadlessRenderer', () => {
       stabilizationTime: 750,
     });
 
-    expect(result.success).toBe(true);
+    expect(result.success).toBe(false);
     expect(fakePage.setContent.mock.calls[0]?.[0]).toContain(')(33075);</script>');
     expect(result.audio?.success).toBe(false);
+    expect(result.error).toBe('No audio captured during render window');
     expect(result.logs).toContain('[warn] No audio captured during render window');
     expect(result.errors).toContain('No audio captured during render window');
   });
@@ -874,7 +880,7 @@ describe('RenderAndScorePipeline', () => {
     expect(result.warnings).toEqual(['Canvas not found or timed out for three render']);
   });
 
-  it('propagates non-fatal scoring failures to pipeline callers', async () => {
+  it('fails the pipeline when the visual scorer throws instead of reporting a measured 0', async () => {
     const pipeline = new RenderAndScorePipeline({
       scoreVisual: true,
       scoreAudio: false,
@@ -900,7 +906,10 @@ describe('RenderAndScorePipeline', () => {
 
     const result = await pipeline.process('function setup(){createCanvas(10,10)}', 'p5');
 
-    expect(result.success).toBe(true);
+    // A crashed scorer is a failed measurement, never a measured 0 that the loop blends at weight 0.4.
+    expect(result.success).toBe(false);
+    expect(result.score).toBe(0);
+    expect(result.error).toBe('SCORING_FAILED: Visual scoring failed: sharp decode failed');
     expect(result.warnings).toEqual(['Visual scoring failed: sharp decode failed']);
   });
 
@@ -926,8 +935,49 @@ describe('RenderAndScorePipeline', () => {
 
     const result = await pipeline.process('function setup(){createCanvas(10,10)}', 'p5');
 
-    expect(result.success).toBe(true);
+    // No screenshot means no visual measurement: skipped scoring is not a measured 0 either.
+    expect(result.success).toBe(false);
+    expect(result.error).toBe('SCORING_FAILED: Visual scoring skipped: Screenshot failed: target page closed');
     expect(result.warnings).toEqual(['Visual scoring skipped: Screenshot failed: target page closed']);
+  });
+
+  it('fails the result when the scorer reports a crash instead of a measured 0', async () => {
+    const pipeline = new RenderAndScorePipeline({
+      scoreVisual: true,
+      scoreAudio: false,
+    }) as RenderAndScorePipeline & {
+      renderer: { render: (code: string, options?: unknown) => Promise<unknown> };
+      visualScorer: { score: (buffer: Buffer) => Promise<unknown> };
+    };
+
+    pipeline.renderer = {
+      render: vi.fn().mockResolvedValue({
+        success: true,
+        logs: [],
+        errors: [],
+        screenshot: {
+          success: true,
+          buffer: Buffer.from([1, 2, 3]),
+        },
+      }),
+    };
+    pipeline.visualScorer = {
+      score: vi.fn().mockResolvedValue({
+        score: 0,
+        colorVariety: 0,
+        edgeComplexity: 0,
+        composition: 0,
+        contrast: 0,
+        metrics: { uniqueColors: 0, edgeDensity: 0, brightnessMean: 0, brightnessStd: 0 },
+        warnings: ['Visual scoring failed: sharp decode failed'],
+        failed: true,
+      }),
+    };
+
+    const result = await pipeline.process('function setup(){createCanvas(10,10)}', 'p5');
+
+    expect(result.success).toBe(false);
+    expect(result.error).toBe('SCORING_FAILED: Visual scoring failed: sharp decode failed');
   });
 
   it('propagates scorer-provided warnings to pipeline callers', async () => {

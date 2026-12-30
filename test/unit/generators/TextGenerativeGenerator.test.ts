@@ -350,6 +350,12 @@ describe('TextGenerativeGenerator', () => {
       expect(result.valid).toBe(true);
     });
 
+    it('accepts poetic arrow glyphs (=>) and declarative poetic lines without JS syntax', () => {
+      const gen = new TextGenerativeGenerator();
+      const result = (gen as any).validateOutput('water => mist\n  mist => cloud\n    let stillness = rain');
+      expect(result.valid).toBe(true);
+    });
+
     it('rejects executable loop statements', () => {
       const gen = new TextGenerativeGenerator();
       const result = (gen as any).validateOutput('while (true) {\n  console.log(\"loop\");\n}');

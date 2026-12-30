@@ -1,7 +1,6 @@
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { auditWave7Artifacts } from '../../src/runtime-core/Wave7LeakAudit.js';
-
 const outputIndex = process.argv.indexOf('--output');
 const output = outputIndex >= 0 ? process.argv[outputIndex + 1] : undefined;
 const targets = process.argv.slice(2).filter((value, index, all) => value !== '--output' && all[index - 1] !== '--output');

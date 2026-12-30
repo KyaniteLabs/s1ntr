@@ -39,6 +39,17 @@ describe('smokeFrameProblem luminance', () => {
     expect(problem).toMatch(/too dark/);
     expect(problem).toMatch(/40%/);
   });
+  it('sends a lateScreenshot-only crushed-dark frame to the repair turn when early screenshot is missing or failed', async () => {
+    const darkLate = await darkFrame(9);
+    const problemMissing = await smokeFrameProblem('glsl', { screenshot: undefined, lateScreenshot: darkLate });
+    expect(problemMissing).toMatch(/too dark/);
+    expect(problemMissing).toMatch(/40%/);
+
+    const failedEarly = { buffer: Buffer.alloc(0), width: 0, height: 0, success: false };
+    const problemFailed = await smokeFrameProblem('glsl', { screenshot: failedEarly, lateScreenshot: darkLate });
+    expect(problemFailed).toMatch(/too dark/);
+    expect(problemFailed).toMatch(/40%/);
+  });
   it('leaves a lit moving frame alone', async () => {
     expect(await smokeFrameProblem('html', { screenshot: await frame(91), lateScreenshot: await frame(37) })).toBeNull();
   });
@@ -58,6 +69,12 @@ describe('luminanceProblem', () => {
   });
   it('gives washout its own fix', () => {
     expect(luminanceProblem({ meanLuminance: 0.9, brightFraction: 1, darkFraction: 0, verdict: 'washout' })).toMatch(/washed out/);
+  });
+  it('gives low-contrast muddy midtones explicit repair advice', () => {
+    const problem = luminanceProblem({ meanLuminance: 0.45, brightFraction: 0.006, darkFraction: 0.01, verdict: 'low-contrast' });
+    expect(problem).toMatch(/low contrast/);
+    expect(problem).toMatch(/muddy midtones/);
+    expect(problem).toMatch(/40%/);
   });
 });
 

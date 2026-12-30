@@ -1,39 +1,24 @@
-/**
- * P5GeneratorV2 - Tier-based p5.js generation
- * 
- * Uses ModelTier detection to adapt prompt style based on capability
- */
-
 import { TierBasedGenerator, type TierBasedGeneratorOptions } from '../TierBasedGenerator.js';
 import { P5Validator } from '../../core/validators/P5Validator.js';
+import { blankJsCommentsAndStrings } from '../../core/validators/types.js';
 import { Logger } from '../../utils/Logger.js';
 import { VENDOR_ASSETS } from '../../utils/vendorAssets.js';
 import { answerCode, fencedBlocks, splitThinking } from '../../llm/ModelOutput.js';
 import { scriptSafe } from '../../utils/scriptEmbed.js';
-
 export type P5GeneratorV2Options = TierBasedGeneratorOptions;
-
 const P5_VISIBILITY_RULES = [
   'Generate raw runnable p5.js JavaScript only; no markdown, prose, HTML shell, or code fences.',
-  'For screenshot proof, keep the frame balanced: include visible dark/mid-tone regions plus bright accents, never a mostly white, pale-gray, or fogged canvas.',
+  'Both light and dark grounds are valid; place the subject at the opposite value end; neither is the default.',
   'Full-canvas composition required: distribute subject mass across the frame; do not leave most of the canvas empty with a sparse corner cluster.',
   'Particle/point fields: use enough elements (≥120), size upper bound ≥12px, high subject alpha on dark grounds, and soft glow/halos (larger low-alpha ellipse under bright cores). Dim low-alpha dots on near-black are a failure.',
   'If you use glow, keep strokeWeight bounded (usually 1-16px, at most 24px). Do not set strokeWeight from a radius/diameter variable or canvas size such as r * 0.8, gradR * 0.9, width * 0.5, or height * 0.5.',
   'Do not cover most of the canvas with near-white fills or oversized translucent strokes; make the subject readable against its ground.',
 ];
-
 export class P5GeneratorV2 extends TierBasedGenerator {
-  constructor(llmOrConfig?: ConstructorParameters<typeof TierBasedGenerator>[1]) {
-    super('p5', llmOrConfig);
-  }
-
+  constructor(llmOrConfig?: ConstructorParameters<typeof TierBasedGenerator>[1]) { super('p5', llmOrConfig); }
   async generate(prompt: string, options?: P5GeneratorV2Options): Promise<string> {
-    // Check if prompt suggests sound for additional context
     const needsSound = this.promptSuggestsSound(prompt.toLowerCase());
-    if (needsSound) {
-      Logger.info('P5GeneratorV2', 'Sound detected in prompt, will include audio guidance');
-    }
-    
+    if (needsSound) { Logger.info('P5GeneratorV2', 'Sound detected in prompt, will include audio guidance'); }
     const p5Prompt = [
       ...P5_VISIBILITY_RULES,
       '',
@@ -42,57 +27,25 @@ export class P5GeneratorV2 extends TierBasedGenerator {
     const code = await super.generate(p5Prompt, options);
     return this.sanitizeP5Code(code);
   }
-
-  /**
-   * P5-specific validation
-   */
   protected validateOutput(code: string): { valid: boolean; error?: string } {
     code = this.sanitizeP5Code(code);
-    // Check for required p5 functions
-    const hasSetup = code.includes('function setup()') || code.includes('setup()');
-    // Note: draw() is optional for static sketches
-    
-    // p5 code should have at least setup
-    if (!hasSetup) {
-      return {
-        valid: false,
-        error: 'Generated code missing required setup() function',
-      };
-    }
-
-    if (/\{[\s\n]*(?:\.\.\.|\u2026)[\s\n]*\}/.test(code) || /(?:\.\.\.|\u2026)\s*(?:\/\/|$)/m.test(code)) {
-      return {
-        valid: false,
-        error: 'Generated code contains placeholder ellipses; return complete executable p5.js',
-      };
-    }
-
-    // Check for createCanvas (usually required)
-    if (!code.includes('createCanvas')) {
-      Logger.warn('P5GeneratorV2', 'Code may be missing createCanvas()');
-    }
-
+    const blanked = blankJsCommentsAndStrings(code);
+    const hasSetup = blanked.includes('function setup()') || blanked.includes('setup()')
+      || /\b(?:const|let|var)\s+setup\s*=\s*(?:async\s*)?\(/.test(blanked)
+      || /\bsetup\s*=\s*(?:async\s*)?function\b/.test(blanked);
+    if (!hasSetup) { return { valid: false, error: 'Generated code missing required setup() function', }; }
+    if (/\{[\s\n]*(?:\.\.\.|\u2026)[\s\n]*\}/.test(blanked) || /(?:\.\.\.|\u2026)\s*(?:\/\/|$)/m.test(code)) { return { valid: false, error: 'Generated code contains placeholder ellipses; return complete executable p5.js', }; }
+    if (!blanked.includes('createCanvas')) { Logger.warn('P5GeneratorV2', 'Code may be missing createCanvas()'); }
     const validation = P5Validator.validate(code);
-    if (!validation.valid) {
-      return { valid: false, error: validation.errors.join('; ') };
-    }
-
-    const renderReliabilityIssue = this.findStaticRenderReliabilityIssue(code);
-    if (renderReliabilityIssue) {
-      return { valid: false, error: renderReliabilityIssue };
-    }
-
+    if (!validation.valid) { return { valid: false, error: validation.errors.join('; ') }; }
+    const renderReliabilityIssue = this.findStaticRenderReliabilityIssue(blanked);
+    if (renderReliabilityIssue) { return { valid: false, error: renderReliabilityIssue }; }
     return { valid: true };
   }
-
-  /**
-   * Check if prompt suggests sound/audio needs
-   */
   private promptSuggestsSound(lowerPrompt: string): boolean {
     const soundKeywords = ['sound', 'audio', 'music', 'beep', 'tone'];
     return soundKeywords.some((kw) => lowerPrompt.includes(kw));
   }
-
   private findStaticRenderReliabilityIssue(code: string): string | undefined {
     const withoutComments = code.replace(/\/\/.*$/gm, '').replace(/\/\*[\s\S]*?\*\//g, '');
     const oversizedGlow = this.findRadiusScaledStrokeWeight(withoutComments);
@@ -101,14 +54,12 @@ export class P5GeneratorV2 extends TierBasedGenerator {
     }
     return undefined;
   }
-
   private findRadiusScaledStrokeWeight(code: string): string | undefined {
     const scaledStroke = /\bstrokeWeight\s*\(\s*([A-Za-z_$][\w$]*)\s*\*\s*(0?\.\d+|[1-9]\d*(?:\.\d+)?)\s*\)/g;
     for (const match of code.matchAll(scaledStroke)) {
       const variableName = match[1];
       const scale = Number(match[2]);
       if (!Number.isFinite(scale) || scale < 0.5) continue;
-
       const escaped = this.escapeRegExp(variableName);
       const radiusScaledEllipse = new RegExp(
         `\\bellipse\\s*\\([^)]*\\b${escaped}\\s*\\*\\s*(?:1(?:\\.\\d+)?|[2-9]\\d*(?:\\.\\d+)?)`,
@@ -120,24 +71,30 @@ export class P5GeneratorV2 extends TierBasedGenerator {
     }
     return undefined;
   }
-
   private escapeRegExp(value: string): string {
     return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   }
-
   private sanitizeP5Code(code: string): string {
     const { answer } = splitThinking(code);
     const sketch = fencedBlocks(answer).find((block) => /function\s+setup\s*\(/.test(block.body));
     let clean = sketch ? sketch.body : answer;
-
     clean = clean.replace(/(=\s*)#([0-9a-fA-F]{3,8})\b/g, "$1'#$2'");
     const setupColorAssignments: string[] = [];
+    const braceDepthAt = (src: string, index: number): number => {
+      let d = 0;
+      for (let i = 0; i < index; i += 1) {
+        if (src[i] === '{') d += 1;
+        else if (src[i] === '}') d = Math.max(0, d - 1);
+      }
+      return d;
+    };
     clean = clean.replace(
       /\b(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*color\(([^;]+)\);/g,
-      (_match, name: string, args: string) => {
+      (match, name: string, args: string, offset: number) => {
+        if (braceDepthAt(clean, offset) !== 0) return match;
         setupColorAssignments.push(`${name} = color(${args});`);
         return `let ${name};`;
-      }
+      },
     );
     if (setupColorAssignments.length > 0) {
       clean = clean.replace(
@@ -147,18 +104,9 @@ export class P5GeneratorV2 extends TierBasedGenerator {
     }
     return clean;
   }
-
-  /**
-   * Wrap p5.js sketch for gallery iframe display.
-   * Injects p5.js CDN and creates a self-contained sketch harness.
-   */
   wrapForGallery(code: string): string {
     const cleaned = answerCode(code, ['html', 'javascript', 'js']).trim();
-
-    if (/<!DOCTYPE\s+html/i.test(cleaned) || /<html\b/i.test(cleaned)) {
-      return cleaned;
-    }
-
+    if (/<!DOCTYPE\s+html/i.test(cleaned) || /<html\b/i.test(cleaned)) { return cleaned; }
     return `<!DOCTYPE html>
 <html>
 <head>

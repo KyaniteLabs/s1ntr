@@ -153,9 +153,11 @@ describe("HTMLWrapper", () => {
 			}
 		});
 
-		it("injects PostHog with memory persistence and opens CSP for its origin only when analytics is on", () => {
+		it("injects PostHog with memory persistence and opens CSP for its origin only when opted in and analytics is on", () => {
 			const origKey = process.env.LIMINAL_POSTHOG_KEY;
 			const origHost = process.env.LIMINAL_POSTHOG_HOST;
+			const origOptIn = process.env.SINTER_TELEMETRY_OPT_IN;
+			process.env.SINTER_TELEMETRY_OPT_IN = "1";
 			process.env.LIMINAL_POSTHOG_KEY = "phc_testkey_inject";
 			process.env.LIMINAL_POSTHOG_HOST = "https://ph.example.test/ingest";
 			try {
@@ -170,12 +172,39 @@ describe("HTMLWrapper", () => {
 				else process.env.LIMINAL_POSTHOG_KEY = origKey;
 				if (origHost === undefined) delete process.env.LIMINAL_POSTHOG_HOST;
 				else process.env.LIMINAL_POSTHOG_HOST = origHost;
+				if (origOptIn === undefined) delete process.env.SINTER_TELEMETRY_OPT_IN;
+				else process.env.SINTER_TELEMETRY_OPT_IN = origOptIn;
+			}
+		});
+
+		it("does not inject PostHog when analytics is on but telemetry is not opted in", () => {
+			const origKey = process.env.LIMINAL_POSTHOG_KEY;
+			const origHost = process.env.LIMINAL_POSTHOG_HOST;
+			const origOptIn = process.env.SINTER_TELEMETRY_OPT_IN;
+			process.env.LIMINAL_POSTHOG_KEY = "phc_testkey_no_optin";
+			process.env.LIMINAL_POSTHOG_HOST = "https://ph.example.test/ingest";
+			delete process.env.SINTER_TELEMETRY_OPT_IN;
+			delete process.env.LIMINAL_TELEMETRY_OPT_IN;
+			try {
+				const result = HTMLWrapper.wrap("function setup() {}", { analytics: true });
+				expect(result).not.toContain("posthog");
+			} finally {
+				if (origKey === undefined) delete process.env.LIMINAL_POSTHOG_KEY;
+				else process.env.LIMINAL_POSTHOG_KEY = origKey;
+				if (origHost === undefined) delete process.env.LIMINAL_POSTHOG_HOST;
+				else process.env.LIMINAL_POSTHOG_HOST = origHost;
+				if (origOptIn === undefined) delete process.env.SINTER_TELEMETRY_OPT_IN;
+				else process.env.SINTER_TELEMETRY_OPT_IN = origOptIn;
 			}
 		});
 
 		it("escapes a hostile key so it cannot close the script tag", () => {
 			const origKey = process.env.LIMINAL_POSTHOG_KEY;
+			const origHost = process.env.LIMINAL_POSTHOG_HOST;
+			const origOptIn = process.env.SINTER_TELEMETRY_OPT_IN;
+			process.env.SINTER_TELEMETRY_OPT_IN = "1";
 			process.env.LIMINAL_POSTHOG_KEY = "x\"</script><script>alert(1)</script>";
+			process.env.LIMINAL_POSTHOG_HOST = "https://ph.example.test";
 			try {
 				const result = HTMLWrapper.wrap("function setup() {}", { analytics: true });
 				expect(result).not.toContain("<script>alert(1)");
@@ -183,6 +212,10 @@ describe("HTMLWrapper", () => {
 			} finally {
 				if (origKey === undefined) delete process.env.LIMINAL_POSTHOG_KEY;
 				else process.env.LIMINAL_POSTHOG_KEY = origKey;
+				if (origHost === undefined) delete process.env.LIMINAL_POSTHOG_HOST;
+				else process.env.LIMINAL_POSTHOG_HOST = origHost;
+				if (origOptIn === undefined) delete process.env.SINTER_TELEMETRY_OPT_IN;
+				else process.env.SINTER_TELEMETRY_OPT_IN = origOptIn;
 			}
 		});
 
@@ -263,7 +296,7 @@ describe("HTMLWrapper", () => {
 
 		it("still gives model-emitted HyperFrames HTML its first shell", () => {
 			const wrapped = HTMLWrapper.wrap(hyperframes, { title: "Liminal Artwork" });
-			expect(wrapped).toContain("<main data-hyperframes-preview-shell>");
+			expect(wrapped).toMatch(/<main data-hyperframes-preview-shell(?:\s|>)/);
 			expect(wrapped).toContain("<h1>Liminal Artwork</h1>");
 		});
 

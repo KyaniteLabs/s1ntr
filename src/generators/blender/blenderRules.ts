@@ -1,15 +1,12 @@
-/**
- * Blender scene-script rules, shared by the legacy BlenderGenerator and the
- * governed production path. A leaf module on purpose: the governed path must
- * not load TierBasedGenerator (production authority registry, #1628).
- */
 export const BLENDER_RULES = [
   'You are writing a Blender Python (bpy) script that builds a 3D scene. Sinter will run it headless with `blender -b --factory-startup` and render one still image.',
   '',
   'Rules:',
   '  - Start with `import bpy` (and `import math` / `import random` / `import mathutils` / `import bmesh` if needed). Nothing else may be imported.',
   '  - Clear the default scene first (`bpy.ops.object.select_all(action="SELECT")` then `bpy.ops.object.delete()`).',
-  '  - Build real geometry with materials (Principled BSDF: base color, roughness, metallic, emission where useful), at least one light, and a camera that frames the subject. Set `bpy.context.scene.camera` to your camera.',
+  '  - Build real geometry with materials (Principled BSDF: base color, roughness, metallic, emission where useful), at least one light, and a camera that frames the subject.',
+  '  - End the camera setup with `bpy.context.scene.camera = look_at(camera, target)`. `look_at`, `key_fill_rim(strength, kelvin)`, and `backdrop(color)` are injected by the host. Objects created with `bpy.data.objects.new` must be linked with `collection.objects.link`.',
+  '  - Look recipe: lens 35-85mm, camera near subject height, key area light at least as large as the subject, rim behind, world strength 0.05-0.3, roughness 0.2-0.6 for plastic, view transform AgX with the Medium High Contrast look. State the lighting and camera plan in a top comment.',
   '  - Set a world background color or a sky so the frame is not flat grey.',
   '  - Do NOT call bpy.ops.render or set the output path, resolution or sample count: the host renders the frame and caps resolution and samples.',
   '  - No network, no subprocess, no shell, no os/sys file access, no exec/eval, no reading or writing files. Pure scene construction only.',

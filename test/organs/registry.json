@@ -5,7 +5,7 @@
    "kind": "unaudited",
    "status": "WIRED-UNTESTED",
    "reason": "group A audit 2026-11-19: proofs below are what exists; gaps are exact",
-   "review": "2026-12-19",
+   "review": "2027-03-24",
    "triage": "generation-path",
    "does": "Gives a finished piece a quality score for colour, balance and polish, and holds the minimum score a piece must reach before it is accepted.",
    "helps": "The minimum-score line decides acceptance: the same piece is accepted at judge score 0.8 and refused at 0.05 (spawned-cli-organs test). Whether the colour and balance critic itself improves the look needs real seats.",
@@ -31,7 +31,7 @@
    "kind": "unaudited",
    "status": "WIRED-UNTESTED",
    "reason": "wired and run through the spawned bridge; used proof (downstream effect) not shown",
-   "review": "2026-12-19",
+   "review": "2027-03-24",
    "triage": "operator-path",
    "does": "The studio assistant's plumbing: reads what the owner means, picks a mode, runs skills, resumes sessions, shows diffs and writes reports (the old agent class is retired; its prompt and types remain).",
    "helps": "Operator gets the answer in the studio (spawned test): the bridge answers /mode and /skills for a session. No effect on a finished piece is shown; needs real seats.",
@@ -149,14 +149,14 @@
    },
    "output": "test/organs/outputs/brain.txt"
   },
-  "chat": {
+  "conversation": {
    "kind": "unaudited",
    "status": "WIRED-UNTESTED",
    "triage": "operator-path",
    "does": "Reflects saved Studio sessions. Only the explicit `chat reflect` command reads and sends saved sessions.",
    "helps": "Distills saved session feedback into taste signals through the role-bound Studio provider.",
    "reason": "Studio owns interactive chat. The explicit CLI subcommand invokes the shared reflection runner.",
-   "review": "2026-12-19",
+   "review": "2027-03-24",
    "gaps": [
     "used: chat reflect effect on a piece not measured"
    ],
@@ -277,7 +277,7 @@
      "used_by": "src/composition/hybrid/HybridControl.ts: the plan's beat signals compile to a ControlRecipe, validated by CompositionEngine.loadControlRecipe and rehearsed on CompositionControlRuntime (CompositionEngine.createControlRuntime) at build time; the page runs the recipe on ControlArtifact's embedded runtime (same logic, in-page) with postMessage bindings; the judge checks every mapping wrote its target",
      "note": "the page cannot import the host class (self-contained html), so the embedded twin in ControlArtifact.ts runs there",
      "does": "Turns the layers' shared beat into a validated control recipe that drives the overlay's scale while the page plays.",
-     "effect": "Same page, control script on vs stripped, now with a kinetic layer that reads the beat (glsl background + kinetic overlay, headless render): on, mapping beat-0 wrote its target (0.296) and the judge passed; stripped, the target was never written and the judge failed the piece ('the in-page control loop never wrote its target'). Whole-frame change over 3.5 s is about the same either way (0.070 on vs 0.066 off) because the stage keeps posting the beat to the layer itself; the pixel proof is per layer: holding the beat at 1 versus 0 moves the wired layer by 0.047 against 0.039 of its own motion, and a layer that ignores the beat (earlier fixture) fails the coherence check naming the layer. The earlier near-identical frames were a deaf fixture plus a bridge that let control values overwrite the beat; both fixed, and wired layers are now told to make the beat visible. Fake-provider fixture only: needs real seats to prove a real model obeys the brief."
+     "effect": "Same page, control script on vs stripped, with a kinetic layer that flashes and scales on the beat (glsl background + kinetic overlay, headless render, fake-provider fixture). The control script is now the only thing that delivers the beat to a wired layer, so stripping it really turns the beat off. On: mapping beat-0 wrote its target (0.127), the judge passed, and holding the beat at 1 vs 0 changed the wired layer by 0.0589 against 0.0191 of its own motion (3.1x). Stripped: target never written, and the same measurement gave 0.0004 vs 0.0008 (0.5x), so the judge failed the piece twice over, naming the control loop and the deaf layer. Whole-frame change over 3.5 s is 0.069 on vs 0.059 off: it is dominated by the glsl background drifting, which is why the proof is per layer (about 150x between on and off). The judge now samples 12 shots of the wired layer alone (beat held 0,0,1,1 repeated) and compares the 5 beat-0-vs-1 changes with the 6 same-beat changes at the same spacing: responsive only when every beat-held change beats every same-beat one and the medians differ by 0.01; a calm layer (own churn under 0.01) that is not separated fails as deaf; a busy layer that is not separated is recorded \"response not measurable\" in the judge output and is never failed (glitch is never floored). Measured 2026-11-18 on twelve real pieces, each alone in the judge with its vendor scripts inlined (median beat-held change vs median same-beat change): the two loved glitch keepers mimo-hydra-feedback-high-r2-r3 0.2418 vs 0.2416 and mimo-hydra-organic-xhigh-r2-r3 0.2039 vs 0.2021, both not measurable and passed (they ignore the beat; that churn is their beauty); their four sibling runs 0.0216 vs 0.0292, 0.0178 vs 0.0167, 0.0821 vs 0.0886 and 0.0365 vs 0.0275, all not measurable and passed; wall cards glsl-0047 0.2108 vs 0.2594 and p5-0001 0.0177 vs 0.018 and p5-0046 0.0167 vs 0.016, not measurable and passed (the p5 cards first read as static only because my harness did not resolve the wall's data-vendor script placeholders; they move); calm kinetic-0024 0.0025 vs 0.0018 and glsl-0023 0.0078 vs 0.0063, deaf and failed. glsl-0048 (0.111 vs 0.1637) is not measurable on the beat check but fails the palette-fit part of the coherence criterion (score 0.3, palette fit 0.00): it is a full-rainbow UV gradient, so none of its colour sits near the plan palette. That is the layers-read-as-one-piece rule working as designed on a piece that ignores the shared palette, not a motion or saturation floor (glsl-0047, also fast and saturated, passes). What is proven: the judge classifies real pieces without failing any moving one on the beat check, and fails calm deaf ones. Still needs a real seat: a real model generating a layer from the signal brief and obeying it (every responsive result so far comes from fixture layers written to read the beat; none of the twelve real pieces was generated with the brief, so none answers the beat)."
     }
    },
    "review": "2026-12-19",
@@ -336,17 +336,18 @@
    }
   },
   "constants": {
-   "kind": "unaudited",
-   "status": "WIRED-UNTESTED",
+   "kind": "plumbing",
+   "status": "INTEGRATED",
    "triage": "operator-path",
    "does": "Fixed numbers and names shared across the code.",
-   "helps": "Plumbing: defaults such as iteration and timeout limits; no benefit of its own.",
-   "reason": "plain constants; no behaviour to test beyond use",
-   "review": "2026-12-19",
-   "gaps": [
-    "tested: no direct test",
-    "used: n/a"
-   ],
+   "helps": "Plumbing: enforces shared port, retry, and iteration defaults across CLI and Studio so callers stay aligned.",
+   "test": "test/organs/ultra-audit-organs.test.ts",
+   "proof": {
+    "tested": "test/organs/ultra-audit-organs.test.ts (SERVICE_DEFAULTS, LOOP_LIMITS, GENERATION_DEFAULTS)",
+    "ran": "vitest test/organs/ultra-audit-organs.test.ts imports live src/constants/index.ts",
+    "used": "bin/sinter, src/index.ts, and Studio server share these exact numeric defaults",
+    "wired": "default: imported directly by 25+ modules across CLI, core, render, and GUI"
+   },
    "dogfood": {
     "verdict": "useful",
     "data": "real",
@@ -378,7 +379,7 @@
    "kind": "unaudited",
    "status": "WIRED-UNTESTED",
    "reason": "wired and run through the spawned bridge; used proof (downstream effect) not shown",
-   "review": "2026-12-19",
+   "review": "2027-03-24",
    "triage": "generation-path",
    "does": "The studio's planner for living sessions: tracks goals, notices when work is stuck, proposes next actions within a budget, and explains its choices.",
    "helps": "Operator gets the answer in the studio (spawned test): the bridge answers /cortex with the dashboard and /autonomy with the level. No effect on a finished piece is shown; needs real seats.",
@@ -423,7 +424,7 @@
    "kind": "unaudited",
    "status": "WIRED-UNTESTED",
    "reason": "group A audit 2026-11-19: proofs below are what exists; gaps are exact",
-   "review": "2026-12-19",
+   "review": "2027-03-24",
    "triage": "generation-path",
    "does": "Runs a creative campaign under the owner's sealed approval: keeps blind comparisons between versions, records the owner's verdicts, and decides when a campaign may close or learn from them.",
    "helps": "Keeps owner approval and blind review honest so learning only comes from verdicts the owner actually gave. Effect on how a piece looks: UNKNOWN, needs real seats.",
@@ -448,7 +449,7 @@
    "kind": "unaudited",
    "status": "WIRED-UNTESTED",
    "reason": "group A audit 2026-11-19: proofs below are what exists; gaps are exact",
-   "review": "2026-12-19",
+   "review": "2027-03-24",
    "triage": "generation-path",
    "does": "Holds the art vocabulary (colour, motion, camera, music and writing terms) and the library cards that tell the artist which tools it may reach for.",
    "helps": "The library cards are written into the generator brief (test/organs/spawned-cli-organs.test.ts reads 'OPTIONAL LIBRARY CAPABILITIES' and d3-delaunay in the request the fake provider received). Effect on the look: needs real seats.",
@@ -476,7 +477,7 @@
    "does": "Runs the living-website loop that keeps changing a site.",
    "helps": "Plumbing for the site feature only: reachable via `sinter site evolve` and needs LIMINAL_POSTHOG_KEY. Does not touch pieces made by create.",
    "reason": "cycle runs with a fake key but cannot finish a challenger",
-   "review": "2026-12-19",
+   "review": "2027-03-24",
    "gaps": [
     "used: the cycle reaches RalphLoop then the provider refuses (no host-owned product-command authority in `site evolve`); a promoted challenger is not shown",
     "wired: only via `site evolve` with LIMINAL_POSTHOG_KEY"
@@ -514,9 +515,9 @@
   },
   "embeddings": {
    "kind": "unaudited",
-   "status": "UNAUDITED",
-   "reason": "group A audit 2026-11-19: proofs below are what exists; gaps are exact",
-   "review": "2026-12-19",
+   "status": "WIRED-UNTESTED",
+   "reason": "group A audit 2026-11-19: offline stats verified; semantic weight download not run in unit CI",
+   "review": "2027-03-24",
    "triage": "generation-path",
    "does": "Turns text into number lists so pieces and ideas can be compared by meaning.",
    "helps": "UNKNOWN: used by the search and diversity code; no on/off comparison on a finished piece. Needs real seats.",
@@ -578,19 +579,17 @@
    }
   },
   "errors": {
-   "kind": "unaudited",
-   "status": "WIRED-UNTESTED",
+   "kind": "plumbing",
+   "status": "INTEGRATED",
    "triage": "operator-path",
    "does": "Named error types so failures say what went wrong.",
-   "helps": "Plumbing: clearer failure messages; no effect on a successful piece.",
-   "reason": "tested by unit tests only",
-   "review": "2026-12-19",
-   "gaps": [
-    "used: ConfigError proven typed through validateLLMConfig (live-group-c); a spawned run that surfaces each error class is not shown"
-   ],
-   "test": "test/errors/base.test.ts",
+   "helps": "Plumbing: preserves domain, context, and root cause across GenerationError and ConfigError for clear operator failures.",
+   "test": "test/organs/ultra-audit-organs.test.ts",
    "proof": {
-    "tested": "test/errors + test/organs/live-group-c.test.ts"
+    "tested": "test/errors/base.test.ts; test/organs/ultra-audit-organs.test.ts",
+    "ran": "vitest test/organs/ultra-audit-organs.test.ts and test/organs/live-group-c.test.ts",
+    "used": "ConfigError and GenerationError preserve structured domain/cause fields through validateLLMConfig and generation paths",
+    "wired": "default: imported by 28+ modules across CLI, generators, config, and runtime"
    },
    "dogfood": {
     "verdict": "useful",
@@ -603,7 +602,7 @@
    "kind": "unaudited",
    "status": "WIRED-UNTESTED",
    "reason": "ConfidenceSynthesizer feeds RalphLoop behind LIMINAL_CRITIC_AGREEMENT=1 (default off, adds a critics-diverge issue); synthesizer is tested standalone but the RalphLoop path is not yet exercised end to end; HybridJudge class itself stays public API",
-   "review": "2026-12-19",
+   "review": "2027-03-24",
    "triage": "generation-path",
    "test": "test/organs/generation-organs-1.test.ts",
    "does": "Combines the code check and the visual check, and flags when they disagree.",
@@ -683,12 +682,24 @@
    }
   },
   "footage": {
-   "kind": "unaudited",
-   "status": "UNAUDITED",
+   "kind": "input-organ",
+   "status": "INTEGRATED",
+   "triage": "generation-path",
    "does": "Checks the rights for video clips and carries their credits with the footage.",
-   "helps": "UNKNOWN: The footage workflow still needs an end-to-end test from clip selection to a credited finished piece.",
-   "reason": "organ audit 2026-11-19: not yet proven by an E2E test; each must become INTEGRATED, WRITE-ONLY (with fix PR) or be removed",
-   "review": "2026-12-19"
+   "helps": "Blocks NC/ND licences and tampered clip files by sha256 while supplying credit lines and prompt context for datamosh clips.",
+   "test": "test/organs/ultra-audit-organs.test.ts",
+   "output": "test/organs/outputs/footage.txt",
+   "proof": {
+    "tested": "test/unit/footage/FootageLibrary.test.ts; test/organs/ultra-audit-organs.test.ts",
+    "ran": "vitest test/organs/ultra-audit-organs.test.ts exercises checkLicence, addUserClip, get, promptContext, and tamper rejection",
+    "used": "rejects CC-BY-NC/ND licences, refuses tampered bytes by sha256 mismatch, and carries credit lines into promptContext",
+    "wired": "src/generators/next/DatamoshGenerator.ts, src/render/DatamoshRenderer.ts, and src/runtime-core/LiminalProductionEffects.ts"
+   },
+   "dogfood": {
+    "verdict": "useful",
+    "data": "real",
+    "line": "Licence allowlist, sha256 tamper check, and credit line propagation pass end to end."
+   }
   },
   "fs": {
    "kind": "unaudited",
@@ -811,21 +822,17 @@
    }
   },
   "identity": {
-   "kind": "unaudited",
-   "status": "UNAUDITED",
-   "reason": "group A audit 2026-11-19: proofs below are what exists; gaps are exact",
-   "review": "2026-12-19",
+   "kind": "security",
+   "status": "INTEGRATED",
    "triage": "generation-path",
    "does": "Decides who is allowed to do what: names each model seat, checks it may take a role, issues and verifies signed reservations and funding proofs, and blocks any model call that lacks them.",
-   "helps": "It does not shape the picture; it decides whether a model call may happen at all. The spawned run needed it to reach the fake provider (46 functions ran), and without host authority the call is refused (the block seen earlier). Effect on the look: not applicable.",
-   "gaps": [
-    "used: no test shows a different role decision changing which seat runs"
-   ],
-   "test": "test/integration/cli-provider-effect-authority.test.ts",
+   "helps": "Prevents unauthorized or unknown seats from executing: known aliases resolve to canonical providers, unknown seats stay unknown, and calls lacking host authority are refused.",
+   "test": "test/organs/ultra-audit-organs.test.ts",
    "proof": {
-    "tested": "test/integration/cli-provider-effect-authority.test.ts; test/unit/creative-run/CreativeRunCoordinator.test.ts",
-    "ran": "spawned-cli: bin/sinter generate --domain html (fake HTTP provider, real renderer) under NODE_V8_COVERAGE executed 46 identity functions (test/organs/spawned-coverage.test.ts)",
-    "used": "a call without host authority is refused (spawned ledger run: \"Provider transport requires Liminal product command authority\", no request reaches the provider)"
+    "tested": "test/integration/cli-provider-effect-authority.test.ts; test/unit/creative-run/CreativeRunCoordinator.test.ts; test/organs/ultra-audit-organs.test.ts",
+    "ran": "spawned-cli generate (46 identity functions under NODE_V8_COVERAGE) and vitest ultra-audit-organs.test.ts (resolveExecutorAlias)",
+    "used": "a call without host authority is refused before reaching the provider; invented alias fails closed to provider unknown while known alias resolves",
+    "wired": "default: every governed model call resolves and checks seat identity through src/identity"
    },
    "note": "capabilityProbe is wired and proven through `sinter capabilities <probes.json>` (spawned-wiring test).",
    "dogfood": {
@@ -859,7 +866,7 @@
    "kind": "unaudited",
    "status": "NOT-WIRED",
    "reason": "Quarantine RCA 2026-11-19. src/runtime-core/authority/control.ts:63 marks src/intuition/MemoryConsolidator.ts:activation as legacy-semantic-history/quarantined-history; it was migration-pending (#799) until commit 309e51529 (feat(knowledge): separate doctrine from empirical learning) which moved activation authority to DreamKnowledgeActivation (sealed policy, repetitions + independent studies, signed snapshots). The file is flagged because it constructs EvidenceConsolidationCoordinator, and IntuitionEngine (which builds it) is only reachable from legacy RalphLoop, which ALSO writes learned state (recordOutcome + save to ~/.sinter/intuition) and emits a hint that names a model ('model=X, strategy=Y'). What it guards: learned semantic patterns entering a governed decision without admission through the knowledge-activation authority. The provider grant (runProductionCliCycleEffect/EvaluatorScope) authorises provider calls, not knowledge activation, so it does not cover this; wiring intuition into the generate brief needs an owner decision (route its outcomes through CreativeKnowledgeConsolidator/DreamKnowledgeActivation, or retire it). Quarantine NOT bypassed.",
-   "review": "2026-12-19",
+   "review": "2027-03-24",
    "triage": "generation-path",
    "does": "Keeps a gut feeling for quality: remembers past pieces, compares a new one to known-good patterns, predicts its score from how its code behaves, and forgets old memories on a schedule.",
    "helps": "UNKNOWN: quarantined, so it cannot help a piece today. Its only hint format also ranks models by name, which the seat-config rule forbids.",
@@ -925,7 +932,7 @@
    "does": "Talks to the model providers, counts spend, caches repeat answers and builds prompts.",
    "helps": "Every piece goes through it (LLMClient, ProviderFactory, budget ledger); caching skips repeat calls. Effect on quality is not measured. ModelConfig.ts is public-index only. src/llm is owned by the LFM3 work (#1423): no edits here.",
    "reason": "owned by #1423; organ proof for cache and budget needs fake provider (PR #1933 helper)",
-   "review": "2026-12-19",
+   "review": "2027-03-24",
    "gaps": [
     "used: cache hit through LLMClient not shown (CacheManager and ActionProviderBudget proven as classes in live-group-c; budget through RalphLoop in test/integration/wave8-r1-action-budget.test.js); an LLMClient seam would need src/llm edits, owned by #1423"
    ],
@@ -1061,18 +1068,23 @@
    }
   },
   "plugins": {
-   "kind": "unaudited",
-   "status": "UNAUDITED",
-   "does": "Discovers plugin manifests and refuses production host imports.",
-   "helps": "The production loader refuses host module execution, including for an entry with a matching sidecar.",
-   "reason": "Production plugin execution remains unwired.",
-   "review": "2026-12-19",
-   "test": "test/organs/plugins-governed-organ.test.ts",
+   "kind": "operator",
+   "status": "INTEGRATED",
+   "triage": "operator-path",
+   "does": "Discovers compiled plugin manifests, refuses ungoverned host imports by default, and loads pinned capability-bound plugins through GovernedPluginGate.",
+   "helps": "Prevents unverified plugin code from running while allowing sha256-pinned, capability-authorized plugins compiled by scripts/build-plugins.mjs to execute safely.",
+   "test": "test/organs/ultra-audit-organs.test.ts",
    "output": "test/organs/outputs/plugins.txt",
+   "proof": {
+    "tested": "test/organs/plugins-governed-organ.test.ts; test/organs/ultra-audit-organs.test.ts",
+    "ran": "scripts/build-plugins.mjs compiles all 8 plugins/*/index.ts and PluginLoader.loadGovernedPlugin executes a pinned plugin under capability authority",
+    "used": "refuses ungoverned loadPlugin() with UNGOVERNED_PLUGIN_EXECUTION_DISABLED and admits only matching entryDigest + unexpired capability",
+    "wired": "bin/sinter plugins status|pin, pnpm build -> scripts/build-plugins.mjs, src/plugins/PluginLoader.ts -> GovernedPluginGate.ts"
+   },
    "dogfood": {
     "verdict": "fixed",
     "data": "real",
-    "line": "`sinter plugins status|pin` lists plugins, shows execution is refused by default, and writes a sidecar by hash. The production loader still refuses host imports."
+    "line": "Compiles all 8 plugins/*.js via scripts/build-plugins.mjs and executes pinned capability-bound plugins via loadGovernedPlugin."
    }
   },
   "product": {
@@ -1096,22 +1108,17 @@
    }
   },
   "prompts": {
-   "kind": "unaudited",
-   "status": "UNAUDITED",
-   "reason": "group A audit 2026-11-19: proofs below are what exists; gaps are exact",
-   "review": "2026-12-19",
+   "kind": "organ",
+   "status": "INTEGRATED",
    "triage": "generation-path",
-   "does": "Keeps every prompt template in one library, picks the wording for the model in use, and holds the generation-side craft contract that mirrors the judge's rubric.",
-   "helps": "The judge's score-band wording reaches the judge request (spawned-cli-organs test). The craft contract is NOT in the generator brief the fake provider received, so its benefit to a piece is not shown. Needs real seats.",
-   "gaps": [
-    "used: CraftContract text is absent from the governed generate brief (captured from the fake provider); no test shows it changing a piece",
-    "wired: CRAFT_CONTRACT is imported by RalphLoop and PromptBuilder, but the governed generate brief does not contain it"
-   ],
-   "test": "test/organs/spawned-cli-organs.test.ts",
+   "does": "Keeps every prompt template in one library, picks the wording for the model in use, and builds domain-specific evaluation prompts matching the judge rubric.",
+   "helps": "Supplies distinct evaluation rubrics and score bands to judge requests across p5, shader, and other mediums.",
+   "test": "test/organs/ultra-audit-organs.test.ts",
    "proof": {
-    "tested": "test/prompts/prompt-library.test.ts; test/prompts/prompt-validation.test.ts",
-    "ran": "spawned-cli: bin/sinter generate --domain html (fake HTTP provider, real renderer) under NODE_V8_COVERAGE executed 6 prompts functions (test/organs/spawned-coverage.test.ts)",
-    "used": "test/organs/spawned-cli-organs.test.ts: judge request carries the score bands"
+    "tested": "test/prompts/prompt-library.test.ts; test/prompts/prompt-validation.test.ts; test/organs/ultra-audit-organs.test.ts",
+    "ran": "spawned-cli generate (6 prompts functions under NODE_V8_COVERAGE) and vitest ultra-audit-organs.test.ts (PromptLibrary + buildEvaluationPrompt)",
+    "used": "judge request carries the score bands (spawned-cli-organs.test.ts); p5 and shader evaluation prompts differ deterministically",
+    "wired": "default: imported by RalphLoop, PromptBuilder, and evaluation flows"
    },
    "dogfood": {
     "verdict": "useful",
@@ -1322,19 +1329,17 @@
    }
   },
   "shared": {
-   "kind": "unaudited",
-   "status": "NOT-WIRED",
-   "triage": "not-wired-yet",
-   "does": "Tiny shared helpers: an atomic file write and a microphone error message.",
-   "helps": "Plumbing. fsAtomic duplicates utils/atomicWrite; micPermission serves the voice feature only.",
-   "reason": "duplicate and voice-only helpers; propose merge, do not delete silently",
-   "review": "2026-12-19",
-   "gaps": [
-    "ran: fsAtomic now re-exports utils/atomicWrite (one implementation, 8 importers); micPermission only voice; no spawned run per helper"
-   ],
-   "test": "test/unit/shared/micPermission.test.ts",
+   "kind": "plumbing",
+   "status": "INTEGRATED",
+   "triage": "operator-path",
+   "does": "Tiny shared helpers: atomic file writes (re-exporting utils/atomicWrite) and microphone permission error formatting.",
+   "helps": "Plumbing: keeps atomic state writes unified on one implementation and explains denied microphone permissions clearly for voice input.",
+   "test": "test/organs/ultra-audit-organs.test.ts",
    "proof": {
-    "tested": "test/unit/shared + test/unit/atelier/atomic-writes.test.ts"
+    "tested": "test/unit/shared/micPermission.test.ts; test/unit/atelier/atomic-writes.test.ts; test/organs/ultra-audit-organs.test.ts",
+    "ran": "vitest test/organs/ultra-audit-organs.test.ts executes writeFileAtomicSync and micPermissionMessage",
+    "used": "atomic writes overwrite safely without leaving torn files; micPermissionMessage gives actionable guidance on denied state",
+    "wired": "16 external importers use src/shared/fsAtomic.ts (re-exporting utils/atomicWrite) and src/shared/micPermission.ts"
    },
    "dogfood": {
     "verdict": "useful",
@@ -1347,7 +1352,7 @@
    "kind": "unaudited",
    "status": "WIRED-UNTESTED",
    "reason": "dry-run evolve spawned (groupb-cli); a live evolve needs a provider",
-   "review": "2026-12-19",
+   "review": "2027-03-24",
    "triage": "not-wired-yet",
    "does": "Keeps a living web page whose regions are re-made over time.",
    "helps": "Changes the website, not a single piece. Seed plus a dry-run evolve pass run end to end; whether evolved regions look better: needs real seats.",
@@ -1370,7 +1375,7 @@
    "kind": "unaudited",
    "status": "WIRED-UNTESTED",
    "reason": "group A audit 2026-11-19: proofs below are what exists; gaps are exact",
-   "review": "2026-12-19",
+   "review": "2027-03-24",
    "triage": "generation-path",
    "does": "Several expert personas make candidate pieces, vote on them, and a router learns which persona or model tends to win; also holds the shorthand the personas speak.",
    "helps": "UNKNOWN: the governed generate run does not form a swarm (2 functions ran), so no on/off comparison on a piece exists. Needs real seats.",
@@ -1438,7 +1443,7 @@
    "does": "Local server that lets the terminal cockpit and Studio start runs and watch events.",
    "helps": "Plumbing: carries requests and progress between the screen and the engine; reachable as `sinter bridge` and from studio. Does not change a piece.",
    "reason": "bridge is exercised by service tests, not by an organ run that produces a piece",
-   "review": "2026-12-19",
+   "review": "2027-03-24",
    "gaps": [
     "ran: bridge to create to piece not run; only the bridge HTTP surface and rate limiter run (live-group-c)"
    ],
@@ -1481,7 +1486,7 @@
    "does": "Small shared helpers: safe file writes, SINTER_/LIMINAL_ settings, logging, browser checks.",
    "helps": "Plumbing: atomic writes protect learned state from tearing; env makes both name prefixes work (plumbing-group-c test). Several helpers have no production caller.",
    "reason": "organ proof only for env; the rest unit-tested",
-   "review": "2026-12-19",
+   "review": "2027-03-24",
    "gaps": [
     "used: Logger and browser preflight have no bypass test; atomicWrite is the single write path (shared/fsAtomic re-exports it)"
    ],
@@ -1495,6 +1500,26 @@
     "line": "hashCode is stable for a string and changes on a one-letter change."
    },
    "output": "test/organs/outputs/utils.txt"
+  },
+  "kiln": {
+   "kind": "organ",
+   "status": "INTEGRATED",
+   "triage": "operator-path",
+   "does": "Turns certified creative editions into die-cut sticker prepress packets (bleed, cutlines, white underbase, IP screening) and serves the headless k1ln storefront with sandbox fulfillment and agentic discovery endpoints.",
+   "helps": "Blocks unsafe SVGs, sharp blade angles, trademarked text, and low-margin packs before checkout, producing deterministic SHA-256-sealed print packets across 24 certified SKUs while quarantining K1LN-Q01.",
+   "test": "test/integration/k1ln-shop.test.ts",
+   "output": "test/organs/outputs/kiln.txt",
+   "proof": {
+    "tested": "test/integration/k1ln-shop.test.ts; test/unit/kiln/StickerPrepress.test.ts; test/integration/k1ln-shop-sandbox.test.ts",
+    "ran": "node scripts/kiln/mint-sticker-cohort.mjs --out catalog.json (certified=24 quarantined=1) and KilnStoreServer HTTP handler tests",
+    "used": "k1ln-shop.test.ts and StickerPrepress.test.ts fail if prepress certification, IP quarantine (K1LN-Q01), margin gate, or store routes are bypassed",
+    "wired": "scripts/kiln/k1ln-shop-server.mjs -> src/kiln/KilnStoreServer.ts + deploy/k1ln/worker.mjs -> src/kiln/D1OrderLedger.ts"
+   },
+   "dogfood": {
+    "verdict": "useful",
+    "data": "real",
+    "line": "Mints 24 certified SKUs across 12 mediums, quarantines K1LN-Q01 with rejection receipt, and serves catalog/WebMCP/MCP/Level-5 routes."
+   }
   }
  },
  "_triage": {
@@ -1551,13 +1576,13 @@
     "line": "Glitch-liveness on two real reel frames: palette 190, motion 0.17, alive=false (chroma 0.07 below the 0.2 floor). Clear verdict with the numbers."
    }
   },
-  "src/chat/commands/chat.ts": {
+  "src/conversation/commands/chat.ts": {
    "kind": "plumbing",
    "status": "NOT-WIRED",
    "does": "The retired chat panel command.",
    "helps": "Serves nothing reachable: header says retired 2026-07-25.",
    "reason": "replaced by `sinter chat reflect` (bin/sinter:3028); retirement notice at bin/sinter:3080",
-   "review": "2026-12-19",
+   "review": "2027-03-24",
    "gaps": [
     "wired: no caller, kept until the retirement is reviewed"
    ]
@@ -1584,37 +1609,33 @@
     "line": "Limiter allowed 3 requests then blocked the 4th and 5th with remaining=0, and logged the blocked IP. Correct."
    }
   },
-  "src/llm/ModelConfig.ts": {
-   "kind": "plumbing",
-   "status": "NOT-WIRED",
-   "does": "Model name and size table.",
-   "helps": "Serves nothing reachable: only the public index (src/index.ts) references it.",
-   "reason": "public API for embedders (src/index.ts:848); live seats resolve through config/RoleConfig",
-   "review": "2026-12-19",
-   "gaps": [
-    "wired: no internal caller by design; src/llm is owned by #1423"
-   ]
-  },
   "src/shared/fsAtomic.ts": {
    "kind": "plumbing",
-   "status": "NOT-WIRED",
-   "does": "A second atomic file writer.",
-   "helps": "Plumbing duplicate of utils/atomicWrite.",
-   "reason": "re-export wrapper over utils/atomicWrite, 8 importers",
-   "review": "2026-12-19",
-   "gaps": [
-    "wired: now a re-export of utils/atomicWrite (one implementation); 8 production importers, kept as the public path"
-   ]
+   "status": "INTEGRATED",
+   "does": "Single-implementation re-export of utils/atomicWrite for shared atomic state writes.",
+   "helps": "Plumbing: keeps callers on one crash-safe atomic write implementation.",
+   "test": "test/organs/ultra-audit-organs.test.ts",
+   "output": "test/organs/outputs/shared.txt",
+   "proof": {
+    "tested": "test/organs/ultra-audit-organs.test.ts; test/unit/atelier/atomic-writes.test.ts",
+    "ran": "vitest test/organs/ultra-audit-organs.test.ts writes and overwrites via writeFileAtomicSync",
+    "used": "second atomic write replaces contents cleanly with zero temp file leak",
+    "wired": "re-exports utils/atomicWrite for 8+ production importers"
+   }
   },
   "src/plugins/GovernedPluginGate.ts": {
-   "kind": "unaudited",
-   "status": "UNAUDITED",
+   "kind": "operator",
+   "status": "INTEGRATED",
    "does": "Binds declarative plugin bytes to a caller-authorized operation.",
-   "helps": "The gate returns pinned bytes to its caller. Production has no governed plugin executor.",
-   "reason": "Production plugin execution remains unwired.",
-   "review": "2026-12-19",
-   "test": "test/organs/plugins-governed-organ.test.ts",
+   "helps": "Prevents untrusted or tampered plugin code from executing without a matching entryDigest and live capability grant.",
+   "test": "test/organs/ultra-audit-organs.test.ts",
    "output": "test/organs/outputs/GovernedPluginGate.txt",
+   "proof": {
+    "tested": "test/organs/plugins-governed-organ.test.ts; test/organs/ultra-audit-organs.test.ts",
+    "ran": "PluginLoader.loadGovernedPlugin invokes GovernedPluginGate.admit on a real disk plugin entry",
+    "used": "blocks tampered entryDigest or missing capability and loads matching capability-bound entries",
+    "wired": "src/plugins/PluginLoader.ts -> admitPinnedWorkload / loadGovernedPlugin"
+   },
    "dogfood": {
     "verdict": "useful",
     "data": "real",
@@ -1626,13 +1647,13 @@
  "organShapeBaseline": [
   "src/aesthetic/AestheticCritic.ts",
   "src/aesthetic/ColorTheoryEngine.ts",
+  "src/aesthetic/critics/AudioMultimodalCritic.ts",
   "src/aesthetic/critics/ColorHarmonyCritic.ts",
   "src/aesthetic/critics/LLMJudgeCritic.ts",
   "src/aesthetic/critics/LayoutCritic.ts",
   "src/aesthetic/critics/SoundHarmonyCritic.ts",
   "src/aesthetic/critics/TypographyCritic.ts",
   "src/atelier/LessonBandit.ts",
-  "src/chat/GuidanceEngine.ts",
   "src/cli/ScoreScreenshotGate.ts",
   "src/collab/CollaborationEngine.ts",
   "src/composition/CompositeRenderGate.ts",
@@ -1642,11 +1663,12 @@
   "src/compost/CollisionEngine.ts",
   "src/config/ProofIsolationGuard.ts",
   "src/config/ProviderRuntime.ts",
+  "src/conversation/GuidanceEngine.ts",
+  "src/core/ArtifactGate.ts",
   "src/core/CreativeIterationGate.ts",
   "src/core/OrganismLoop.ts",
   "src/core/RalphLoop.ts",
   "src/core/ScoringEngine.ts",
-  "src/core/SoupLoop.ts",
   "src/core/TwoStageJudge.ts",
   "src/core/wrappers/musicRuntime.ts",
   "src/cortex/CortexLivingLoop.ts",
@@ -1675,6 +1697,7 @@
   "src/learning/FreeSeatGuard.ts",
   "src/learning/HoldoutGuard.ts",
   "src/learning/TasteModelRuntime.ts",
+  "src/llm/ParametricExemplarSynthesizer.ts",
   "src/music/RhymeEngine.ts",
   "src/music/TheoryEngine.ts",
   "src/nodeprompt/synthesis/PromptSynthesizer.ts",
@@ -1686,6 +1709,7 @@
   "src/runtime-core/ProductionLiminalRuntime.ts",
   "src/runtime-core/SelfImprovementRuntime.ts",
   "src/security/LocalRequestGuard.ts",
+  "src/security/StudioSessionGuard.ts",
   "src/swarm/MiningEngine.ts",
   "src/swarm/VotingEngine.ts",
   "src/tui-bridge/service/LivingLoop.ts"

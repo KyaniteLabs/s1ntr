@@ -1,21 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
-
 export const LEDGER_SECTIONS = ['pendingTests', 'skippedOrGatedTests'];
-
-/**
- * Fragment directory for a ledger file: `<dir of ledger>/ledger/`.
- * One fragment per entry, so parallel PRs add a file instead of editing one shared array.
- * A fragment is `{ "section": "skippedOrGatedTests" | "pendingTests", "entry": { ... } }`.
- */
-export function fragmentDirFor(ledgerPath) {
-  return path.join(path.dirname(ledgerPath), 'ledger');
-}
-
-/**
- * Load the base ledger plus every fragment. Anything malformed or duplicated is pushed to
- * `errors` (never silently skipped). Entries listed inline in the base file still count.
- */
+export function fragmentDirFor(ledgerPath) { return path.join(path.dirname(ledgerPath), 'ledger'); }
 export function loadLedger(ledgerPath, errors, rel = value => value) {
   const base = JSON.parse(fs.readFileSync(ledgerPath, 'utf8'));
   const merged = {};
@@ -24,7 +10,6 @@ export function loadLedger(ledgerPath, errors, rel = value => value) {
     merged[section] = Array.isArray(base[section]) ? [...base[section]] : [];
     for (const entry of merged[section]) seen.set(`${section}\0${entry?.path}`, rel(ledgerPath));
   }
-
   const dir = fragmentDirFor(ledgerPath);
   if (!fs.existsSync(dir)) return merged;
   for (const name of fs.readdirSync(dir).sort()) {

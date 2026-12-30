@@ -1,10 +1,8 @@
 /* eslint-disable no-console -- CLI command output: console output is intentional */
 import { PromptOrgan } from '../atelier/PromptOrgan.js';
-
 export function runPromptNextCommand(cmdArgs: string[]): void {
   const cwd = process.cwd();
   const organ = new PromptOrgan(cwd);
-
   if (cmdArgs[0] === 'stats') {
     const stats = organ.stats();
     console.log(`[prompt-organ] ${stats.totalPrompts} prompts generated`);
@@ -17,7 +15,6 @@ export function runPromptNextCommand(cmdArgs: string[]): void {
     }
     return;
   }
-
   const prompt = organ.next();
   console.log(JSON.stringify({ text: prompt.text, domain: prompt.domain, source: prompt.source }));
   organ.save();

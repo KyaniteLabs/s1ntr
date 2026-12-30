@@ -104,6 +104,7 @@ describe('Exporter.exportVideo', () => {
       width: 1280,
       height: 720,
       allowUpstreamRenderer: false,
+      timeoutMs: 300_000,
     });
   });
 
@@ -115,6 +116,7 @@ describe('Exporter.exportVideo', () => {
       width: 1920,
       height: 1080,
       allowUpstreamRenderer: false,
+      timeoutMs: 300_000,
     });
   });
 
@@ -129,6 +131,7 @@ describe('Exporter.exportVideo', () => {
       width: 1920,
       height: 1080,
       allowUpstreamRenderer: true,
+      timeoutMs: 300_000,
     });
   });
 
@@ -136,7 +139,19 @@ describe('Exporter.exportVideo', () => {
     await exporter.exportVideo('code', '/tmp/hf.mp4', { domain: 'hyperframes', fps: 24 });
 
     expect(mockRequire).toHaveBeenCalledWith('hyperframes');
-    expect(mockHyperframesRender).toHaveBeenCalledWith('code', '/tmp/hf.mp4', { fps: 24, width: 1920, height: 1080 });
+    expect(mockHyperframesRender).toHaveBeenCalledWith('code', '/tmp/hf.mp4', { fps: 24, width: 1920, height: 1080, timeoutMs: 300_000 });
+  });
+
+  it('threads the caller timeoutMs into the revideo renderer', async () => {
+    await exporter.exportVideo('code', '/tmp/rev.mp4', { domain: 'revideo', timeoutMs: 45_000 });
+
+    expect(mockRevideoRender).toHaveBeenCalledWith('code', '/tmp/rev.mp4', expect.objectContaining({ timeoutMs: 45_000 }));
+  });
+
+  it('threads the caller timeoutMs into the hyperframes renderer', async () => {
+    await exporter.exportVideo('code', '/tmp/hf.mp4', { domain: 'hyperframes', timeoutMs: 45_000 });
+
+    expect(mockHyperframesRender).toHaveBeenCalledWith('code', '/tmp/hf.mp4', expect.objectContaining({ timeoutMs: 45_000 }));
   });
 
   it('routes to CanvasRecorder for other domains', async () => {
@@ -173,6 +188,7 @@ describe('Exporter.exportVideo', () => {
       width: 1920,
       height: 1080,
       allowUpstreamRenderer: false,
+      timeoutMs: 300_000,
     });
   });
 

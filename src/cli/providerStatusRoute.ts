@@ -1,22 +1,12 @@
-/**
- * `sinter provider status` must name the route Generate will really use (Sol F07): the resolved generator seat,
- * not the static catalog URL of whatever `defaultProvider` says.
- */
 export interface SeatLike { readonly baseUrl?: string; readonly model?: string }
 export interface CatalogEntry { readonly name: string; readonly baseUrl?: string }
-
 export interface StatusRoute {
-  /** Catalog provider the seat's endpoint belongs to; undefined for a custom endpoint (no catalog row is marked active). */
   readonly activeName: string | undefined;
-  /** Endpoint to probe for the active provider: the seat's own URL when it has one. */
   readonly probeUrl: string | undefined;
   readonly seatLine: string | null;
-  /** Set when the saved default provider does not match the seat Generate will actually use. */
   readonly mismatchNote: string | null;
 }
-
 const norm = (u: string) => u.toLowerCase().replace(/\/+$/, '');
-
 export function resolveStatusRoute(seat: SeatLike | null | undefined, defaultProvider: string | undefined, catalog: readonly CatalogEntry[]): StatusRoute {
   const seatUrl = seat?.baseUrl?.trim();
   if (!seatUrl) return { activeName: defaultProvider, probeUrl: undefined, seatLine: null, mismatchNote: null };

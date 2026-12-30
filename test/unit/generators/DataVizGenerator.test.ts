@@ -110,7 +110,7 @@ describe('DataVizGenerator behavior', () => {
 
     expect(toolLoop).not.toHaveBeenCalled();
     expect(complete).toHaveBeenCalledOnce();
-    expect(complete.mock.calls[0]?.[0].maxTokens).toBe(4000);
+    expect(complete.mock.calls[0]?.[0].maxTokens).toBe(8000);
     expect(complete.mock.calls[0]?.[0].signal).toBeInstanceOf(AbortSignal);
     expect(complete.mock.calls[0]?.[0].prompt).toContain('/vendor/d3/7.9.0/d3.min.js'); // vendored (#924)
     expect(html).toContain('<svg');

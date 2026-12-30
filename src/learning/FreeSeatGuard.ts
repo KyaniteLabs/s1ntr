@@ -1,15 +1,6 @@
 import { existsSync } from 'node:fs';
-
-/** Providers that bill the owner's paid accounts; a learning step must never reach them. */
 const PAID_PROVIDERS = new Set(['anthropic', 'claude', 'claude-code', 'openai', 'codex', 'auto', '']);
-
 export const FREE_SEATS_ONLY_ENV = 'SINTER_LEARNING_FREE_SEATS_ONLY';
-
-/**
- * Fail-closed check for learning stages that call a provider (compost add, dream).
- * Active only when SINTER_LEARNING_FREE_SEATS_ONLY=1. Throws with a clear message when the
- * pinned seat config file is missing or the generator role resolved to a paid default.
- */
 export function assertFreeLearningSeat(env: NodeJS.ProcessEnv, resolvedProvider: string | undefined): void {
   if (env[FREE_SEATS_ONLY_ENV] !== '1') return;
   const configPath = env.SINTER_CONFIG_PATH;

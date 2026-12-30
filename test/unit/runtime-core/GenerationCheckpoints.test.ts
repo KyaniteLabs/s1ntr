@@ -6,6 +6,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 import { FileGenerationCheckpointStore } from '../../../src/runtime-core/GenerationCheckpoints.js';
 import { createLiminalProductionEffects } from '../../../src/runtime-core/LiminalProductionEffects.js';
+import { Logger } from '../../../src/utils/Logger.js';
 
 vi.mock('../../../src/generators/DomainTeaching.js', () => ({ buildDomainTeaching: () => '' }));
 
@@ -29,6 +30,30 @@ const request = () => ({ identity: 'fake/generator', domain: 'svg', prompt: 'Lay
   startTransport: vi.fn(async () => 1), failTransport: vi.fn(async () => {}) });
 
 describe('generation checkpoints', () => {
+  it('warns and records checkpointPersistFailed in the provenance when the write fails', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'gen-ckp-'));
+    const store = new FileGenerationCheckpointStore(dir);
+    const failing = { load: (key: string) => store.load(key),
+      remove: (key: string) => store.remove(key),
+      save: vi.fn(async () => { throw new Error('EACCES: disk read-only'); }) };
+    const generate = vi.fn().mockResolvedValueOnce({ success: true, code: repaired });
+    const warn = vi.spyOn(Logger, 'warn').mockImplementation(() => undefined);
+
+    try {
+      const artifact = await effectsWith(generate, failing as never).generate(request());
+
+      expect(generate).toHaveBeenCalledTimes(1);
+      expect(artifact.source).toBe(repaired);
+      expect(JSON.parse(artifact.provenance).checkpointPersistFailed)
+        .toEqual([{ kind: 'primary', error: 'Error: EACCES: disk read-only',
+          key: expect.any(String) }]);
+      expect(warn.mock.calls.some(([scope, ...parts]) => scope === 'LiminalProductionEffects'
+        && parts.join(' ').includes('EACCES: disk read-only'))).toBe(true);
+      expect(readdirSync(dir).filter(f => f.endsWith('.json'))).toHaveLength(0);
+    } finally {
+      warn.mockRestore();
+    }
+  });
   it('a failed repair keeps the first reply, and the rerun resumes from it without re-asking', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'gen-ckp-'));
     const store = new FileGenerationCheckpointStore(dir);

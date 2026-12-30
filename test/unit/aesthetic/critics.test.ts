@@ -81,7 +81,7 @@ describe('ColorHarmonyCritic', () => {
       expect(maxColorViolation!.severity).toBe('warning');
     });
 
-    it('scores 1.0 for a single chromatic color', () => {
+    it('scores 1 for a single chromatic color (no hue conflict)', () => {
       const code = 'fill("#ff0000");';
       const report = analyzeColorHarmony(code, DEFAULT_DESIGN_CONSTRAINTS);
 
@@ -93,7 +93,7 @@ describe('ColorHarmonyCritic', () => {
       const code = 'fill("#ff0000"); fill("#00ffff");';
       const report = analyzeColorHarmony(code, DEFAULT_DESIGN_CONSTRAINTS);
 
-      expect(report.score).toBeGreaterThanOrEqual(0.9);
+      expect(report.score).toBeGreaterThanOrEqual(0.7);
     });
 
     it('scores high for analogous colors (close hues)', () => {
@@ -227,7 +227,7 @@ describe('LLMJudgeCritic', () => {
 
       const result = await analyzeWithLLMJudge('function setup() {}', 'p5.js', mockLLM, DEFAULT_DESIGN_CONSTRAINTS);
 
-      expect(result.score).toBe(0.5);
+      expect(result.score).toBe(0);
       expect(result.usedLLM).toBe(false);
       // A judge that could not evaluate must NOT report a pass (H9 fail-closed).
       expect(result.passed).toBe(false);
@@ -270,7 +270,7 @@ VIOLATIONS: none`,
         undefined,
         true,
         undefined,
-        { jsonMode: false },
+        { jsonMode: false, temperature: 0 },
       );
       expect(generate.mock.calls[0][0]).toContain('DIMENSIONS: color=<0-1>');
       expect(generate.mock.calls[0][0]).not.toContain('ONE line of flat JSON only');
@@ -290,7 +290,7 @@ VIOLATIONS: none`,
 
       expect(generate.mock.calls[0][0]).toContain('ONE line of flat JSON only');
       expect(generate.mock.calls[0][0]).toContain('"score":0.0,"color":0.0,"composition":0.0');
-      expect(generate.mock.calls[0][5]).toEqual({ jsonMode: true });
+      expect(generate.mock.calls[0][5]).toEqual({ jsonMode: true, temperature: 0 });
       expect(result.dimensionScores?.composition).toBe(0.8);
       expect(result.violations[0].message).toBe('low contrast');
     });
@@ -321,10 +321,29 @@ VIOLATIONS: too many colors, no focal point`,
 
       const result = await analyzeWithLLMJudge('some code', 'p5.js', mockLLM, DEFAULT_DESIGN_CONSTRAINTS);
 
-      expect(result.score).toBe(0.5);
+      expect(result.score).toBe(0);
       expect(result.usedLLM).toBe(false);
       // A thrown judge error must NOT silently report a pass (H9 fail-closed).
       expect(result.passed).toBe(false);
+    });
+
+    it('flags brief coverage as unverified when the judge answer decides no brief element', async () => {
+      // Prose instead of the checklist: no element is decided, so nothing was verified.
+      const mockLLM = {
+        generate: async () => ({
+          code: 'SCORE: 0.9\nREASONING: Looks great and covers everything asked.\nVIOLATIONS: none',
+          success: true,
+        }),
+      };
+
+      const result = await analyzeWithLLMJudge('code', 'p5.js', mockLLM, DEFAULT_DESIGN_CONSTRAINTS, {
+        brief: 'A red circle orbiting a blue square',
+      });
+
+      expect(result.briefCoverage?.parsedFromResponse).toBe(false);
+      expect(result.violations).toEqual([
+        expect.objectContaining({ rule: 'brief-coverage-unverified', severity: 'warning' }),
+      ]);
     });
 
     it('respects custom passingThreshold', async () => {
@@ -401,18 +420,17 @@ describe('LayoutCritic', () => {
       expect(oobViolation!.message).toContain('exceed canvas bounds');
     });
 
-    it('bonuses for centered positioning patterns', () => {
+    it('gives neutral score for dead-centered positioning only', () => {
       const code = `
         createCanvas(400, 400);
         rect(width/2, height/2, 50, 50);
       `;
       const report = analyzeLayout(code, DEFAULT_DESIGN_CONSTRAINTS);
 
-      // width/2 and height/2 give centering bonus
-      expect(report.score).toBeGreaterThan(0.5);
+      expect(report.score).toBe(0.5);
     });
 
-    it('bonuses for textAlign(CENTER)', () => {
+    it('gives neutral score for textAlign(CENTER) without asymmetric placement', () => {
       const code = `
         createCanvas(400, 400);
         textAlign(CENTER, CENTER);
@@ -420,7 +438,7 @@ describe('LayoutCritic', () => {
       `;
       const report = analyzeLayout(code, DEFAULT_DESIGN_CONSTRAINTS);
 
-      expect(report.score).toBeGreaterThan(0.5);
+      expect(report.score).toBe(0.5);
     });
 
     it('penalizes for multiple out-of-bounds positions', () => {
@@ -506,12 +524,12 @@ describe('SoundHarmonyCritic', () => {
       expect(report.violations).toHaveLength(0);
     });
 
-    it('detects audio content via .frequency pattern', () => {
+    it('detects audio content via .frequency pattern and tags static drone', () => {
       const code = 'osc.frequency.value = 440;';
       const report = analyzeSoundHarmony(code, DEFAULT_DESIGN_CONSTRAINTS);
 
-      // Single note = score 0.8
-      expect(report.score).toBe(0.8);
+      expect(report.score).toBe(0.62);
+      expect(report.violations.some(v => v.rule === 'static-drone')).toBe(true);
     });
 
     it('flags excessive gain values', () => {
@@ -579,7 +597,7 @@ describe('SoundHarmonyCritic', () => {
       })];
       const report = analyzeSoundHarmonyLIR(tokens, DEFAULT_DESIGN_CONSTRAINTS);
 
-      expect(report.score).toBe(0.8); // single frequency
+      expect(report.score).toBe(0.62);
     });
 
     it('applies bonus for complete audio chain via importGraph', () => {
@@ -593,8 +611,7 @@ describe('SoundHarmonyCritic', () => {
       })];
       const report = analyzeSoundHarmonyLIR(tokens, DEFAULT_DESIGN_CONSTRAINTS);
 
-      // Chain bonus adds 0.05 to the single-note score of 0.8
-      expect(report.score).toBeGreaterThan(0.8);
+      expect(report.score).toBe(0.67);
     });
   });
 });

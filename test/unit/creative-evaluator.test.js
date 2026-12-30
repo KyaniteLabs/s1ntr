@@ -688,33 +688,4 @@ describe('CreativeEvaluator', () => {
     });
   });
 
-  describe('getFitness()', () => {
-    it('returns score in [0, 1] and issues array for valid p5 code', () => {
-      const validP5Code = `function setup() {
-          createCanvas(400, 400);
-        }
-
-        function draw() {
-          background(220);
-          circle(200, 200, 50);
-        }`;
-
-      const result = CreativeEvaluator.getFitness(validP5Code);
-
-      expect(result).toHaveProperty('score');
-      expect(result).toHaveProperty('issues');
-      expect(Array.isArray(result.issues)).toBe(true);
-      expect(result.score).toBeGreaterThanOrEqual(0);
-      expect(result.score).toBeLessThanOrEqual(1);
-    });
-
-    it('returns same score as assess() for the same code', () => {
-      const code = `function setup() { createCanvas(400, 400); }
-        function draw() { background(220); circle(200, 200, 50); }`;
-      const assessResult = CreativeEvaluator.assess(code);
-      const fitnessResult = CreativeEvaluator.getFitness(code);
-      expect(fitnessResult.score).toBe(assessResult.score);
-      expect(fitnessResult.issues).toEqual(assessResult.issues);
-    });
-  });
 });

@@ -1,16 +1,3 @@
-/**
- * Hybrid composition: plan -> layers (each by its domain's normal generator) ->
- * ONE self-contained page with a shared contract -> render check -> manifest.
- *
- * Shared contract (all on the composite stage, no per-layer cooperation needed):
- *  - clock: the stage's existing `sinter:state` time, plus one beat grid at plan.bpm
- *    that also fixes the sound layer's tempo;
- *  - palette: every layer prompt carries the same palette;
- *  - signal: the beat is posted to every layer as `sinter:signal`
- *    (window.sinterSignal.beat) AND applied by the stage to the target layer's
- *    scale or opacity, so the cross-layer response exists even if a layer ignores it;
- *  - mask: an svg layer becomes a luminance CSS mask on its target layer.
- */
 import type { ControlRecipe } from '../ControlRecipe.js';
 import { controlScript } from './HybridControl.js';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
@@ -21,21 +8,14 @@ import { capLayerBrightness, exceedsWashoutBudget } from '../BlendBudget.js';
 import type { LLMClient } from '../../llm/LLMClient.js';
 import { buildHybridProject, type HybridProjectBuild } from './HybridProject.js';
 import { describeMedium, parseMetaDescriptor, type MediumRecord } from '../../core/MediumLine.js';
-import {
-  HybridPlanError, layerPromptWithContract, parseHybridPlan, plannerSystemPrompt,
-  type ExplicitLayerRequest, type HybridPlan,
-} from './HybridPlan.js';
-
+import { HybridPlanError, layerPromptWithContract, parseHybridPlan, plannerSystemPrompt, type ExplicitLayerRequest, type HybridPlan, } from './HybridPlan.js';
 export const HYBRID_MANIFEST = 'composition.hybrid.json';
-
 export class HybridLayerError extends Error {
   constructor(message: string, readonly layerIndex: number, readonly domain: string) {
     super(message);
     this.name = 'HybridLayerError';
   }
 }
-
-/** Ask S1NTR's planner to decide (no layer list needed) or to fill in an operator-fixed list. */
 export async function planHybrid(
   prompt: string, llm: LLMClient, explicit?: readonly ExplicitLayerRequest[],
 ): Promise<HybridPlan> {
@@ -51,21 +31,13 @@ export async function planHybrid(
   }
   return plan;
 }
-
 export function specFromPlan(plan: HybridPlan): CompositionSpec {
   return {
     title: plan.title,
     background: plan.background,
-    layers: plan.layers.map((layer, index) => ({
-      domain: layer.domain,
-      prompt: layerPromptWithContract(plan, index),
-      blendMode: layer.blendMode,
-      opacity: layer.opacity,
-      ...(layer.code ? { code: layer.code } : {}),
-    })),
+    layers: plan.layers.map((layer, index) => ({ domain: layer.domain, prompt: layerPromptWithContract(plan, index), blendMode: layer.blendMode, opacity: layer.opacity, ...(layer.code ? { code: layer.code } : {}), })),
   };
 }
-
 function maskDataUri(layer: ComposedLayer | undefined): string | undefined {
   const html = layer?.artifactHtml ?? '';
   const match = /<svg\b[^>]*>[\s\S]*<\/svg>/i.exec(html);
@@ -77,7 +49,6 @@ function maskDataUri(layer: ComposedLayer | undefined): string | undefined {
   });
   return `data:image/svg+xml;base64,${Buffer.from(fitted, 'utf8').toString('base64')}`;
 }
-
 function stageScript(build: HybridProjectBuild, plan: HybridPlan): string {
   const cfg = { bpm: plan.bpm, classes: [...build.classes.entries()] };
   const b64 = Buffer.from(JSON.stringify(cfg), 'utf8').toString('base64');
@@ -92,15 +63,7 @@ if(cfg.bpm){var t0=performance.now();window.sinterBeat={beat:0,beats:0};
 requestAnimationFrame(tick)})(t0)}
 })();</script>${build.control ? '\n' + controlScript(build.control) : ''}`;
 }
-
-export interface HybridFinalized {
-  readonly plan: HybridPlan;
-  readonly html: string;
-  /** The composition organs' record of this piece (engine project, masks, beat animations, analyzer check). */
-  readonly build: HybridProjectBuild;
-}
-
-/** Strict: a failed layer fails the whole piece, naming the layer. Then wire the shared contract. */
+export interface HybridFinalized { readonly plan: HybridPlan; readonly html: string; readonly build: HybridProjectBuild; }
 export function finalizeHybrid(result: CompositionResult, plan: HybridPlan, prompt?: string): HybridFinalized {
   plan.layers.forEach((layer, index) => {
     const composed = result.layers[index];
@@ -120,17 +83,13 @@ export function finalizeHybrid(result: CompositionResult, plan: HybridPlan, prom
   const html = at >= 0 ? `${result.html.slice(0, at)}${script}\n${result.html.slice(at)}` : `${result.html}${script}`;
   return { plan, html, build };
 }
-
-const DOMAIN_LIBS: Record<string, string> = {
-  p5: 'p5.js', three: 'three.js', glsl: 'WebGL/GLSL', hydra: 'hydra', tone: 'Tone.js', strudel: 'strudel',
-};
-
+const DOMAIN_LIBS: Record<string, string> = { p5: 'p5.js', three: 'three.js', glsl: 'WebGL/GLSL', hydra: 'hydra', tone: 'Tone.js', strudel: 'strudel', };
 export function hybridMedium(result: CompositionResult, plan: HybridPlan): MediumRecord {
   const libs = new Set<string>();
   plan.layers.forEach((layer, index) => {
     const named = DOMAIN_LIBS[layer.domain];
     if (named) libs.add(named);
-    if (layer.domain === 'custom') {
+    if (layer.domain === 'freeform' || layer.domain === 'custom') {
       const d = parseMetaDescriptor(result.layers[index]?.artifactHtml ?? '');
       d?.libraries.forEach((l) => libs.add(l));
     }
@@ -144,98 +103,61 @@ export function hybridMedium(result: CompositionResult, plan: HybridPlan): Mediu
     layers: plan.layers.map((l, i) => ({ id: `layer-${i}`, domain: l.domain, role: l.role, why: l.why })),
   });
 }
-
-export interface LayerJudgement {
-  readonly index: number; readonly domain: string; readonly role: string;
-  readonly errors: readonly string[]; readonly alive: boolean;
-}
-/** A beat-wired layer's measured answer to the signal (mean abs pixel change, 0..1, of that layer's own frame). */
+export interface LayerJudgement { readonly index: number; readonly domain: string; readonly role: string; readonly errors: readonly string[]; readonly alive: boolean; }
 export interface SignalResponse {
   readonly layer: number; readonly domain: string;
-  /** Median change between adjacent shots at DIFFERENT beat values (0..1 mean abs pixel change of the layer alone). */
   readonly effect: number;
-  /** Median change between adjacent shots at the SAME beat value, taken at the same spacing: the layer's own churn. */
   readonly noise: number;
-  /** Read by compose loops, including replay of manifests written before sampling. */
   readonly responsive: boolean;
   readonly busy?: boolean;
-  /** responsive: beat-held changes are distinguishably larger; deaf: calm layer, no response; not-measurable: churn hides it. */
   readonly status: 'responsive' | 'deaf' | 'not-measurable';
   readonly samples: { readonly beat: number; readonly same: number };
-  /** Human sentence for the judge output. */
   readonly note: string;
 }
-/** A response must beat the layer's own churn by at least this much (mean abs pixel change) to count as visible. */
 export const SIGNAL_RESPONSE_FLOOR = 0.01;
-// Adjacent pairs span one capture interval, whether the beat changes or holds.
 const SIGNAL_SHOT_HOLDS = [0, 0, 1, 1, 0, 0, 1, 1, 0, 0, 1, 1] as const;
-
 function median(values: readonly number[]): number {
   const sorted = [...values].sort((a, b) => a - b);
   const middle = Math.floor(sorted.length / 2);
   if (sorted.length % 2) return sorted[middle];
   return (sorted[middle - 1] + sorted[middle]) / 2;
 }
-
-/** Four of the five transitions must exceed every same-beat change and the median gap must be visible. */
 export function classifySignalResponse(layer: number, domain: string, beat: readonly number[], same: readonly number[]): SignalResponse {
   const effect = median(beat);
   const noise = median(same);
   const peakChurn = Math.max(...same);
-  const separated = beat.filter(change => change > peakChurn).length >= Math.ceil(0.8 * beat.length)
-    && effect - noise >= SIGNAL_RESPONSE_FLOOR;
+  const separated = beat.filter(change => change > peakChurn).length >= Math.ceil(0.8 * beat.length) && effect - noise >= SIGNAL_RESPONSE_FLOOR;
   const status = separated ? 'responsive' : noise < SIGNAL_RESPONSE_FLOOR ? 'deaf' : 'not-measurable';
-  const descriptions = {
-    responsive: 'responds to the beat',
-    deaf: 'is wired to the beat but its frames do not change with the signal',
-    'not-measurable': 'response not measurable against its own churn',
-  };
+  const descriptions = { responsive: 'responds to the beat', deaf: 'is wired to the beat but its frames do not change with the signal', 'not-measurable': 'response not measurable against its own churn', };
   const samples = { beat: beat.length, same: same.length };
   const measuredEffect = Number(effect.toFixed(4));
   const measuredNoise = Number(noise.toFixed(4));
   const note = `layer ${layer} (${domain}) ${descriptions[status]} (beat-held change ${measuredEffect}, own churn ${measuredNoise}, ${samples.beat}+${samples.same} frame pairs)`;
-  return { layer, domain, effect: measuredEffect, noise: measuredNoise, status, samples, note,
-    responsive: status === 'responsive', ...(status === 'not-measurable' ? { busy: true } : {}) };
+  return { layer, domain, effect: measuredEffect, noise: measuredNoise, status, samples, note, responsive: status === 'responsive', ...(status === 'not-measurable' ? { busy: true } : {}) };
 }
-
 export interface FrameStats { readonly meanLuminance: number; readonly spread: number }
-/** Named judge criterion: do the layers read as one piece (shared palette, planner agreed with the idea)? */
 export const COHERENCE_CRITERION = 'seam/coherence between layers';
-export interface CoherenceScore {
-  readonly criterion: typeof COHERENCE_CRITERION;
-  /** 0..1, higher is more coherent: 0.7 palette fit of the rendered frame + 0.3 CompositionAnalyzer agreement. */
-  readonly score: number;
-  readonly paletteFit: number;
-  readonly analyzerAgreement: number;
-}
-/** Below this the layers clash badly enough that the piece fails on this criterion alone. */
+export interface CoherenceScore { readonly criterion: typeof COHERENCE_CRITERION; readonly score: number; readonly paletteFit: number; readonly analyzerAgreement: number; }
 export const COHERENCE_FAIL_BELOW = 0.35;
-
 export interface HybridJudgement {
   readonly verdict: 'pass' | 'fail' | 'unjudged';
   readonly coherence?: CoherenceScore;
   readonly reason?: string;
   readonly early?: FrameStats;
   readonly late?: FrameStats;
-  /** Mean absolute pixel change between the early and late frames, 0..1. */
   readonly frameChange?: number;
   readonly framesDiffer?: boolean;
   readonly layers: readonly LayerJudgement[];
-  /** Per control mapping: the last value the in-page control loop wrote to its target (undefined = loop never ran). */
   readonly control?: ReadonlyArray<{ readonly mapping: string; readonly target?: number }>;
-  /** Per beat-wired visual layer: do its frames change with the signal? */
   readonly signals?: readonly SignalResponse[];
-  /** Non-failing observations, e.g. a wired layer whose response could not be measured. */
   readonly notes?: readonly string[];
   readonly stills?: { readonly early: string; readonly late: string };
 }
-
 const STATS_FN = `async (b64) => {
   const img = await createImageBitmap(await (await fetch('data:image/png;base64,' + b64)).blob());
   const c = new OffscreenCanvas(64, 36); const x = c.getContext('2d'); x.drawImage(img, 0, 0, 64, 36);
   return Array.from(x.getImageData(0, 0, 64, 36).data);
 }`;
-
 function stats(px: number[]): FrameStats {
   const lum: number[] = [];
   for (let i = 0; i < px.length; i += 4) lum.push((0.2126 * px[i] + 0.7152 * px[i + 1] + 0.0722 * px[i + 2]) / 255);
@@ -243,7 +165,6 @@ function stats(px: number[]): FrameStats {
   const spread = Math.sqrt(lum.reduce((s, v) => s + (v - mean) ** 2, 0) / lum.length);
   return { meanLuminance: mean, spread };
 }
-
 function hexRgb(hex: string): [number, number, number] {
   const h = hex.replace('#', '');
   const v = h.length === 3 ? h.split('').map((c) => c + c).join('') : h;
@@ -254,33 +175,26 @@ function chroma(rgb: readonly number[]): [number, number, number] | null {
   if (m < 1) return null;
   return [rgb[0] / m, rgb[1] / m, rgb[2] / m];
 }
-
-/** Share of lit, coloured pixels whose hue sits near the shared palette. Neutral and dark pixels fit by definition. */
 export function paletteFit(px: readonly number[], plan: Pick<HybridPlan, 'palette'>): number {
   const wanted = [plan.palette.background, ...plan.palette.colors].map((c) => chroma(hexRgb(c))).filter((c): c is [number, number, number] => c !== null);
   let coloured = 0; let fit = 0;
   for (let i = 0; i < px.length; i += 4) {
     const rgb = [px[i], px[i + 1], px[i + 2]];
     const max = Math.max(...rgb); const min = Math.min(...rgb);
-    if (max < 40 || (max - min) / Math.max(max, 1) < 0.2) continue; // dark or near-neutral
+    if (max < 40 || (max - min) / Math.max(max, 1) < 0.2) continue;
     coloured += 1;
     const c = chroma(rgb)!;
     if (wanted.some((w) => Math.hypot(c[0] - w[0], c[1] - w[1], c[2] - w[2]) < 0.45)) fit += 1;
   }
   return coloured === 0 ? 1 : fit / coloured;
 }
-
-/** Fold the render and the CompositionAnalyzer cross-check into one named criterion. */
 export function scoreCoherence(
-  px: readonly number[], plan: Pick<HybridPlan, 'palette'>,
-  analyzer?: { readonly keywordDomains: readonly string[]; readonly agreeing: readonly string[] },
+  px: readonly number[], plan: Pick<HybridPlan, 'palette'>, analyzer?: { readonly keywordDomains: readonly string[]; readonly agreeing: readonly string[] },
 ): CoherenceScore {
   const fit = paletteFit(px, plan);
   const agreement = analyzer && analyzer.keywordDomains.length > 0 ? analyzer.agreeing.length / analyzer.keywordDomains.length : 1;
   return { criterion: COHERENCE_CRITERION, score: Math.round((0.7 * fit + 0.3 * agreement) * 1000) / 1000, paletteFit: fit, analyzerAgreement: agreement };
 }
-
-/** Render the composite headless; early and late frames, per-layer liveness, and loud failures. */
 export async function judgeHybrid(
   html: string, plan: HybridPlan, outDir: string,
   opts: { control?: ControlRecipe; earlyMs?: number; lateMs?: number; width?: number; height?: number; analyzer?: { keywordDomains: readonly string[]; agreeing: readonly string[] } } = {},
@@ -293,8 +207,7 @@ export async function judgeHybrid(
     const { resolveChromiumExecutablePath } = await import('../../utils/browserAssetFallbacks.js');
     const { createCompositionJudgePage } = await import('../CompositeRenderGate.js');
     const { launchPlaywrightChromium, sandboxOptOutArgs } = await import('../../security/SandboxConfig.js');
-    browser = await launchPlaywrightChromium(chromium, { headless: true, executablePath: resolveChromiumExecutablePath(),
-      args: [...sandboxOptOutArgs(), '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
+    browser = await launchPlaywrightChromium(chromium, { headless: true, executablePath: resolveChromiumExecutablePath(), args: [...sandboxOptOutArgs(), '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
     const page = await createCompositionJudgePage(browser, opts.width ?? 960, opts.height ?? 540);
     await page.setContent(html, { waitUntil: 'load', timeout: 30000 });
     await page.waitForTimeout(earlyMs);
@@ -306,7 +219,6 @@ export async function judgeHybrid(
     let delta = 0;
     for (let i = 0; i < earlyPx.length; i += 1) if (i % 4 !== 3) delta += Math.abs(earlyPx[i] - latePx[i]);
     const frameChange = delta / ((earlyPx.length / 4) * 3 * 255);
-
     const layers: LayerJudgement[] = [];
     const handles = await page.$$('iframe.sinter-layer');
     for (const handle of handles) {
@@ -323,8 +235,7 @@ export async function judgeHybrid(
           nodes: document.body?.querySelectorAll('*').length ?? 0,
         }))
         : { errors: ['frame did not load'], canvases: 0, svgs: 0, text: 0, nodes: 0 };
-      layers.push({ index, domain: planned.domain, role: planned.role, errors: info.errors,
-        alive: info.canvases + info.svgs + info.text > 0 || info.nodes > 3 });
+      layers.push({ index, domain: planned.domain, role: planned.role, errors: info.errors, alive: info.canvases + info.svgs + info.text > 0 || info.nodes > 3 });
     }
     const control = opts.control
       ? ((await page.evaluate((ids: string[]) => ids.map((mapping) => {
@@ -334,17 +245,12 @@ export async function judgeHybrid(
         } catch { return { mapping }; }
       }), opts.control.mappings.map((m) => m.id))) as Array<{ mapping: string; target?: number }>)
       : undefined;
-
-    // Signal response: hold the beat at 0 and 1 (stage hook), pause the stage's own CSS loop, and compare the
-    // wired layer's pixels. Same-value shots give the layer's own motion; the signal must beat that.
     const signals: SignalResponse[] = [];
     const wiredIndexes = [...new Set(plan.signals.filter((sg) => sg.kind === 'beat' && plan.bpm).map((sg) => sg.to))];
     if (wiredIndexes.length > 0) {
       await page.addStyleTag({ content: 'iframe.sinter-layer{animation-play-state:paused!important}' });
       const hideOthers = async (keep: number) => page.evaluate((k: number) => {
-        document.querySelectorAll('iframe.sinter-layer').forEach((f) => {
-          (f as HTMLElement).style.visibility = Number((f as HTMLElement).dataset.layerIndex) === k ? 'visible' : 'hidden';
-        });
+        document.querySelectorAll('iframe.sinter-layer').forEach((f) => { (f as HTMLElement).style.visibility = Number((f as HTMLElement).dataset.layerIndex) === k ? 'visible' : 'hidden'; });
       }, keep);
       const diff = (a: number[], b: number[]): number => {
         let d = 0; let n = 0;
@@ -360,7 +266,6 @@ export async function judgeHybrid(
         await hideOthers(index);
         const shoot = async (hold: number, n: number): Promise<number[]> => {
           await page.evaluate((v: number) => { (window as unknown as { sinterBeatHold?: number }).sinterBeatHold = v; }, hold);
-          // jittered wait so a layer that steps on a fixed clock cannot line up with the shot cadence and fake a pattern
           await page.waitForTimeout(160 + ((n * 53) % 97));
           const png = (await target!.screenshot({ type: 'png' })) as Buffer;
           return (await page.evaluate(`(${STATS_FN})('${png.toString('base64')}')`)) as number[];
@@ -368,20 +273,16 @@ export async function judgeHybrid(
         const shots: number[][] = [];
         for (const [n, hold] of SIGNAL_SHOT_HOLDS.entries()) shots.push(await shoot(hold, n));
         const beatDiffs: number[] = []; const sameDiffs: number[] = [];
-        for (let i = 1; i < shots.length; i += 1) {
-          (SIGNAL_SHOT_HOLDS[i] === SIGNAL_SHOT_HOLDS[i - 1] ? sameDiffs : beatDiffs).push(diff(shots[i - 1], shots[i]));
-        }
+        for (let i = 1; i < shots.length; i += 1) { (SIGNAL_SHOT_HOLDS[i] === SIGNAL_SHOT_HOLDS[i - 1] ? sameDiffs : beatDiffs).push(diff(shots[i - 1], shots[i])); }
         signals.push(classifySignalResponse(index, planned.domain, beatDiffs, sameDiffs));
       }
     }
     await browser.close(); browser = null;
-
     await mkdir(outDir, { recursive: true });
     const earlyPath = path.join(outDir, 'hybrid-early.png');
     const latePath = path.join(outDir, 'hybrid-late.png');
     await writeFile(earlyPath, early);
     await writeFile(latePath, late);
-
     const earlyStats = stats(earlyPx);
     const lateStats = stats(latePx);
     const failures: string[] = [];
@@ -407,7 +308,6 @@ export async function judgeHybrid(
     return { verdict: 'unjudged', reason: `headless render unavailable: ${error instanceof Error ? error.message : String(error)}`, layers: [] };
   }
 }
-
 export interface HybridArtifacts {
   readonly htmlPath: string;
   readonly manifestPath: string;
@@ -415,11 +315,8 @@ export interface HybridArtifacts {
   readonly medium: MediumRecord;
   readonly judgement: HybridJudgement;
 }
-
-/** Write composition.html, composition.hybrid.json and medium.json, judging the real page. */
 export async function writeHybridArtifacts(
-  outDir: string, result: CompositionResult, finalized: HybridFinalized,
-  options: { judge?: boolean; retainRejectedDraft?: boolean } = {},
+  outDir: string, result: CompositionResult, finalized: HybridFinalized, options: { judge?: boolean; retainRejectedDraft?: boolean } = {},
 ): Promise<HybridArtifacts> {
   await mkdir(outDir, { recursive: true });
   const htmlPath = path.join(outDir, 'composition.html');
@@ -461,14 +358,10 @@ export async function writeHybridArtifacts(
   await writeFileAtomic(manifestPath, JSON.stringify(manifest, null, 2) + '\n');
   return { htmlPath, manifestPath, mediumPath, medium, judgement };
 }
-
-
 async function judgeHybridExport(outDir: string, finalized: HybridFinalized, retainRejectedDraft: boolean): Promise<HybridJudgement> {
   const staging = await mkdtemp(path.join(outDir, '.hybrid-judge-'));
   try {
-    const judgement = await judgeHybrid(finalized.html, finalized.plan, staging, {
-      analyzer: finalized.build.analyzer, control: finalized.build.control,
-    });
+    const judgement = await judgeHybrid(finalized.html, finalized.plan, staging, { analyzer: finalized.build.analyzer, control: finalized.build.control, });
     if (judgement.verdict !== 'pass' && !retainRejectedDraft) {
       const bad = judgement.layers.find((layer) => layer.errors.length > 0 || !layer.alive);
       throw bad

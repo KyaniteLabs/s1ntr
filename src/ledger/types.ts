@@ -1,218 +1,63 @@
-/**
- * Phase 9: Self-Hosting Task Ledger — Type Definitions
- *
- * Defines the manifest, attempt, candidate, and decision types
- * that represent the full lifecycle of a self-hosting task.
- * All entities are persisted via SinterFS manifests, refs, and artifacts.
- */
-
 import type { SinterObjectRef } from '../fs/types.js';
-
-// ─── Enums & Status ────────────────────────────────────────────────
-
-/**
- * Task status lifecycle (enforced by TaskLedger.updateTaskStatus — the only
- * writer of `status` after createTask):
- *
- *   createTask ─► pending ──attempt──► in-progress
- *                   │ │                  │  │
- *                   │ └──────────────────┼──┴──► failed ──accept──► completed
- *                   └──accept────────────┴─────────────────────────► completed
- *                   pending | in-progress ──────────────────────────► skipped
- *
- * `completed` and `skipped` are terminal. A late manual accept may still
- * promote a `failed` task to `completed`. Nothing in the codebase writes
- * `skipped` today; it stays in the set so manifests carrying it still load.
- */
+export const STALE_IN_PROGRESS_MS = 30 * 60 * 1000;
 export const TASK_STATUSES = ['pending', 'in-progress', 'completed', 'failed', 'skipped'] as const;
 export type TaskStatus = (typeof TASK_STATUSES)[number];
-export const TASK_STATUS_TRANSITIONS: Readonly<Record<TaskStatus, readonly TaskStatus[]>> = {
-  pending: ['in-progress', 'completed', 'failed', 'skipped'],
-  'in-progress': ['completed', 'failed', 'skipped'],
-  failed: ['completed'],
-  completed: [],
-  skipped: [],
-};
-
-export function isTaskStatus(value: unknown): value is TaskStatus {
-  return typeof value === 'string' && (TASK_STATUSES as readonly string[]).includes(value);
-}
-
-/**
- * Lenient read of a persisted status: a missing or unrecognised value (a
- * hand-edited or older manifest) is treated as `pending` for transition
- * purposes, matching the pre-state-machine behaviour where any move was
- * allowed. The stored value itself is never rewritten until a legal move
- * is applied.
- */
-export function normalizeTaskStatus(value: unknown): TaskStatus {
-  return isTaskStatus(value) ? value : 'pending';
-}
-
-export function canTransitionTask(from: unknown, to: TaskStatus): boolean {
-  return TASK_STATUS_TRANSITIONS[normalizeTaskStatus(from)].includes(to);
-}
-
+export const TASK_STATUS_TRANSITIONS: Readonly<Record<TaskStatus, readonly TaskStatus[]>> = { pending: ['in-progress', 'completed', 'failed', 'skipped'], 'in-progress': ['pending', 'completed', 'failed', 'skipped'], failed: ['completed'], completed: [], skipped: [], };
+export function isTaskStatus(value: unknown): value is TaskStatus { return typeof value === 'string' && (TASK_STATUSES as readonly string[]).includes(value); }
+export function normalizeTaskStatus(value: unknown): TaskStatus { return isTaskStatus(value) ? value : 'pending'; }
+export function canTransitionTask(from: unknown, to: TaskStatus): boolean { return TASK_STATUS_TRANSITIONS[normalizeTaskStatus(from)].includes(to); }
 export class IllegalTaskTransitionError extends Error {
   constructor(readonly taskId: string, readonly from: unknown, readonly to: TaskStatus) {
     super(`Illegal task transition for ${taskId}: ${String(from)} -> ${to}`);
     this.name = 'IllegalTaskTransitionError';
   }
 }
-
-/** Task class — determines difficulty, scope, and agent assignment */
 export type TaskClass = 'leaf' | 'wiring' | 'harness-quality' | 'orchestrator';
-
-// ─── File Access Policy ────────────────────────────────────────────
-
-/** Bounded file access policy for task execution */
-export interface FileAccessPolicy {
-  /** Glob patterns for files the task is allowed to modify */
-  allowlist: string[];
-  /** Glob patterns for files the task must NOT modify */
-  denylist: string[];
-}
-
-// ─── Task Manifest ─────────────────────────────────────────────────
-
-/**
- * Task manifest — the core entity.
- * Stored as a SinterFS manifest at `task/<id>/manifest`.
- */
+export interface FileAccessPolicy { allowlist: string[]; denylist: string[]; }
 export interface TaskManifest {
-  /** Unique task identifier (e.g., 'L001', 'W001') */
   id: string;
-  /** Short human-readable title */
   title: string;
-  /** Detailed description of what the task should accomplish */
   description: string;
-  /** Task classification — determines agent pool and retry budget */
   taskClass: TaskClass;
-  /** Current lifecycle status */
   status: TaskStatus;
-  /** File boundaries for task execution */
   files: FileAccessPolicy;
-  /** Shell command to verify task completion (default: 'pnpm test') */
   verifyCommand: string;
-  /** Scoring criteria passed to ScoringEngine for semantic evaluation */
   scoringCriteria: string[];
-  /** Lane assignment for parallel execution */
   lane: number;
-  /** Number of attempts recorded so far */
   attemptCount: number;
-  /** Maximum attempts before marking as failed */
   maxAttempts: number;
-  /** ISO 8601 timestamp when the task was created */
   createdAt: string;
-  /** ISO 8601 timestamp when the task was last updated */
   updatedAt: string;
 }
-
-// ─── Task Attempt ──────────────────────────────────────────────────
-
-/**
- * A single attempt at executing a task.
- * Stored as a SinterFS manifest + ref at `task/<id>/attempt/<attempt-id>`.
- */
 export interface TaskAttempt {
-  /** Unique attempt identifier */
   id: string;
-  /** Parent task identifier */
   taskId: string;
-  /** The prompt sent to RalphLoop */
   prompt: string;
-  /** RalphLoop run ID (from LoopResult.timestamp) */
   runId: string;
-  /** ISO 8601 timestamp when execution started */
   startedAt: string;
-  /** ISO 8601 timestamp when execution completed */
   completedAt: string;
-  /** Duration in milliseconds */
   duration: number;
-  /** Number of RalphLoop iterations */
   iterations: number;
-  /** Whether RalphLoop reported completion */
   completed: boolean;
-  /** RalphLoop's reason for stopping */
   reason: string;
-  /** Final quality score from RalphLoop (0–1) */
   finalScore: number;
-  /** Ref to the generated artifact (set after verification) */
   artifactRef: SinterObjectRef | null;
 }
-
-// ─── Task Candidate ───────────────────────────────────────────────
-
-/**
- * A verified candidate output for a task.
- * Stored as a SinterFS artifact + ref at `task/<id>/candidate/<candidate-id>`.
- */
 export interface TaskCandidate {
-  /** Unique candidate identifier */
   id: string;
-  /** Parent task identifier */
   taskId: string;
-  /** Parent attempt identifier */
   attemptId: string;
-  /** The generated code */
   code: string;
-  /** Semantic score from ScoringEngine (0–1) */
   semanticScore: number;
-  /** Whether the verify command passed */
   testPassed: boolean;
-  /** ISO 8601 timestamp when the candidate was evaluated */
   evaluatedAt: string;
-  /** Captured stdout from the verify command */
   verifyStdout?: string;
-  /** Captured stderr from the verify command */
   verifyStderr?: string;
 }
-
-// ─── Task Decision ─────────────────────────────────────────────────
-
-/**
- * An acceptance or rejection decision for a candidate.
- * Stored as a SinterFS manifest at `task/<id>/decision/<decision-id>`.
- */
-export interface TaskDecision {
-  /** Unique decision identifier */
-  id: string;
-  /** Parent task identifier */
-  taskId: string;
-  /** Candidate this decision applies to */
-  candidateId: string;
-  /** The decision */
-  decision: 'accepted' | 'rejected';
-  /** Human-readable rationale */
-  rationale: string;
-  /** Combined score at decision time */
-  score: number;
-  /** ISO 8601 timestamp when the decision was made */
-  decidedAt: string;
-}
-
-// ─── Phase 10: Autonomous Development Conveyor ─────────────────────
-
-/** @architecture Phase 10 conveyor types for autonomous task processing */
-export type FailureClass =
-  | 'generator-weakness' | 'verifier-opacity' | 'harness-issue'
-  | 'task-spec-issue' | 'provider-issue';
-
-export interface FileCoverage {
-  path: string;
-  statementPct: number;
-  branchPct: number;
-  functionPct: number;
-  statementTotal: number;
-}
-
-export interface SourceAnnotation {
-  file: string;
-  line: number;
-  kind: 'TODO' | 'FIXME' | 'HACK';
-  text: string;
-}
-
+export interface TaskDecision { id: string; taskId: string; candidateId: string; decision: 'accepted' | 'rejected'; rationale: string; score: number; decidedAt: string; }
+export type FailureClass = | 'generator-weakness' | 'verifier-opacity' | 'harness-issue' | 'task-spec-issue' | 'provider-issue';
+export interface FileCoverage { path: string; statementPct: number; branchPct: number; functionPct: number; statementTotal: number; }
+export interface SourceAnnotation { file: string; line: number; kind: 'TODO' | 'FIXME' | 'HACK'; text: string; }
 export interface ConveyorTaskResult {
   taskId: string;
   status: 'accepted' | 'failed' | 'escalated';
@@ -222,7 +67,6 @@ export interface ConveyorTaskResult {
   durationMs: number;
   failureClass?: FailureClass;
 }
-
 export interface ConveyorBatchResult {
   batchId: string;
   startedAt: string;
@@ -237,10 +81,6 @@ export interface ConveyorBatchResult {
   failureBreakdown: Record<FailureClass, number>;
   results: ConveyorTaskResult[];
 }
-
-// ─── CLI Action ────────────────────────────────────────────────────
-
-/** Discriminated union for CLI subcommand parsing */
 export type LedgerCLIAction =
   | { command: 'list'; lane?: number }
   | { command: 'show'; taskId: string }

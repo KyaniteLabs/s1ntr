@@ -3,7 +3,24 @@
 (function (root) {
   'use strict';
   var perm = new Uint8Array(512);
+  var rngState = 1337;
+  function nextRand() {
+    rngState = (rngState + 0x6d2b79f5) >>> 0;
+    var t = Math.imul(rngState ^ (rngState >>> 15), 1 | rngState);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  }
+  function createRng(s) {
+    var st = (s >>> 0) || 1337;
+    return function () {
+      st = (st + 0x6d2b79f5) >>> 0;
+      var t = Math.imul(st ^ (st >>> 15), 1 | st);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  }
   function seed(s) {
+    rngState = (s >>> 0) || 1337;
     var p = [], i, x = (s >>> 0) || 1;
     for (i = 0; i < 256; i++) p[i] = i;
     for (i = 255; i > 0; i--) { x ^= x << 13; x >>>= 0; x ^= x >>> 17; x ^= x << 5; x >>>= 0; var j = x % (i + 1), t = p[i]; p[i] = p[j]; p[j] = t; }
@@ -32,7 +49,8 @@
   function angle(x, y, t, scale) { return noise3(x * (scale || 0.005), y * (scale || 0.005), t || 0) * Math.PI * 4; }
   function Flow(w, h, o) {
     o = o || {}; this.w = w; this.h = h; this.scale = o.scale || 0.004; this.speed = o.speed || 1.4; this.t = 0; this.mode = o.mode || 'angle';
-    this.p = []; for (var i = 0; i < (o.count || 600); i++) this.p.push({ x: Math.random() * w, y: Math.random() * h, px: 0, py: 0 });
+    this.rand = o.seed != null ? createRng(o.seed) : nextRand;
+    this.p = []; for (var i = 0; i < (o.count || 600); i++) this.p.push({ x: this.rand() * w, y: this.rand() * h, px: 0, py: 0 });
   }
   /** Advance one frame and draw short strokes (ctx.strokeStyle/lineWidth are yours). */
   Flow.prototype.step = function (ctx, dt) {
@@ -43,10 +61,40 @@
       if (this.mode === 'curl') { var c = curl(q.x * this.scale, q.y * this.scale, this.t); vx = c[0]; vy = c[1]; var m = Math.hypot(vx, vy) || 1; vx /= m; vy /= m; }
       else { var a = angle(q.x, q.y, this.t, this.scale); vx = Math.cos(a); vy = Math.sin(a); }
       q.px = q.x; q.py = q.y; q.x += vx * this.speed; q.y += vy * this.speed;
-      if (q.x < 0 || q.x > this.w || q.y < 0 || q.y > this.h) { q.x = Math.random() * this.w; q.y = Math.random() * this.h; q.px = q.x; q.py = q.y; }
+      if (q.x < 0 || q.x > this.w || q.y < 0 || q.y > this.h) { q.x = this.rand() * this.w; q.y = this.rand() * this.h; q.px = q.x; q.py = q.y; }
       ctx.moveTo(q.px, q.py); ctx.lineTo(q.x, q.y);
     }
     ctx.stroke();
   };
-  root.SinterFlow = { seed: seed, noise2: noise2, noise3: noise3, curl: curl, angle: angle, Flow: Flow };
+  /** Trace a single tapered curl streamline starting at (x0, y0). */
+  function streamline(ctx, x0, y0, steps, opts) {
+    opts = opts || {};
+    var n = Math.max(2, Math.floor(steps || 36));
+    var len = opts.stepLen || 6;
+    var scale = opts.scale || 0.004;
+    var t = opts.t || 0;
+    var w = opts.width || (ctx && ctx.canvas ? ctx.canvas.width : 1280);
+    var h = opts.height || (ctx && ctx.canvas ? ctx.canvas.height : 720);
+    var x = x0, y = y0, pts = [[x, y]];
+    for (var i = 0; i < n; i++) {
+      var c = curl(x * scale, y * scale, t);
+      var m = Math.hypot(c[0], c[1]) || 1;
+      x += (c[0] / m) * len;
+      y += (c[1] / m) * len;
+      if (x < -32 || x > w + 32 || y < -32 || y > h + 32) break;
+      pts.push([x, y]);
+    }
+    if (pts.length < 2) return pts;
+    var baseW = opts.lineWidth || 1.6;
+    ctx.save();
+    ctx.lineCap = 'round';
+    for (var j = 1; j < pts.length; j++) {
+      var taper = Math.sin((j / (pts.length - 1)) * Math.PI);
+      ctx.lineWidth = Math.max(0.5, baseW * (0.35 + taper * 0.85));
+      ctx.beginPath(); ctx.moveTo(pts[j - 1][0], pts[j - 1][1]); ctx.lineTo(pts[j][0], pts[j][1]); ctx.stroke();
+    }
+    ctx.restore();
+    return pts;
+  }
+  root.SinterFlow = { seed: seed, noise2: noise2, noise3: noise3, curl: curl, angle: angle, Flow: Flow, streamline: streamline };
 })(typeof window !== 'undefined' ? window : globalThis);

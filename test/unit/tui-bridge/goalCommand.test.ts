@@ -51,7 +51,7 @@ vi.mock('../../../src/core/EventBus.js', () => ({
   EventTypes: { SWARM_ROUND: 'SWARM_ROUND' },
 }));
 
-vi.mock('../../../src/chat/ConversationManager.js', () => ({
+vi.mock('../../../src/conversation/ConversationManager.js', () => ({
   ConversationManager: vi.fn(function(this: any) { this.startNewSession = vi.fn(); }),
 }));
 

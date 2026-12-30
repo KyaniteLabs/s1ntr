@@ -1,33 +1,15 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { PRESERVED_CREATIVE_DOMAINS } from './RepoIndexLite.js';
-
-export interface CreativeDomainGauntletDomain {
-  id: string;
-  label: string;
-  prompt: string;
-  implementationFiles: string[];
-  verification: string;
-}
-
+export interface CreativeDomainGauntletDomain { id: string; label: string; prompt: string; implementationFiles: string[]; verification: string; }
 export interface CreativeDomainGauntletResult {
   mode: 'source-contract';
   ready: boolean;
   total: number;
   passed: number;
   failed: number;
-  domains: Array<CreativeDomainGauntletDomain & {
-    status: 'pass' | 'fail';
-    checks: {
-      route: boolean;
-      implementation: boolean;
-      verification: boolean;
-      preserved: boolean;
-      liveExecution: boolean;
-    };
-  }>;
+  domains: Array<CreativeDomainGauntletDomain & { status: 'pass' | 'fail'; checks: { route: boolean; implementation: boolean; verification: boolean; preserved: boolean; liveExecution: boolean; }; }>;
 }
-
 export const CREATIVE_DOMAIN_GAUNTLET_DOMAINS: readonly CreativeDomainGauntletDomain[] = [
   { id: 'p5', label: 'p5', prompt: 'create a p5 generative sketch', implementationFiles: ['src/generators/p5/P5GeneratorV2.ts'], verification: 'P5Generator|GeneratorRegistry' },
   { id: 'glsl', label: 'GLSL', prompt: 'create a GLSL fragment shader', implementationFiles: ['src/generators/glsl/ShaderGenerator.ts'], verification: 'ShaderGenerator|GLSL' },
@@ -43,7 +25,6 @@ export const CREATIVE_DOMAIN_GAUNTLET_DOMAINS: readonly CreativeDomainGauntletDo
   { id: 'dataviz', label: 'DataViz', prompt: 'create a D3 data visualization', implementationFiles: ['src/generators/dataviz/DataVizGenerator.ts'], verification: 'DataVizGenerator|dataviz' },
   { id: 'nbe', label: 'NBE', prompt: 'create a neural bloom engine render', implementationFiles: ['src/generators/nbe/NbeGenerator.ts'], verification: 'NbeGenerator|nbe' },
 ] as const;
-
 export function runCreativeDomainGauntlet(repoRoot = process.cwd()): CreativeDomainGauntletResult {
   const domains = CREATIVE_DOMAIN_GAUNTLET_DOMAINS.map((domain) => {
     const implementation = domain.implementationFiles.every((file) => fs.existsSync(path.join(repoRoot, file)));
@@ -55,11 +36,7 @@ export function runCreativeDomainGauntlet(repoRoot = process.cwd()): CreativeDom
       || preservedDomain.toLowerCase() === domain.label.toLowerCase(),
     );
     const checks = { route, implementation, verification, preserved, liveExecution };
-    return {
-      ...domain,
-      checks,
-      status: route && implementation && verification && preserved ? 'pass' as const : 'fail' as const,
-    };
+    return { ...domain, checks, status: route && implementation && verification && preserved ? 'pass' as const : 'fail' as const, };
   });
   const passed = domains.filter((domain) => domain.status === 'pass').length;
   const failed = domains.length - passed;

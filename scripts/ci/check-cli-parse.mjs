@@ -1,11 +1,8 @@
 #!/usr/bin/env node
-// Fails when a CLI entry file does not parse. bin/sinter is plain JavaScript, so tsc and the organ
-// check pass over a syntax error (a dropped `finally` once shipped through a merge that way).
 import { execFileSync } from 'node:child_process';
 import { readdirSync, existsSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-
 const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const binDir = join(root, 'bin');
 const files = existsSync(binDir)

@@ -35,7 +35,7 @@ vi.mock('../../../src/composition/CompositeRenderGate.js', () => ({
   DEMOTED_OPACITY_FACTOR: 0.7,
 }));
 
-import { CompositionOrchestrator } from '../../../src/composition/CompositionOrchestrator.js';
+import { assertLegacyComposeSpec, CompositionOrchestrator, ComposeSpecError } from '../../../src/composition/CompositionOrchestrator.js';
 import { LLMClient, LLMTimeoutError } from '../../../src/llm/LLMClient.js';
 import { exceedsWashoutBudget } from '../../../src/composition/BlendBudget.js';
 import { extractLayerHtml } from '../../../src/composition/LayerPngExporter.js';
@@ -890,5 +890,14 @@ describe('CompositionOrchestrator.decomposePrompt — audio invitation gating (#
     await CompositionOrchestrator.decomposePrompt(brief, llm);
     expect(captured[0]).toContain('"tone"');
     expect(captured[0]).toContain('"strudel"');
+  });
+});
+
+describe('assertLegacyComposeSpec', () => {
+  it.each(['constructor', 'toString', '__proto__'])('rejects prototype name %s instead of treating it as a domain', (domain) => {
+    expect(() => assertLegacyComposeSpec({ layers: [{ domain, code: 'x' }] }))
+      .toThrow(ComposeSpecError);
+    expect(() => assertLegacyComposeSpec({ layers: [{ domain, code: 'x' }] }))
+      .toThrow('is not a known layer domain');
   });
 });

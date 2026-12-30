@@ -1,6 +1,5 @@
 import { PromptLibrary } from './PromptLibrary.js';
 import { SERVICE_DEFAULTS } from '../constants/index.js';
-
 PromptLibrary.register({
   id: 'three.generate',
   version: '2.1.1',

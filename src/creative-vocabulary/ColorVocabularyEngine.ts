@@ -1,5 +1,4 @@
 import type { CreativeQuestion, CreativeTerm, CreativeVocabularyEngine } from './types.js';
-
 export interface ColorPreferences extends Record<string, unknown> {
   hue?: string;
   value?: 'dark' | 'light';
@@ -7,10 +6,8 @@ export interface ColorPreferences extends Record<string, unknown> {
   saturation?: 'muted' | 'vivid';
   temperature?: 'warm' | 'cool';
 }
-
 export class ColorVocabularyEngine implements CreativeVocabularyEngine<ColorPreferences> {
   readonly domain = 'color' as const;
-
   describeTerms(): CreativeTerm[] {
     return [
       term('hue', 'Hue', 'The color family, such as blue, red, green, or violet.'),
@@ -21,7 +18,6 @@ export class ColorVocabularyEngine implements CreativeVocabularyEngine<ColorPref
       term('temperature', 'Temperature', 'Whether colors feel warmer, cooler, or balanced.'),
     ];
   }
-
   inferPreferences(text: string): Partial<ColorPreferences> {
     const lower = text.toLowerCase();
     return {
@@ -35,14 +31,9 @@ export class ColorVocabularyEngine implements CreativeVocabularyEngine<ColorPref
       ...(/(cool|blue|cyan|ice)/.test(lower) ? { temperature: 'cool' as const } : {}),
     };
   }
-
   suggestQuestions(): CreativeQuestion[] {
-    return [
-      { id: 'color.saturation', question: 'Do you want the colors to feel muted, balanced, or vivid?', terms: ['saturation'], optional: true },
-      { id: 'color.contrast', question: 'Should contrast feel soft and atmospheric or crisp and legible?', terms: ['contrast', 'value'], optional: true },
-    ];
+    return [ { id: 'color.saturation', question: 'Do you want the colors to feel muted, balanced, or vivid?', terms: ['saturation'], optional: true }, { id: 'color.contrast', question: 'Should contrast feel soft and atmospheric or crisp and legible?', terms: ['contrast', 'value'], optional: true }, ];
   }
-
   buildPromptHints(preferences: Partial<ColorPreferences>): string[] {
     const hints: string[] = [];
     if (preferences.saturation === 'muted') hints.push('Favor muted saturation.');
@@ -54,7 +45,4 @@ export class ColorVocabularyEngine implements CreativeVocabularyEngine<ColorPref
     return hints;
   }
 }
-
-function term(id: string, label: string, description: string): CreativeTerm {
-  return { id, label, description, layer: 'creative-preference' };
-}
+function term(id: string, label: string, description: string): CreativeTerm { return { id, label, description, layer: 'creative-preference' }; }

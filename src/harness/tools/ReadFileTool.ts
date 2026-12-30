@@ -1,14 +1,8 @@
-/**
- * ReadFile Tool - Read file content safely
- */
-
 import fs from 'node:fs/promises';
 import { Tool, type ToolResult, type ReadFileParams, type ReadFileResult } from './types.js';
-
 export class ReadFileTool extends Tool {
   readonly name = 'readFile';
   readonly description = 'Read the contents of a file';
-
   private numericParam(value: unknown, fallback: number): number {
     if (typeof value === 'number' && Number.isFinite(value)) return value;
     if (typeof value === 'string' && value.trim() !== '') {
@@ -17,7 +11,6 @@ export class ReadFileTool extends Tool {
     }
     return fallback;
   }
-
   private optionalNumericParam(value: unknown): number | undefined {
     if (typeof value === 'number' && Number.isFinite(value)) return Math.trunc(value);
     if (typeof value === 'string' && value.trim() !== '') {
@@ -26,7 +19,6 @@ export class ReadFileTool extends Tool {
     }
     return undefined;
   }
-  
   async execute(params: unknown): Promise<ToolResult<ReadFileResult>> {
     const startTime = Date.now();
     const rawParams = params as Partial<ReadFileParams> | null | undefined;
@@ -43,12 +35,9 @@ export class ReadFileTool extends Tool {
     const limit = this.optionalNumericParam(rawParams?.limit);
     const pattern = typeof rawParams?.pattern === 'string' && rawParams.pattern.trim() !== ''
       ? rawParams.pattern
-      : typeof rawParams?.symbol === 'string' && rawParams.symbol.trim() !== ''
-        ? rawParams.symbol
-        : undefined;
+      : typeof rawParams?.symbol === 'string' && rawParams.symbol.trim() !== '' ? rawParams.symbol : undefined;
     const before = Math.max(0, this.optionalNumericParam(rawParams?.before) ?? 0);
     const after = Math.max(0, this.optionalNumericParam(rawParams?.after) ?? 0);
-    
     try {
       // Security validation
       if (!this.validatePath(filePath)) {
@@ -58,8 +47,6 @@ export class ReadFileTool extends Tool {
           duration: Date.now() - startTime,
         };
       }
-      
-      // Check if file exists
       const stats = await fs.stat(filePath).catch(() => null);
       if (!stats || !stats.isFile()) {
         return {
@@ -69,12 +56,9 @@ export class ReadFileTool extends Tool {
           duration: Date.now() - startTime,
         };
       }
-      
-      // Read file
       const content = await fs.readFile(filePath, 'utf-8');
       const lines = content.split('\n');
       const lineCount = lines.length;
-
       if (pattern) {
         const matchIndex = lines.findIndex(line => line.includes(pattern));
         if (matchIndex === -1) {
@@ -84,7 +68,6 @@ export class ReadFileTool extends Tool {
             duration: Date.now() - startTime,
           };
         }
-
         const additionalMatchesExist = lines.slice(matchIndex + 1).some(line => line.includes(pattern));
         const excerptStart = Math.max(0, matchIndex - before);
         const excerptEndExclusive = Math.min(lineCount, matchIndex + after + 1);
@@ -94,7 +77,6 @@ export class ReadFileTool extends Tool {
         const truncated = excerptStart > 0 || excerptEndExclusive < lineCount;
         const prefix = excerptStart > 0 ? `... [truncated: ${excerptStart} lines before] ...\n` : '';
         const suffix = excerptEndExclusive < lineCount ? `\n... [truncated: ${lineCount - excerptEndExclusive} more lines] ...` : '';
-
         return {
           success: true,
           data: {
@@ -110,7 +92,6 @@ export class ReadFileTool extends Tool {
           duration: Date.now() - startTime,
         };
       }
-
       const numericOffset = this.optionalNumericParam(offset);
       const numericStartLine = this.optionalNumericParam(requestedStartLine);
       const requestedOffset = numericOffset ?? (numericStartLine != null ? numericStartLine - 1 : 0);
@@ -119,7 +100,6 @@ export class ReadFileTool extends Tool {
       const page = lines.slice(safeOffset, safeOffset + pageSize);
       const startLine = lineCount === 0 ? 0 : Math.min(safeOffset + 1, lineCount);
       const endLine = safeOffset + page.length;
-
       let truncatedContent = page.join('\n');
       let truncated = false;
       if (safeOffset > 0 || endLine < lineCount) {
@@ -130,27 +110,8 @@ export class ReadFileTool extends Tool {
         const suffix = afterCount > 0 ? `\n... [truncated: ${afterCount} more lines] ...` : '';
         truncatedContent = `${prefix}${truncatedContent}${suffix}`;
       }
-      
-      return {
-        success: true,
-        data: {
-          content: truncatedContent,
-          exists: true,
-          lineCount,
-          truncated,
-          startLine,
-          endLine,
-        },
-        duration: Date.now() - startTime,
-      };
-    } catch (error) {
-      return {
-        success: false,
-        error: this.formatError(error),
-        duration: Date.now() - startTime,
-      };
-    }
+      return { success: true, data: { content: truncatedContent, exists: true, lineCount, truncated, startLine, endLine, }, duration: Date.now() - startTime, };
+    } catch (error) { return { success: false, error: this.formatError(error), duration: Date.now() - startTime, }; }
   }
 }
-
 export const readFileTool = new ReadFileTool();

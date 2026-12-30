@@ -467,6 +467,19 @@ describe('PromptBuilder.build() — tiny tier', () => {
     expect(result.user).toContain('<rules>code only; no explanations</rules>');
   });
 
+  it('carries a compact aesthetics block for visual domains', () => {
+    setupTier('tiny', 8000);
+    const builder = new PromptBuilder(makeConfig());
+
+    const result = builder.build(FULL_CONTEXT);
+    const aesthetics = result.combined?.match(/<aesthetics>\n([\s\S]*?)\n<\/aesthetics>/)?.[1] ?? '';
+
+    expect(result.combined).toContain('<aesthetics>');
+    expect(aesthetics.split('\n')).toHaveLength(3);
+    expect(aesthetics).toMatch(/Composition/);
+    expect(aesthetics).toMatch(/Palette/);
+  });
+
   it('sets combined field equal to user field', () => {
     setupTier('tiny', 8000);
     const builder = new PromptBuilder(makeConfig());
@@ -531,10 +544,10 @@ describe('getExample() via local tier build', () => {
     const result = builder.build(ctx);
 
     expect(result.user).toContain('function setup()');
-    expect(result.user).toContain('createCanvas(400, 400)');
+    expect(result.user).toContain('createCanvas(windowWidth, windowHeight)');
     expect(result.user).toContain('function draw()');
-    expect(result.user).toContain('background(220)');
-    expect(result.user).toContain('circle(200, 200, 50)');
+    expect(result.user).toContain('// BLUEPRINT:');
+    expect(result.user).toContain('for (const g of grains)');
   });
 
   it('returns shader example with void main', () => {
@@ -545,8 +558,9 @@ describe('getExample() via local tier build', () => {
     const result = builder.build(ctx);
 
     expect(result.user).toContain('void main()');
-    expect(result.user).toContain('gl_FragCoord.xy / u_resolution.xy');
-    expect(result.user).toContain('gl_FragColor = vec4(uv, 0.5, 1.0)');
+    expect(result.user).toContain('uniform float u_time;');
+    expect(result.user).toContain('(gl_FragCoord.xy - 0.5 * u_resolution) / u_resolution.y');
+    expect(result.user).toContain('gl_FragColor = vec4(col, 1.0)');
   });
 
   it('returns three.js example with THREE.Scene', () => {
@@ -557,8 +571,9 @@ describe('getExample() via local tier build', () => {
     const result = builder.build(ctx);
 
     expect(result.user).toContain('THREE.Scene');
-    expect(result.user).toContain('THREE.PerspectiveCamera(75, width / height)');
-    expect(result.user).toContain('THREE.WebGLRenderer()');
+    expect(result.user).toContain('renderer.setSize(window.innerWidth, window.innerHeight)');
+    expect(result.user).toContain('renderer.toneMapping = THREE.ACESFilmicToneMapping');
+    expect(result.user).toContain('new THREE.WebGLRenderer(');
     expect(result.user).toContain('renderer.render(scene, camera)');
   });
 
@@ -579,11 +594,11 @@ describe('getExample() via local tier build', () => {
 // ── summarizeDocs() (tested indirectly via build with local tier) ────────
 
 describe('summarizeDocs() via local tier build', () => {
-  it('includes full docs when under 500 chars', () => {
+  it('includes full docs when under 1600 chars', () => {
     setupTier('local', 16000);
     const builder = new PromptBuilder(makeConfig());
 
-    const shortDocs = 'A'.repeat(200);
+    const shortDocs = 'A'.repeat(600);
     const ctx: PromptContext = {
       ...MINIMAL_CONTEXT,
       domain: 'p5',
@@ -595,11 +610,11 @@ describe('summarizeDocs() via local tier build', () => {
     expect(result.system).not.toContain('[... docs truncated ...]');
   });
 
-  it('truncates docs and adds truncation marker when over 500 chars', () => {
+  it('truncates docs and adds truncation marker when over 1600 chars', () => {
     setupTier('local', 16000);
     const builder = new PromptBuilder(makeConfig());
 
-    const longDocs = 'A'.repeat(800);
+    const longDocs = 'A'.repeat(2000);
     const ctx: PromptContext = {
       ...MINIMAL_CONTEXT,
       domain: 'p5',
@@ -607,18 +622,18 @@ describe('summarizeDocs() via local tier build', () => {
     };
     const result = builder.build(ctx);
 
-    // The first 500 chars should be present
-    expect(result.system).toContain('A'.repeat(500));
+    // The first 1600 chars should be present
+    expect(result.system).toContain('A'.repeat(1600));
     expect(result.system).toContain('[... docs truncated ...]');
     // The truncated portion should NOT be present
-    expect(result.system).not.toContain('A'.repeat(501));
+    expect(result.system).not.toContain('A'.repeat(1601));
   });
 
-  it('keeps docs exactly at 500 chars unchanged', () => {
+  it('keeps docs exactly at 1600 chars unchanged', () => {
     setupTier('local', 16000);
     const builder = new PromptBuilder(makeConfig());
 
-    const exactDocs = 'B'.repeat(500);
+    const exactDocs = 'B'.repeat(1600);
     const ctx: PromptContext = {
       ...MINIMAL_CONTEXT,
       domain: 'p5',

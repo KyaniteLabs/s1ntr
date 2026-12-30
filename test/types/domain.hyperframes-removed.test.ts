@@ -11,13 +11,14 @@ describe('hyperframes is not a generatable domain', () => {
   it('has no HYPERFRAMES enum member', () => {
     expect(Object.keys(Domain)).not.toContain('HYPERFRAMES');
     expect(isValidDomain('hyperframes')).toBe(false);
-    expect(VIDEO_DOMAINS).toEqual([]);
+    // datamosh (medium 15) and cinema (medium 16) are video domains; hyperframes/revideo stay removed.
+    expect(VIDEO_DOMAINS).toEqual([Domain.DATAMOSH, Domain.CINEMA]);
     expect(isLiminalProductionDomain('hyperframes')).toBe(false);
   });
-  it('old stored runs load as custom', () => {
-    expect(REMOVED_ART_DOMAIN_ALIASES.hyperframes).toBe(Domain.CUSTOM);
-    expect(normalizeDomain('hyperframes')).toBe(Domain.CUSTOM);
-    expect(legacyDomainId('HyperFrames')).toBe('custom');
+  it('old stored runs load as freeform', () => {
+    expect(REMOVED_ART_DOMAIN_ALIASES.hyperframes).toBe(Domain.FREEFORM);
+    expect(normalizeDomain('hyperframes')).toBe(Domain.FREEFORM);
+    expect(legacyDomainId('HyperFrames')).toBe('freeform');
     expect(canonicalDomainId('hyperframes')).toBe('hyperframes'); // engine id untouched
     expect(entryNameForDomain('hyperframes')).toBe('custom');
   });

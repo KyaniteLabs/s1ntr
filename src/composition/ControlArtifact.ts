@@ -1,22 +1,18 @@
-import {
-  validateControlRecipe,
-  type ControlRecipe,
-} from './ControlRecipe.js';
-import { VENDOR_ASSETS } from '../utils/vendorAssets.js';
+import { validateControlRecipe, type ControlRecipe, } from './ControlRecipe.js';
+import { VENDOR_ASSETS, sourceOfferComment } from '../utils/vendorAssets.js';
 import { scriptSafe } from '../utils/scriptEmbed.js';
-
+import { buildHauteAtelierWrapperStyleBlock, resolveActiveHauteAtelierTheme, } from '../config/HauteAtelierThemes.js';
 function dependencyScripts(recipe: ControlRecipe): string {
   const domains = new Set(recipe.layers.map(layer => layer.domain));
   return [
     domains.has('p5')
-      ? `<script src="${VENDOR_ASSETS.p5}"></script>`
+      ? `${sourceOfferComment(VENDOR_ASSETS.p5)}<script src="${VENDOR_ASSETS.p5}"></script>`
       : '',
     domains.has('tone') || domains.has('music')
       ? `<script src="${VENDOR_ASSETS.tone}"></script>`
       : '',
   ].filter(Boolean).join('\n');
 }
-
 export function embeddedRuntime(recipe: ControlRecipe): string {
   const json = scriptSafe(JSON.stringify(recipe));
   return `
@@ -230,10 +226,8 @@ const api = {
 };
 window.SinterControl = api;`;
 }
-
 function layerScripts(recipe: ControlRecipe): string {
-  return [...recipe.layers]
-    .sort((a, b) => a.order - b.order || a.id.localeCompare(b.id))
+  return [...recipe.layers] .sort((a, b) => a.order - b.order || a.id.localeCompare(b.id))
     .map(layer => `<script data-control-layer="${layer.id}">
 ((api) => {
 ${scriptSafe(layer.code)}
@@ -241,24 +235,25 @@ ${scriptSafe(layer.code)}
 </script>`)
     .join('\n');
 }
-
 export function generateControlArtifact(recipe: ControlRecipe): string {
   validateControlRecipe(recipe);
+  const active = resolveActiveHauteAtelierTheme();
   const unlock = recipe.audio.ownerLayerId
-    ? '<button id="sinter-audio-unlock" style="position:fixed;top:16px;right:16px;z-index:2147483647">Start composition</button>'
+    ? '<button id="sinter-audio-unlock" class="ha-btn" style="position:fixed;top:16px;right:16px;z-index:2147483647;padding:9px 14px;border:1px solid var(--ha-action-deep);background:var(--ha-action);color:var(--ha-action-ink);box-shadow:var(--ha-rabbet)">Start composition</button>'
     : '';
   const automaticStart = recipe.audio.ownerLayerId
     ? `document.getElementById('sinter-audio-unlock').addEventListener('click', () => {
   window.SinterControl.start({ userGesture: true });
 }, { once: true });`
     : 'window.SinterControl.start();';
-
   return `<!doctype html>
-<html lang="en">
+<html lang="en" data-sinter-theme="${active.system}" data-sinter-mode="${active.polarity}">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>${recipe.id}</title>
+  ${buildHauteAtelierWrapperStyleBlock(active.system, active.polarity)}
+  <style>html,body{margin:0;background:var(--ha-bg);color:var(--ha-text);font-family:var(--ha-font-body)}</style>
   ${dependencyScripts(recipe)}
 </head>
 <body>

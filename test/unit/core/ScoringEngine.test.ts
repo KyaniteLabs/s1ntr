@@ -1748,6 +1748,38 @@ describe('ScoringEngine', () => {
       expect(result.scoreState).toBe('unscored');
     });
 
+    it('aborts the stalled evaluator call when the attempt times out', async () => {
+      const signals: AbortSignal[] = [];
+      mockLLMClientInstance.generate.mockReset();
+      mockLLMClientInstance.generate.mockImplementation((_system: string, _user: string, signal?: AbortSignal) => {
+        signals.push(signal!);
+        return new Promise(() => undefined);
+      });
+      const fakeLLM = new (await import('../../../src/llm/LLMClient.js')).LLMClient({ role: 'evaluator' });
+      await scoreRenderedEvidence(
+        { timingMs: 200, infraUnavailable: false, candidateFailure: false },
+        'code', 'brief', fakeLLM, undefined, { timeoutMs: 20 },
+      );
+
+      expect(signals).toHaveLength(2);
+      expect(signals.every(signal => signal.aborted)).toBe(true);
+      expect(signals[0].reason.message).toMatch(/^LLM call timed out after 20ms$/);
+    });
+
+    it('does not retry a stalled evaluator when the deadline leaves less than a full attempt', async () => {
+      mockLLMClientInstance.generate.mockReset();
+      mockLLMClientInstance.generate.mockReturnValue(new Promise(() => undefined));
+      const fakeLLM = new (await import('../../../src/llm/LLMClient.js')).LLMClient({ role: 'evaluator' });
+      const result = await scoreRenderedEvidence(
+        { timingMs: 200, infraUnavailable: false, candidateFailure: false },
+        'code', 'brief', fakeLLM, undefined,
+        { timeoutMs: 20, deadlineAt: Date.now() + 30 },
+      );
+
+      expect(mockLLMClientInstance.generate).toHaveBeenCalledTimes(1);
+      expect(result.scoreState).toBe('unscored');
+    });
+
     it('does not retry an evaluator error that is not a timeout', async () => {
       mockLLMClientInstance.generate.mockReset();
       mockLLMClientInstance.generate.mockRejectedValue(new Error('401 invalid key'));

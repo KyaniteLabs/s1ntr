@@ -1,62 +1,76 @@
-/**
- * CreativeWeaknessEmitter — Phase 16
- *
- * Detects recurring creative weaknesses from garden health data,
- * evaluation scores, and compost failure patterns, then emits
- * improvement tasks for the engineering pipeline.
- */
-
+import { mkdirSync } from 'node:fs';
+import path from 'node:path';
+import { withFileLockSync } from '../utils/fileLock.js';
+import { readValidatedJsonSync, writeValidatedJsonSync } from '../utils/safeJsonStore.js';
 import type { GardenHealthMetrics } from './GardenHealthMonitor.js';
 import type { StagnationResult } from './StagnationDetector.js';
-
 export type WeaknessCategory =
-  | 'generator-adapter'
-  | 'critic-blind-spot'
-  | 'archive-indexing'
-  | 'rendering-bottleneck'
-  | 'audio-mapping'
-  | 'descriptor-coverage'
-  | 'novelty-collapse';
-
-export interface CreativeWeakness {
-  id: string;
-  category: WeaknessCategory;
-  severity: number;
-  description: string;
-  evidence: string[];
-  suggestedFix: string;
-  detectedAt: string;
+  | 'generator-adapter' | 'critic-blind-spot' | 'archive-indexing' | 'rendering-bottleneck' | 'audio-mapping' | 'descriptor-coverage' | 'novelty-collapse';
+export interface CreativeWeakness { id: string; category: WeaknessCategory; severity: number; description: string; evidence: string[]; suggestedFix: string; detectedAt: string; }
+export interface CreativeWeaknessEmitterConfig { minSeverity?: number; maxPerAnalysis?: number; storePath?: string; }
+export function creativeWeaknessesPath(cwd: string = process.cwd()): string { return path.join(cwd, '.sinter', 'garden', 'creative-weaknesses.json'); }
+const WEAKNESS_CATEGORIES: readonly WeaknessCategory[] = ['generator-adapter', 'critic-blind-spot', 'archive-indexing', 'rendering-bottleneck', 'audio-mapping', 'descriptor-coverage', 'novelty-collapse',];
+function isCreativeWeakness(value: unknown): value is CreativeWeakness {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  const w = value as Record<string, unknown>;
+  return typeof w.id === 'string' && WEAKNESS_CATEGORIES.includes(w.category as WeaknessCategory) && typeof w.severity === 'number' && Number.isFinite(w.severity)
+    && typeof w.description === 'string'
+    && typeof w.suggestedFix === 'string'
+    && typeof w.detectedAt === 'string'
+    && Array.isArray(w.evidence) && w.evidence.every(e => typeof e === 'string');
 }
-
-export interface CreativeWeaknessEmitterConfig {
-  /** Minimum severity to emit (default: 0.3) */
-  minSeverity?: number;
-  /** Maximum weaknesses per analysis (default: 10) */
-  maxPerAnalysis?: number;
+function parseWeaknessesArray(raw: unknown): CreativeWeakness[] {
+  if (!Array.isArray(raw) || !raw.every(isCreativeWeakness)) {
+    throw new SyntaxError('invalid creative weaknesses store');
+  }
+  return raw;
 }
-
 export class CreativeWeaknessEmitter {
   private readonly minSeverity: number;
   private readonly maxPerAnalysis: number;
+  private readonly storePath: string | undefined;
   private readonly emitted = new Map<string, CreativeWeakness>();
-
   constructor(config: CreativeWeaknessEmitterConfig = {}) {
     this.minSeverity = config.minSeverity ?? 0.3;
     this.maxPerAnalysis = config.maxPerAnalysis ?? 10;
+    this.storePath = config.storePath;
+    if (this.storePath) this.load();
   }
-
-  /**
-   * Analyze health, stagnation, and compost metrics to detect weaknesses.
-   */
+  load(): void {
+    this.emitted.clear();
+    if (!this.storePath) return;
+    const recorded = readValidatedJsonSync(this.storePath, parseWeaknessesArray, () => [], { tag: 'CreativeWeaknessEmitter' });
+    for (const w of recorded) {
+      this.emitted.set(w.category, w);
+    }
+  }
+  private persistWithLock(mutate: () => boolean): void {
+    if (!this.storePath) { mutate(); return; }
+    const prev = new Map(this.emitted);
+    let ok = false;
+    try {
+      mkdirSync(path.dirname(this.storePath), { recursive: true });
+      withFileLockSync(`${this.storePath}.lock`, () => {
+        const disk = readValidatedJsonSync(this.storePath!, parseWeaknessesArray, () => [], { tag: 'CreativeWeaknessEmitter', holdsLock: true });
+        this.emitted.clear();
+        for (const w of disk) this.emitted.set(w.category, w);
+        const changed = mutate();
+        if (changed) {
+          writeValidatedJsonSync(this.storePath!, this.getEmitted(), parseWeaknessesArray, { holdsLock: true, indent: 2, trailingNewline: true });
+        }
+        ok = true;
+      });
+    } finally {
+      if (!ok) {
+        this.emitted.clear();
+        for (const [k, v] of prev) this.emitted.set(k, v);
+      }
+    }
+  }
   analyze(
-    health: GardenHealthMetrics,
-    stagnation: StagnationResult,
-    compostFailureRate?: number,
-    evaluationVariance?: number,
+    health: GardenHealthMetrics, stagnation: StagnationResult, compostFailureRate?: number, evaluationVariance?: number,
   ): CreativeWeakness[] {
     const weaknesses: CreativeWeakness[] = [];
-
-    // 1. Novelty collapse — archive diversity declining
     if (health.nicheOccupancy > 0.8 && health.fertilityYield < 0.3) {
       weaknesses.push({
         id: `novelty-collapse-${Date.now()}`,
@@ -71,8 +85,6 @@ export class CreativeWeaknessEmitter {
         detectedAt: new Date().toISOString(),
       });
     }
-
-    // 2. Descriptor coverage — low niche occupancy after many cycles
     if (health.nicheOccupancy < 0.2 && health.archiveSize > 5) {
       weaknesses.push({
         id: `descriptor-coverage-${Date.now()}`,
@@ -87,8 +99,6 @@ export class CreativeWeaknessEmitter {
         detectedAt: new Date().toISOString(),
       });
     }
-
-    // 3. Critic blind spots — evaluation variance too high
     if (evaluationVariance !== undefined && evaluationVariance > 0.3) {
       weaknesses.push({
         id: `critic-blind-spot-${Date.now()}`,
@@ -100,8 +110,6 @@ export class CreativeWeaknessEmitter {
         detectedAt: new Date().toISOString(),
       });
     }
-
-    // 4. Compost quality — high failure rate
     if (compostFailureRate !== undefined && compostFailureRate > 0.5) {
       weaknesses.push({
         id: `generator-adapter-${Date.now()}`,
@@ -113,8 +121,6 @@ export class CreativeWeaknessEmitter {
         detectedAt: new Date().toISOString(),
       });
     }
-
-    // 5. Stagnation-driven weaknesses
     for (const signal of stagnation.signals) {
       if (signal.metric === 'fertility' && signal.value < -0.1) {
         weaknesses.push({
@@ -127,7 +133,6 @@ export class CreativeWeaknessEmitter {
           detectedAt: new Date().toISOString(),
         });
       }
-
       if (signal.metric === 'tasteAlignment' && signal.value < 0.2) {
         weaknesses.push({
           id: `audio-mapping-${Date.now()}`,
@@ -140,31 +145,21 @@ export class CreativeWeaknessEmitter {
         });
       }
     }
-
-    // Filter by severity, deduplicate, and limit
-    const filtered = weaknesses
-      .filter(w => w.severity >= this.minSeverity)
-      .filter(w => !this.emitted.has(w.category))
-      .slice(0, this.maxPerAnalysis);
-
-    for (const w of filtered) {
-      this.emitted.set(w.category, w);
-    }
-
+    let filtered: CreativeWeakness[] = [];
+    this.persistWithLock(() => {
+      filtered = weaknesses .filter(w => w.severity >= this.minSeverity) .filter(w => !this.emitted.has(w.category)) .slice(0, this.maxPerAnalysis);
+      for (const w of filtered) { this.emitted.set(w.category, w); }
+      return filtered.length > 0;
+    });
     return filtered;
   }
-
-  /**
-   * Get all previously emitted weaknesses.
-   */
-  getEmitted(): CreativeWeakness[] {
-    return [...this.emitted.values()];
-  }
-
-  /**
-   * Clear a resolved weakness.
-   */
+  getEmitted(): CreativeWeakness[] { return [...this.emitted.values()]; }
   resolve(category: WeaknessCategory): boolean {
-    return this.emitted.delete(category);
+    let resolved = false;
+    this.persistWithLock(() => {
+      resolved = this.emitted.delete(category);
+      return resolved;
+    });
+    return resolved;
   }
 }

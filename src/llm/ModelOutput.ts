@@ -7,33 +7,10 @@
  * edge (```tsx, CRLF, ~~~, an unclosed fence, an unclosed <think>) and scored
  * correct model answers as failures.
  */
-
-export interface ModelReply {
-  readonly thinking: string;
-  readonly answer: string;
-  /** False when the text ended inside an open think block. */
-  readonly thinkClosed: boolean;
-}
-
-export interface FencedBlock {
-  /** Lowercased first word of the info string; '' when the fence has none. */
-  readonly lang: string;
-  /** Line index of the opening fence and one past the last line the block owns. */
-  readonly start: number;
-  readonly end: number;
-  /** Lines between the fences, verbatim, joined with '\n'. */
-  readonly body: string;
-  readonly closed: boolean;
-}
-
+export interface ModelReply { readonly thinking: string; readonly answer: string; readonly thinkClosed: boolean; }
+export interface FencedBlock { readonly lang: string; readonly start: number; readonly end: number; readonly body: string; readonly closed: boolean; }
 const THINK_TAG_SOURCE = String.raw`<(\/?)(?:think|thinking|thinkcontent|reasoning|analysis)\b[^<>]*>`;
 const thinkTags = (): RegExp => new RegExp(THINK_TAG_SOURCE, 'gi');
-
-/** Separate reasoning from the answer. Handles closed blocks, a block left
- *  open when the budget ran out, and an orphan close tag (chat templates that
- *  open the think block inside the prompt). A reply without tags comes back
- *  verbatim; otherwise only the blank lines after the reasoning go, so
- *  artwork keeps its layout. */
 export function splitThinking(raw: string): ModelReply {
   const thinking: string[] = [];
   let answer = '';
@@ -68,33 +45,13 @@ export function splitThinking(raw: string): ModelReply {
   answer += raw.slice(cursor);
   return { thinking: joinThoughts(thinking), answer: dropLeadingBlankLines(answer), thinkClosed: true };
 }
-
-function joinThoughts(parts: readonly string[]): string {
-  return parts.map((part) => part.trim()).filter(Boolean).join('\n\n');
-}
-
-export function hasThinkTags(text: string): boolean {
-  return thinkTags().test(text);
-}
-
-/** The text with think tags removed and their words kept, for recovery that
- *  scans reasoning too. */
-export function withoutThinkTags(text: string): string {
-  return text.replace(thinkTags(), '');
-}
-
+function joinThoughts(parts: readonly string[]): string { return parts.map((part) => part.trim()).filter(Boolean).join('\n\n'); }
+export function hasThinkTags(text: string): boolean { return thinkTags().test(text); }
+export function withoutThinkTags(text: string): string { return text.replace(thinkTags(), ''); }
 const OPEN_FENCE = /^[ \t]*(`{3,}|~{3,})[ \t]*([^\r\n]*?)[ \t]*$/;
 const CLOSE_FENCE = /^[ \t]*(`{3,}|~{3,})[ \t]*$/;
 const ONE_LINE_FENCE = /^[ \t]*(`{3,})([^`]+)\1(?!`)/;
 const LANG_WORD = /^[.{]*[a-z][\w.+#-]*\}*$/i;
-
-/** Every fenced block in the text, in order. An unclosed fence runs to the
- *  end of the text. A backtick fence glued to the last code line ("}```")
- *  also closes, and "```x = 1;```" on one line is a block. A tilde run opens
- *  a fence only with a language word ("~~~js"), and a bare backtick fence
- *  that never closes opens one only when it is three backticks with code
- *  under it: "~~~ * ~~~" and "``````" rows are ASCII art. A bare fence
- *  under unfenced code closes it (see orphanClose). */
 export function fencedBlocks(text: string): FencedBlock[] {
   const lines = text.split(/\r?\n/);
   const blocks: FencedBlock[] = [];
@@ -149,14 +106,7 @@ export function fencedBlocks(text: string): FencedBlock[] {
   }
   return blocks;
 }
-
 const CODE_LINE = /[;{})]\s*$|^\s*(?:#|\/\/)/;
-
-/** A bare fence that closes code the model never opened ("void main() {...}"
- *  then "```", then prose). Read as an opener, it shifts every later pair and
- *  the prose between the model's drafts becomes the "code". It closes when the
- *  unfenced run above it is mostly code ending on a code line and the next
- *  text below it is not code. */
 function orphanClose(lines: readonly string[], from: number, at: number): FencedBlock | null {
   const run = lines.slice(from, at);
   const first = run.findIndex((line) => CODE_LINE.test(line));
@@ -169,12 +119,7 @@ function orphanClose(lines: readonly string[], from: number, at: number): Fenced
   if (next !== undefined && (CODE_LINE.test(next) || OPEN_FENCE.test(next))) return null;
   return { lang: '', start: from + first, end: at + 1, body: body.join('\n'), closed: true };
 }
-
-export function hasFence(text: string): boolean {
-  return fencedBlocks(text).length > 0;
-}
-
-/** The text with every fenced block removed: the prose around the code. */
+export function hasFence(text: string): boolean { return fencedBlocks(text).length > 0; }
 export function proseOutsideFences(text: string): string {
   const lines = text.split(/\r?\n/);
   const kept: string[] = [];
@@ -186,15 +131,11 @@ export function proseOutsideFences(text: string): string {
   kept.push(...lines.slice(cursor));
   return kept.join('\n').trim();
 }
-
-/** The block most likely to be the deliverable: the longest block whose
- *  language is preferred, else the longest block of any language. */
 export function pickCodeBlock(text: string, prefer: readonly string[] = []): FencedBlock | null {
   const blocks = fencedBlocks(text);
   const preferred = blocks.filter((block) => prefer.includes(block.lang));
   return longest(preferred.length > 0 ? preferred : blocks);
 }
-
 function longest(blocks: readonly FencedBlock[]): FencedBlock | null {
   let best: FencedBlock | null = null;
   for (const block of blocks) {
@@ -202,10 +143,6 @@ function longest(blocks: readonly FencedBlock[]): FencedBlock | null {
   }
   return best;
 }
-
-/** The HTML block a model delivered and the text before it (a doctype or a
- *  descriptor comment can sit outside the fence), or null without one: the
- *  longest html block, else the longest block whose body starts with '<'. */
 export function htmlBlock(raw: string): { readonly body: string; readonly before: string } | null {
   const { answer } = splitThinking(raw);
   const blocks = fencedBlocks(answer);
@@ -214,20 +151,11 @@ export function htmlBlock(raw: string): { readonly body: string; readonly before
   if (!block) return null;
   return { body: block.body.trim(), before: answer.split(/\r?\n/).slice(0, block.start).join('\n') };
 }
-
-/** The code a model meant to deliver: reasoning removed, the chosen block's
- *  body (or the whole answer when it has no fence). Leading blank lines and
- *  trailing whitespace go; first-line indentation stays (ASCII art). */
 export function answerCode(raw: string, prefer: readonly string[] = []): string {
   const { answer } = splitThinking(raw);
   const block = pickCodeBlock(answer, prefer);
   return tidy(block ? block.body : answer);
 }
-
-/** The JSON text a model meant to deliver: a json (or any) block, then the
- *  balanced value inside it. That is the array when the text starts with '[',
- *  else the first object, else the first array; prose around it goes. An
- *  unbalanced value runs to the end so the parser reports the real error. */
 export function answerJson(raw: string): string {
   const { answer } = splitThinking(raw);
   const block = pickCodeBlock(answer, ['json', 'jsonc', 'json5']);
@@ -237,9 +165,6 @@ export function answerJson(raw: string): string {
   if (start === -1) return text;
   return text.slice(start, jsonValueEnd(text, start));
 }
-
-/** One past the bracket that closes the value opened at start, skipping
- *  brackets inside strings; text.length when it never closes. */
 function jsonValueEnd(text: string, start: number): number {
   let depth = 0;
   let inString = false;
@@ -257,11 +182,132 @@ function jsonValueEnd(text: string, start: number): number {
   }
   return text.length;
 }
-
 function dropLeadingBlankLines(text: string): string {
   return text.replace(/^(?:[ \t]*\r?\n)+/, '');
 }
-
-function tidy(text: string): string {
-  return dropLeadingBlankLines(text).trimEnd();
+function tidy(text: string): string { return dropLeadingBlankLines(text).trimEnd(); }
+const TRAILER_REGEX_PRECEDING_KEYWORDS = new Set(['return', 'throw', 'case', 'typeof', 'void', 'delete', 'in', 'of', 'instanceof', 'yield', 'await', 'else', 'do', 'default', 'debugger', 'break', 'continue',]);
+const TRAILER_REGEX_PRECEDING_PUNCT = new Set(['(', ',', '=', ':', '[', '!', '&', '|', '?', '{', '}', ';', '+', '-', '*', '%', '<', '>', '~', '^',]);
+const TRAILER_REGEX_PAREN_KEYWORDS = new Set(['if', 'while', 'for', 'with']);
+function isInsideUnclosedJsStringOrTemplate(prefix: string): boolean {
+  let scope = prefix;
+  const fenceOpen = scope.lastIndexOf('```');
+  if (fenceOpen !== -1) {
+    const nl = scope.indexOf('\n', fenceOpen);
+    if (nl !== -1) scope = scope.slice(nl + 1);
+  }
+  const lower = scope.toLowerCase();
+  const lastScriptOpen = lower.lastIndexOf('<script');
+  if (lastScriptOpen !== -1 && lastScriptOpen > lower.lastIndexOf('</script')) {
+    const gt = scope.indexOf('>', lastScriptOpen);
+    if (gt !== -1) scope = scope.slice(gt + 1);
+  } else if (/^\s*<(?:!doctype|html|svg)\b/i.test(scope)) { return false; }
+  let quote: "'" | '"' | '`' | null = null;
+  let braceDepth = 0;
+  let prevToken = '';
+  const templateBraceDepth: number[] = [];
+  const parenRegexStack: boolean[] = [];
+  const canStartRegex = () =>
+    prevToken === '' || prevToken === 'COND_PAREN_CLOSE' || TRAILER_REGEX_PRECEDING_PUNCT.has(prevToken)
+    || TRAILER_REGEX_PRECEDING_KEYWORDS.has(prevToken);
+  for (let i = 0; i < scope.length; i += 1) {
+    const ch = scope[i];
+    const next = scope[i + 1];
+    if (quote) {
+      if (ch === '\\') {
+        i += next === '\r' && scope[i + 2] === '\n' ? 2 : 1;
+        continue;
+      }
+      if (quote === '`' && ch === '$' && next === '{') {
+        templateBraceDepth.push(braceDepth);
+        braceDepth += 1;
+        quote = null;
+        prevToken = '{';
+        i += 1;
+        continue;
+      }
+      if (ch === quote) {
+        quote = null;
+        prevToken = 'STR';
+        continue;
+      }
+      if ((quote === "'" || quote === '"') && (ch === '\n' || ch === '\r')) { quote = null; }
+      continue;
+    }
+    if (ch === '/' && next === '/') {
+      while (i < scope.length && scope[i] !== '\n' && scope[i] !== '\r' && scope[i] !== '\u2028' && scope[i] !== '\u2029') i += 1;
+      continue;
+    }
+    if (ch === '/' && next === '*') {
+      const close = scope.indexOf('*/', i + 2);
+      if (close === -1) return false;
+      i = close + 1;
+      continue;
+    }
+    if (ch === '/' && canStartRegex()) {
+      i += 1;
+      let inClass = false;
+      while (i < scope.length && scope[i] !== '\n' && scope[i] !== '\r') {
+        const rc = scope[i];
+        if (rc === '\\' && i + 1 < scope.length) {
+          i += 2;
+          continue;
+        }
+        if (rc === '[') inClass = true;
+        else if (rc === ']') inClass = false;
+        else if (rc === '/' && !inClass) break;
+        i += 1;
+      }
+      prevToken = 'REGEX';
+      continue;
+    }
+    if (ch === "'" || ch === '"' || ch === '`') {
+      quote = ch;
+      continue;
+    }
+    if (ch === '{') {
+      braceDepth += 1;
+      prevToken = '{';
+      continue;
+    }
+    if (ch === '}') {
+      if (braceDepth > 0) braceDepth -= 1;
+      if (templateBraceDepth.length > 0 && templateBraceDepth[templateBraceDepth.length - 1] === braceDepth) {
+        templateBraceDepth.pop();
+        quote = '`';
+        continue;
+      }
+      prevToken = '}';
+      continue;
+    }
+    if (ch === '(') {
+      parenRegexStack.push(TRAILER_REGEX_PAREN_KEYWORDS.has(prevToken));
+      prevToken = '(';
+      continue;
+    }
+    if (ch === ')') {
+      const allowsRegex = parenRegexStack.pop() ?? false;
+      prevToken = allowsRegex ? 'COND_PAREN_CLOSE' : ')';
+      continue;
+    }
+    if (/[A-Za-z_$]/.test(ch)) {
+      let end = i + 1;
+      while (end < scope.length && /[A-Za-z0-9_$]/.test(scope[end])) end += 1;
+      prevToken = scope.slice(i, end);
+      i = end - 1;
+      continue;
+    }
+    if (!/\s/.test(ch)) { prevToken = ch; }
+  }
+  return quote !== null || templateBraceDepth.length > 0;
+}
+export function stripModelImproveTrailer(text: string): string {
+  const guardUnclosed = (match: string, offset: number, full: string): string => {
+    const prefix = full.slice(0, offset);
+    return isInsideUnclosedJsStringOrTemplate(prefix) ? match : '';
+  };
+  return text
+    .replace(/(?:^|\r?\n)[ \t]*IMPROVE:[ \t]*[^\r\n]*?(?=\r?\n?[ \t]*(?:```|<\/svg\s*>|<\/html\s*>)[ \t]*$)/gi, guardUnclosed)
+    .replace(/(?<=>)[ \t]*IMPROVE:[ \t]*[^\r\n<]*?(?=[ \t]*(?:<\/svg\s*>|<\/html\s*>)[ \t]*$)/gi, guardUnclosed)
+    .replace(/(?:^|\r?\n)[ \t]*IMPROVE:[ \t]*[^\r\n]*[ \t]*\r?\n?$/i, guardUnclosed);
 }

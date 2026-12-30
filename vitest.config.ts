@@ -1,4 +1,5 @@
 import { defineConfig } from 'vitest/config';
+import os from 'node:os';
 import { fileURLToPath } from 'node:url';
 
 const audioCoreSrc = fileURLToPath(new URL('./packages/audio-core/src', import.meta.url));
@@ -28,6 +29,16 @@ const SLOW_TEST_PATTERNS = [
 
 const isFastCi = process.env.LIMINAL_CI_FAST === '1';
 const isSlowCi = process.env.LIMINAL_CI_SLOW === '1';
+
+function defaultMaxWorkers(): number | undefined {
+  const configured = Number(process.env.LIMINAL_MAX_WORKERS);
+  if (Number.isInteger(configured) && configured > 0) return configured;
+  if (isFastCi || isSlowCi) return undefined;
+  const byCpu = typeof os.availableParallelism === 'function' ? os.availableParallelism() : os.cpus().length;
+  const byRam = Math.floor(os.totalmem() / (2.5 * 1024 ** 3));
+  return Math.max(1, Math.min(4, byCpu || 1, byRam || 1));
+}
+const resolvedMaxWorkers = defaultMaxWorkers();
 
 // Coverage floors for the CI fast suite (`pnpm test:ci:fast:coverage`).
 // The fast suite skips SLOW_TEST_PATTERNS, so it covers less than a local full
@@ -95,6 +106,7 @@ export default defineConfig({
     // Spawned-CLI tests start node and import dist; the 5 s default fails them on a loaded host.
     // Tests that need less or more set their own cap.
     testTimeout: 30_000,
+    ...(resolvedMaxWorkers !== undefined ? { maxWorkers: resolvedMaxWorkers } : {}),
     setupFiles: ['test/setup.ts'],
     // A public CI shard also writes a blob report (.vitest-reports/) for the merge job.
     ...(isFastShard ? { reporters: ['default', 'blob'] } : {}),

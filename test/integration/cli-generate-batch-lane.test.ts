@@ -159,7 +159,7 @@ describe('batch lane: guards', () => {
     try {
       const name = 'retry-budget';
       const dir = path.join(work, name);
-      const e = env(name, anth, { LIMINAL_EVALUATOR_BASE_URL: slow.baseUrl, LIMINAL_EVALUATOR_TIMEOUT_MS: '4000' });
+      const e = env(name, anth, { LIMINAL_EVALUATOR_BASE_URL: slow.baseUrl, LIMINAL_RENDERED_SCORE_TIMEOUT_MS: '4000' });
       const flags = args(path.join(dir, 'out'), writePrompts(dir, 1), 1, 55, ['--max-provider-calls', '2']);
       const run = await runSinterAsync(flags, e);
       expect(run.status, run.out).toBe(1);

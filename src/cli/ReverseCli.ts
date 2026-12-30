@@ -1,45 +1,23 @@
-/**
- * CLI glue for reverse mode (#711): `--ref`, `--arc`, `--duration`, `--cues` on
- * `generate` and `compose`. Parses and validates the flags, ingests the references
- * into deterministic feature cards, resolves the arc, and returns the brief that
- * is appended to the prompt plus the provenance record saved with the artifact.
- */
 import { createHash } from 'node:crypto';
 import path from 'node:path';
-import { ArcValidationError, parseArcJson, parseCuesJson, validateArc, type Arc, type ArcCue }
-  from '../reverse/Arc.js';
+import { ArcValidationError, parseArcJson, parseCuesJson, validateArc, type Arc, type ArcCue } from '../reverse/Arc.js';
 import { MAX_ARC_IMAGE_BYTES, deriveArcFromImage, deriveArcFromImageBytes, type VisionClient } from '../reverse/ArcVision.js';
 import { analyzeSvg, curveToArcSections } from '../reverse/DocumentFeatures.js';
 import { LocalFileError, ingestReferences, readLocalFile } from '../reverse/ReferenceIngest.js';
-import { buildReverseBrief, deriveArcFromCards, scaleArc, type ReverseBrief, type ReverseProvenance }
-  from '../reverse/ReverseBrief.js';
+import { buildReverseBrief, deriveArcFromCards, scaleArc, type ReverseBrief, type ReverseProvenance } from '../reverse/ReverseBrief.js';
 import { writeFileAtomic } from '../utils/atomicWrite.js';
-
-export interface ReverseFlags {
-  readonly refs: readonly string[];
-  readonly arcPath?: string;
-  readonly duration?: number;
-  readonly cuesPath?: string;
-}
-
-/** The fit renders in real time, so --duration is bounded: 10 minutes at most. */
+export interface ReverseFlags { readonly refs: readonly string[]; readonly arcPath?: string; readonly duration?: number; readonly cuesPath?: string; }
 export const MIN_DURATION_SEC = 1;
 export const MAX_DURATION_SEC = 600;
-/** --arc/--cues JSON or SVG files are small. */
 const MAX_ARC_TEXT_BYTES = 4 * 1024 * 1024;
-
 const IMAGE_EXTENSIONS = new Set(['.png', '.jpg', '.jpeg', '.webp', '.gif', '.tiff', '.tif', '.avif']);
-
 export const isImagePath = (p: string) => IMAGE_EXTENSIONS.has(path.extname(p).toLowerCase());
-
 function pathFlag(name: string, value: unknown): string {
   if (typeof value !== 'string' || !value.trim() || value.startsWith('--')) {
     throw new Error(`${name} needs a file path`);
   }
   return value;
 }
-
-/** Raw bin/sinter flags -> validated reverse flags, or null when none were given. */
 export function parseReverseFlags(flags: { ref?: unknown; arc?: unknown; duration?: unknown; cues?: unknown }): ReverseFlags | null {
   const given = (v: unknown) => v !== undefined;
   if (!given(flags.ref) && !given(flags.arc) && !given(flags.duration) && !given(flags.cues)) return null;
@@ -61,28 +39,15 @@ export function parseReverseFlags(flags: { ref?: unknown; arc?: unknown; duratio
     ...(given(flags.cues) ? { cuesPath: pathFlag('--cues', flags.cues) } : {}),
   };
 }
-
-export interface PrepareReverseInput extends ReverseFlags {
-  readonly visionClient?: VisionClient;
-  readonly ffmpeg?: string | null;
-}
-
-export interface PreparedReverse {
-  readonly brief: ReverseBrief;
-  /** Lines to print before generation (arc, vision downscale note, reference hashes). */
-  readonly notices: readonly string[];
-}
-
+export interface PrepareReverseInput extends ReverseFlags { readonly visionClient?: VisionClient; readonly ffmpeg?: string | null; }
+export interface PreparedReverse { readonly brief: ReverseBrief; readonly notices: readonly string[]; }
 async function readText(file: string, what: string): Promise<string> {
   try { return (await readLocalFile(file, MAX_ARC_TEXT_BYTES)).toString('utf8'); } catch (e) {
     const detail = e instanceof LocalFileError ? e.message : (e as Error).message;
     throw new Error(`REVERSE_${what}_UNREADABLE: ${path.basename(file)}: ${detail}`);
   }
 }
-
 const secs = (t: number) => String(Number(t.toFixed(2)));
-
-/** The arc as a short table the user can check before generation spends anything. */
 export function formatArc(title: string, arc: Arc): string {
   const end = arc.sections[arc.sections.length - 1].t_end;
   const rows = arc.sections.map((s) => {
@@ -94,18 +59,13 @@ export function formatArc(title: string, arc: Arc): string {
   return [`Arc (${title}), ${secs(end)} s:`, ...rows, `  cues: ${cues.length ? cues.join(', ') : 'none'}`,
     ...(arc.ending ? [`  ending: ${arc.ending}`] : [])].join('\n');
 }
-
-type ReadImageArc = (file: string, duration: number) => Promise<
-  Awaited<ReturnType<typeof deriveArcFromImageBytes>> & { imageSha256?: string }
->;
-
+type ReadImageArc = (file: string, duration: number) => Promise< Awaited<ReturnType<typeof deriveArcFromImageBytes>> & { imageSha256?: string } >;
 export function prepareReverse(input: PrepareReverseInput): Promise<PreparedReverse> {
   return prepareReverseWithArc(input, (file, duration) => {
     if (!input.visionClient) throw new Error(`REVERSE_VISION_CLIENT_MISSING: ${path.basename(file)}: no vision model is available to read the image`);
     return deriveArcFromImage(file, duration, input.visionClient);
   });
 }
-
 async function prepareReverseWithArc(input: PrepareReverseInput, readImageArc: ReadImageArc): Promise<PreparedReverse> {
   const { duration } = input;
   const cards = await ingestReferences(input.refs, { ffmpeg: input.ffmpeg });
@@ -116,7 +76,6 @@ async function prepareReverseWithArc(input: PrepareReverseInput, readImageArc: R
   let arcTitle = '';
   const cuesName = input.cuesPath ? path.basename(input.cuesPath) : '';
   const cues = input.cuesPath ? parseCuesJson(await readText(input.cuesPath, 'CUES'), cuesName) : undefined;
-
   if (input.arcPath) {
     const name = path.basename(input.arcPath);
     const ext = path.extname(name).toLowerCase();
@@ -163,7 +122,6 @@ async function prepareReverseWithArc(input: PrepareReverseInput, readImageArc: R
       arcTitle = `derived from ${derived.source.slice('derived:'.length)}`;
     }
   }
-
   if (cues) {
     if (!arc) throw new Error('REVERSE_CUES_NEED_ARC: --cues needs an arc (pass --arc, or an audio/video --ref to derive one)');
     checkCueRange(cues, cuesName, arc.sections[arc.sections.length - 1].t_end);
@@ -171,25 +129,15 @@ async function prepareReverseWithArc(input: PrepareReverseInput, readImageArc: R
     arcTitle += ` + cues from ${cuesName}`;
   }
   if (arc) notices.push(formatArc(arcTitle, arc));
-
   const brief = buildReverseBrief({ cards, arc, arcSource, arcImageSha256, durationSec: duration ?? null });
   return { brief, notices };
 }
-
 function checkCueRange(cues: readonly ArcCue[] | undefined, name: string, end: number): void {
   const late = cues?.find(cue => cue.t > end + 1e-6);
   if (late) throw new Error(`REVERSE_CUES_OUT_OF_RANGE: ${name}: cue ${late.kind} at ${secs(late.t)}s is after the arc ends at ${secs(end)}s`);
 }
-
-/**
- * Like prepareReverse, but an image --arc is read under a journal-reserved,
- * generator-role provider grant (same authority path compose uses). Everything
- * else needs no provider and runs directly.
- */
 export async function prepareReverseGoverned(
-  input: ReverseFlags,
-  outputRoot: string,
-  { replayImageArcOnly = false } = {},
+  input: ReverseFlags, outputRoot: string, { replayImageArcOnly = false } = {},
 ): Promise<PreparedReverse> {
   return prepareReverseWithArc(input, async (arcPath, duration) => {
     const file = path.basename(arcPath);
@@ -197,7 +145,6 @@ export async function prepareReverseGoverned(
       throw new Error(`REVERSE_ARC_UNREADABLE: ${file}: ${e.message}`);
     });
     const imageSha256 = createHash('sha256').update(image).digest('hex');
-    // Replay just the vision reading. References and cues are validated on every invocation.
     const { runProductionCliProviderEffect } = await import('./LiminalProductionProviderEffect.js');
     const { LLMClient } = await import('../llm/LLMClient.js');
     const read = await runProductionCliProviderEffect({
@@ -213,7 +160,6 @@ export async function prepareReverseGoverned(
     return { ...read, imageSha256 };
   });
 }
-
 export async function writeReverseProvenance(dir: string, provenance: ReverseProvenance): Promise<string> {
   const file = path.join(dir, 'reverse-provenance.json');
   await writeFileAtomic(file, JSON.stringify(provenance, null, 2) + '\n');

@@ -56,6 +56,8 @@ const staticGeneratorNames = [
   'tone',
   'p5',
   'nbe',
+  'datamosh',
+  'cinema',
 ];
 
 describe('registerGenerators', () => {
@@ -111,15 +113,18 @@ describe('registerGenerators', () => {
     });
 
     describe('htmlConfidence', () => {
-      it('returns 0.95 for portfolio/landing page patterns', () => {
-        expect(htmlConfidence('create a portfolio')).toBe(0.95);
-        expect(htmlConfidence('landing page design')).toBe(0.95);
-        expect(htmlConfidence('dashboard ui')).toBe(0.95);
+      it('returns 0.95 for creative web-art patterns', () => {
+        expect(htmlConfidence('create a net.art room')).toBe(0.95);
+        expect(htmlConfidence('css sculpture with light')).toBe(0.95);
+        expect(htmlConfidence('hypertext poem')).toBe(0.95);
       });
 
-      it('returns 0.90 for explicit HTML/CSS mentions', () => {
+      it('returns 0.90 for explicit HTML/CSS mentions and 0 for SaaS templates', () => {
         expect(htmlConfidence('html page')).toBe(0.90);
         expect(htmlConfidence('css styling')).toBe(0.90);
+        expect(htmlConfidence('landing page design')).toBe(0);
+        expect(htmlConfidence('dashboard ui')).toBe(0);
+        expect(htmlConfidence('create a portfolio')).toBe(0);
       });
 
       it('returns 0 for unrelated prompts', () => {
@@ -288,7 +293,7 @@ describe('registerGenerators', () => {
       await registerAllGenerators();
 
       // Should register all static generators
-      expect(mockRegister).toHaveBeenCalledTimes(15);
+      expect(mockRegister).toHaveBeenCalledTimes(17);
       expect(mockRegister.mock.calls.map(([entry]) => entry.name)).toEqual(staticGeneratorNames);
     });
 

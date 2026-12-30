@@ -177,4 +177,47 @@ describe('Atelier CycleDriver dry-run', () => {
     expect(report.decision?.accepted).toBe(false);
     expect(report.decision?.reason).toBe('pairwise-critique-failed');
   });
+
+  it('concurrent cycles each report their own gates', async () => {
+    let renderCalls = 0;
+    let critiqueCalls = 0;
+    let markSecondRender: () => void = () => {};
+    const secondRendered = new Promise<void>((resolve) => { markSecondRender = resolve; });
+    const baseEye = mockEye([], true);
+    // The first cycle parks after its gates are evaluated until the second has rendered.
+    const blockingEye: AtelierTransport = {
+      ...baseEye,
+      async critique(input) {
+        if (++critiqueCalls === 1) await secondRendered;
+        return baseEye.critique(input);
+      },
+    };
+    const driver = new CycleDriver({
+      rootDir: dir,
+      brain: mockBrain({}),
+      generator: {
+        label: 'g', async authorDirective() { throw new Error('x'); },
+        async generateCandidate() { return fixtureHtml(true); },
+        async critique() { return []; }, async probe() { return false; },
+      },
+      eyes: [blockingEye, mockEye([], true)],
+      renderer: {
+        async renderHtml() {
+          renderCalls += 1;
+          if (renderCalls === 2) {
+            markSecondRender();
+            return { succeeded: false, runtimeErrors: 1, renderMs: 1 };
+          }
+          return { succeeded: true, runtimeErrors: 0, renderMs: 200 };
+        },
+      },
+      evolution: new GuiEvolution(), baseHtml: fixtureHtml(false),
+      requiredControls: ['generate', 'status', 'gallery'], specBrief: 'test',
+    });
+
+    const [first, second] = await Promise.all([driver.runCycle(1), driver.runCycle(2)]);
+
+    expect(second.gates.render).toBe(false);
+    expect(first.gates.render).toBe(true);
+  });
 });

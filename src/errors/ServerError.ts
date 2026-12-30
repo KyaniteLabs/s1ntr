@@ -1,16 +1,9 @@
 import { SinterError } from './base.js';
-
-/**
- * Error for server operation failures.
- * Used when preview server fails to start, stop, or handle requests.
- */
 export class ServerError extends SinterError {
   public readonly port?: number;
   public readonly endpoint?: string;
-
   constructor(
-    message: string,
-    options?: ErrorOptions & { port?: number; endpoint?: string }
+    message: string, options?: ErrorOptions & { port?: number; endpoint?: string }
   ) {
     super(
       message,

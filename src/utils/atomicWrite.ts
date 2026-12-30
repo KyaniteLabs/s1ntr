@@ -1,66 +1,78 @@
-/**
- * Atomic file writes — write to a sibling temp file, then rename over the target.
- *
- * `rename(2)` is atomic on the same filesystem, so a crash or concurrent reader mid-write
- * never observes a partially-written (corrupt) target — it sees either the old bytes or the
- * new bytes, never a truncated mix. The bare `fs.writeFile`/`writeFileSync` that JSON-state
- * writers used (QualityArchive, HarnessMemory, RoutingData, SinterFS refs/manifests, config)
- * could leave a corrupt half-file on interruption — and HarnessMemory's corrupt-read branch
- * then overwrites with empty state, wiping the whole feed-forward memory.
- *
- * The temp file is a sibling of the target (same directory → same filesystem, so rename is
- * truly atomic) and carries a unique suffix so concurrent writers never collide. It does not
- * end in `.json`, so SinterFS manifest/ref enumeration ignores any transient temp file.
- */
-import { writeFileSync, renameSync, unlinkSync } from 'node:fs';
-import { writeFile, rename, rm } from 'node:fs/promises';
+import fsp from 'node:fs/promises';
+import * as nodeFs from 'node:fs';
+import { dirname, resolve } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { Logger } from './Logger.js';
 import { isEnoent } from './errors.js';
-
+import { canonicalStorePath } from './fileLock.js';
 function tempPath(targetPath: string): string {
   return `${targetPath}.tmp-${process.pid}-${randomUUID()}`;
 }
-
-export interface AtomicWriteOptions {
-  /** File mode for the created file (e.g. 0o600 for secrets). Preserved across the rename. */
-  mode?: number;
-}
-
-/** Atomically write `data` to `path` (async). Cleans up the temp file if the write fails. */
-export async function writeFileAtomic(
-  path: string,
-  data: string | Uint8Array,
-  opts: AtomicWriteOptions = {},
-): Promise<void> {
-  const tmp = tempPath(path);
+function resolveAtomicTarget(filePath: string): { targetPath: string; ensureTargetParent: boolean } {
   try {
-    await writeFile(tmp, data, typeof data === 'string'
-      ? { encoding: 'utf-8', mode: opts.mode }
-      : { mode: opts.mode });
-    await rename(tmp, path);
+    const lstatFn = nodeFs.lstatSync;
+    if (typeof lstatFn === 'function') {
+      const st = lstatFn(filePath);
+      if (st.isSymbolicLink()) {
+        const targetPath = canonicalStorePath(filePath);
+        try {
+          const targetStat = lstatFn(targetPath);
+          if (targetStat.isSymbolicLink()) {
+            throw Object.assign(new Error(`ELOOP: too many symbolic links encountered, open '${filePath}'`), { code: 'ELOOP' });
+          }
+        } catch (targetErr) {
+          if ((targetErr as NodeJS.ErrnoException)?.code === 'ELOOP') throw targetErr;
+          if ((targetErr as NodeJS.ErrnoException)?.code !== 'ENOENT') throw targetErr;
+        }
+        const callerParent = dirname(resolve(filePath));
+        let ensureTargetParent = false;
+        try {
+          const existsFn = nodeFs.existsSync;
+          ensureTargetParent = typeof existsFn === 'function' && existsFn(callerParent) && !existsFn(dirname(targetPath));
+        } catch {
+          ensureTargetParent = false;
+        }
+        return { targetPath, ensureTargetParent };
+      }
+    }
   } catch (err) {
-    await rm(tmp, { force: true }).catch(() => {});
+    if ((err as NodeJS.ErrnoException)?.code === 'ELOOP') throw err;
+    // Missing, inaccessible, or partially mocked fs; preserve caller's original path.
+  }
+  return { targetPath: filePath, ensureTargetParent: false };
+}
+export interface AtomicWriteOptions { mode?: number; }
+export async function writeFileAtomic(
+  path: string, data: string | Uint8Array, opts: AtomicWriteOptions = {},
+): Promise<void> {
+  const { targetPath, ensureTargetParent } = resolveAtomicTarget(path);
+  if (ensureTargetParent) {
+    await fsp.mkdir(dirname(targetPath), { recursive: true });
+  }
+  const tmp = tempPath(targetPath);
+  try {
+    await fsp.writeFile(tmp, data, typeof data === 'string' ? { encoding: 'utf-8', mode: opts.mode } : { mode: opts.mode });
+    await fsp.rename(tmp, targetPath);
+  } catch (err) {
+    await fsp.rm(tmp, { force: true }).catch(() => {});
     throw err;
   }
 }
-
-/** Atomically write `data` to `path` (sync). Cleans up the temp file if the write fails. */
 export function writeFileAtomicSync(
-  path: string,
-  data: string,
-  opts: AtomicWriteOptions = {},
+  path: string, data: string | Uint8Array, opts: AtomicWriteOptions = {},
 ): void {
-  const tmp = tempPath(path);
+  const { targetPath, ensureTargetParent } = resolveAtomicTarget(path);
+  if (ensureTargetParent) {
+    nodeFs.mkdirSync(dirname(targetPath), { recursive: true });
+  }
+  const tmp = tempPath(targetPath);
   try {
-    writeFileSync(tmp, data, { encoding: 'utf-8', mode: opts.mode });
-    renameSync(tmp, path);
+    nodeFs.writeFileSync(tmp, data, typeof data === 'string' ? { encoding: 'utf-8', mode: opts.mode } : { mode: opts.mode });
+    nodeFs.renameSync(tmp, targetPath);
   } catch (err) {
     try {
-      unlinkSync(tmp);
+      nodeFs.unlinkSync(tmp);
     } catch (cleanupErr) {
-      // ENOENT: the write never created the temp file. Anything else leaves a stray temp;
-      // the original write error is still the one thrown.
       if (!isEnoent(cleanupErr)) Logger.warn('atomicWrite', `could not remove temp file ${tmp}:`, cleanupErr);
     }
     throw err;

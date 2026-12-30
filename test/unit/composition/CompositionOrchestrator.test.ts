@@ -143,3 +143,74 @@ describe('CompositionOrchestrator browser-domain layers', () => {
     }
   });
 });
+
+describe('CompositionOrchestrator audio layer overwrite and reload guards', () => {
+  it('preserves caller-supplied code on audio domains instead of regenerating', async () => {
+    const prev = process.env.SINTER_COMPOSITE_GATE;
+    process.env.SINTER_COMPOSITE_GATE = '0';
+    try {
+      const customToneCode = 'const s = new Tone.Synth().toDestination(); /* CALLER_AUDIO_MARKER */';
+      const result = await CompositionOrchestrator.compose({
+        layers: [
+          { domain: 'p5', prompt: 'visual base', code: 'function setup(){createCanvas(200,200);}function draw(){}' },
+          { domain: 'tone', prompt: 'ignored audio prompt', code: customToneCode },
+        ],
+      });
+      expect(result.successCount).toBe(2);
+      expect(result.layers[1].generated).toBe(true);
+      expect(result.layers[1].codeLength).toBe(customToneCode.length);
+      expect(result.layers[1].code).toBe(customToneCode);
+    } finally {
+      if (prev === undefined) delete process.env.SINTER_COMPOSITE_GATE;
+      else process.env.SINTER_COMPOSITE_GATE = prev;
+    }
+  });
+
+  it('reloads only audio-domain iframes when #sinter-start is clicked', async () => {
+    const prev = process.env.SINTER_COMPOSITE_GATE;
+    process.env.SINTER_COMPOSITE_GATE = '0';
+    try {
+      const { JSDOM } = await import('jsdom');
+      const result = await CompositionOrchestrator.compose({
+        layers: [
+          { domain: 'p5', prompt: 'visual', code: 'function setup(){createCanvas(100,100);}function draw(){}' },
+          { domain: 'tone', prompt: 'audio', code: 'const s = new Tone.Synth().toDestination();' },
+        ],
+      });
+      const dom = new JSDOM(result.html, { runScripts: 'dangerously' });
+      const frames = [...dom.window.document.querySelectorAll('iframe.sinter-layer')];
+      expect(frames.length).toBe(2);
+      const reloaded: string[] = [];
+      for (const frame of frames) {
+        const origSetAttr = frame.setAttribute.bind(frame);
+        frame.setAttribute = (name: string, value: string) => {
+          if (name === 'src') reloaded.push(frame.getAttribute('data-domain') ?? '');
+          return origSetAttr(name, value);
+        };
+      }
+      dom.window.document.getElementById('sinter-start')?.click();
+      expect(reloaded).toEqual(['tone']);
+      dom.window.close();
+    } finally {
+      if (prev === undefined) delete process.env.SINTER_COMPOSITE_GATE;
+      else process.env.SINTER_COMPOSITE_GATE = prev;
+    }
+  });
+
+  it('does not treat whitespace-only code on an audio domain as supplied code', async () => {
+    const prev = process.env.SINTER_COMPOSITE_GATE;
+    process.env.SINTER_COMPOSITE_GATE = '0';
+    try {
+      const blank = '   \n\t  ';
+      const result = await CompositionOrchestrator.compose({
+        layers: [{ domain: 'tone', prompt: 'ambient pad', code: blank }],
+      });
+      expect(result.layers[0].generated).toBe(true);
+      expect(result.layers[0].code).not.toBe(blank);
+      expect(result.layers[0].codeLength).toBeGreaterThan(blank.length);
+    } finally {
+      if (prev === undefined) delete process.env.SINTER_COMPOSITE_GATE;
+      else process.env.SINTER_COMPOSITE_GATE = prev;
+    }
+  });
+});

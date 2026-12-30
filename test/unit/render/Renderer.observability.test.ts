@@ -16,7 +16,7 @@ const {
   const mockWriteFile = vi.fn().mockResolvedValue(undefined);
 
   const mockPage = {
-    setViewport: vi.fn().mockResolvedValue(undefined),
+    setViewportSize: vi.fn().mockResolvedValue(undefined),
     setContent: vi.fn().mockResolvedValue(undefined),
     waitForSelector: vi.fn().mockResolvedValue(undefined),
     $: vi.fn().mockResolvedValue(mockCanvasHandle),
@@ -47,8 +47,8 @@ vi.mock('../../../src/utils/browserAssetFallbacks.js', async (importOriginal) =>
   ...(await importOriginal<typeof import('../../../src/utils/browserAssetFallbacks.js')>()),
   resolveChromiumExecutablePath: () => '/opt/chromium',
 }));
-vi.mock('puppeteer', () => ({
-  default: {
+vi.mock('playwright', () => ({
+  chromium: {
     launch: vi.fn().mockResolvedValue(mockBrowser),
   },
 }));

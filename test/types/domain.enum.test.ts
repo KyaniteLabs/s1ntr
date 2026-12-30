@@ -54,6 +54,11 @@ describe('Domain enum', () => {
     expect(Domain.CODE).toBe('code');
   });
   
+  it('should have FREEFORM = freeform and deprecated alias CUSTOM = freeform', () => {
+    expect(Domain.FREEFORM).toBe('freeform');
+    expect(Domain.CUSTOM).toBe('freeform');
+  });
+
   it('should have EMPTY = ""', () => {
     expect(Domain.EMPTY).toBe('');
   });
@@ -78,10 +83,13 @@ describe('Domain helpers', () => {
       expect(isValidDomain('glsl')).toBe(true);
       expect(isValidDomain('three')).toBe(true);
       expect(isValidDomain('tone')).toBe(true);
+      expect(isValidDomain('freeform')).toBe(true);
     });
     
     it('should return false for invalid domain strings', () => {
       expect(isValidDomain('invalid')).toBe(false);
+      expect(isValidDomain('custom')).toBe(false);
+      expect(isValidDomain('meta')).toBe(false);
       expect(isValidDomain('')).toBe(true); // EMPTY is valid
       expect(isValidDomain('random')).toBe(false);
     });

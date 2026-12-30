@@ -3,17 +3,17 @@ import { CanvasRecorder } from '../../src/render/CanvasRecorder.js';
 import { Logger } from '../../src/utils/Logger.js';
 import fs from 'fs/promises';
 
-// Mock puppeteer to avoid launching a real browser
+// Mock Playwright to avoid launching a real browser
 vi.mock('../../src/utils/browserAssetFallbacks.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../src/utils/browserAssetFallbacks.js')>()),
   resolveChromiumExecutablePath: () => '/opt/chromium',
 }));
-vi.mock('puppeteer', () => ({
-  default: {
+vi.mock('playwright', () => ({
+  chromium: {
     launch: vi.fn().mockResolvedValue({
       newPage: vi.fn().mockResolvedValue({
-        setViewport: vi.fn().mockResolvedValue(undefined),
-        setRequestInterception: vi.fn().mockResolvedValue(undefined),
+        setViewportSize: vi.fn().mockResolvedValue(undefined),
+        route: vi.fn().mockResolvedValue(undefined),
         setContent: vi.fn().mockResolvedValue(undefined),
         waitForSelector: vi.fn().mockResolvedValue(undefined),
         evaluate: vi.fn().mockResolvedValue(undefined),

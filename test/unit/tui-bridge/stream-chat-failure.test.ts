@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 
-import { ConversationManager } from '../../../src/chat/ConversationManager.js';
+import { ConversationManager } from '../../../src/conversation/ConversationManager.js';
 import { TuiBridgeService } from '../../../src/tui-bridge/TuiBridgeService.js';
 
 const services: TuiBridgeService[] = [];

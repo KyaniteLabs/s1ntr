@@ -13,7 +13,7 @@ import { SkillCatalog } from '../agent/SkillCatalog.js';
 import { SkillRunner } from '../agent/SkillRunner.js';
 import { WorkspaceManager } from '../agent/WorkspaceManager.js';
 import { AutonomousGardener, type GardenerCycleResult, type GardenerDreamProposal } from '../autonomy/AutonomousGardener.js';
-import { ConversationManager } from '../chat/ConversationManager.js';
+import { ConversationManager } from '../conversation/ConversationManager.js';
 import type { ArtistReviewSurface } from '../cli/ArtistReviewCli.js';
 import type { CompositionRequest } from '../composition/CompositionGraph.js';
 import type { CompositionResult, CompositionSpec } from '../composition/CompositionOrchestrator.js';
@@ -81,68 +81,42 @@ import * as productCommands from './service/ProductCommands.js';
 import * as runLifecycle from './service/RunLifecycle.js';
 import * as streamHandlers from './service/StreamHandlers.js';
 import * as transferPromotion from './service/TransferPromotion.js';
-
 export { installRetiredDraftTestAdapter } from './service/retiredDraftAdapter.js';
 export type { ArtistReviewBootstrapOptions, TransferPromotionWorkflowState, AuthenticatedBridgeActor, BridgeHostAuthorityRegistry, IssuedBridgeActionCheckpoint } from './service/bridgeTypes.js';
 export { TUI_SYSTEM_PROMPT, isSelfImprovementRequest, isOperatorInspectionRequest, isGenerationRequest, resolveDraftCandidateTimeoutMinutes } from './service/requestClassification.js';
-
 export class TuiBridgeService {
   sessions = new TuiSessionStore();
   stream = new TuiEventStream({ maxStoredEventsPerSession: 500 });
   activeStreams = new Map<string, AbortController>();
-  // Step 1: Conversation memory - one ConversationManager per session
   conversations = new Map<string, ConversationManager>();
-  // Studio routing: intelligent intent classification replaces keyword matching
   router = new IntentRouter();
-  // Session persistence: records every turn per session
   sessionGraphs = new Map<string, SessionGraph>();
-  // Product mode registry: per-session mode biasing
   modeRegistry = new ModeRegistry();
-  // Skill runner: resolves and executes skill templates
   skillRunner = new SkillRunner();
-  // Skill catalog: lists skills with mode filtering
   skillCatalog = new SkillCatalog();
-  // Review manager: candidate lifecycle (accept/reject/pin)
   reviewManager = new ReviewManager();
-  // Diff renderer: unified diff between candidates
   diffRenderer = new DiffRenderer();
-  // Onboarding wizard: provider setup
   onboardingWizard = new OnboardingWizard();
-  // Environment validator: diagnostics
   envValidator = new EnvironmentValidator();
-  // Session resumer: session history
   sessionResumer = new SessionResumer();
-  // Report generator: session reports from SessionGraph data
   reportGenerator = new ReportGenerator();
-  // Workspace manager: workspace CRUD
   workspaceManager = new WorkspaceManager();
-  // Autonomy controller: approval gating per level
   autonomyController = new AutonomyController();
-  // Cortex perception bus: aggregates live system state from EventBus
   cortexBus = new CortexPerceptionBus(eventBus);
-  // Cortex goal store: persists user goals via SinterFS
   goalStore: GoalStore | null = null;
-  // Cortex loop: background executive that fuses perception + goals into actions
   cortexLoop: SinterCortex | null = null;
-  // Autonomous gardener: coordinates taste learning, dream recombination, emergence cycles
   gardener: AutonomousGardener | null = null;
-  // Taste learning service: records preference events and hydrates gardener replay bias.
   tasteLearningService: TasteLearningService | null = null;
-  // Emergence hooks: reads persisted archive experience so the gardener hydrates each cycle
   emergenceHooks: EmergenceHooks | null = null;
-  // Shared SinterFS handle for session persistence/hydration; opened lazily.
   sinterFs: SinterFS | null = null;
-  // Guards one-time hydration of persisted sessions into the resumer.
   sessionsHydrated = false;
-  // Cognitive write-back: memory, compost, and dreaming receipts for Studio generation
+  memoryOnlyNotice: string | null = null;
   cognitiveWriter: PostGenerationCognitiveWriter;
   readonly evaluationAuthority = new EvaluationAdmissionAuthority();
   readonly dreamRenderedEvidenceAuthority = createDreamRenderedEvidenceAuthority();
-  readonly dreamSourceAdmission = new DreamArchiveSourceAdmission(
-    this.dreamRenderedEvidenceAuthority.resolver);
+  readonly dreamSourceAdmission = new DreamArchiveSourceAdmission(this.dreamRenderedEvidenceAuthority.resolver);
   readonly governedDreamRunner: DreamTaskConsumer;
   readonly ownerReactions: OwnerReactionCausality;
-  /** Handle for the cortex broadcast interval (stored for cleanup) */
   cortexBroadcastTimer: ReturnType<typeof setInterval> | null = null;
   readonly creativeRunCoordinator: CreativeRunCoordinator;
   readonly campaignService: CampaignService;
@@ -152,46 +126,30 @@ export class TuiBridgeService {
   readonly artistReviews = new Map<string, ArtistReviewSurface>();
   readonly authenticArtistReviews = new Map<string, ArtistReviewSession>();
   readonly artistReviewBootstrapGrants = new Map<string, ArtistReviewBootstrapGrant>();
-  readonly artistActionCheckpoints = new Map<string, Readonly<{
-    sessionId: string; principalId: string; ownerCapability: OwnerAuthorityCapability;
-    stateDigest: string; scopeDigest: string; expiresAt: number;
-  }>>();
+  readonly artistActionCheckpoints = new Map<string, Readonly<{ sessionId: string; principalId: string; ownerCapability: OwnerAuthorityCapability; stateDigest: string; scopeDigest: string; expiresAt: number; }>>();
   readonly hostIssuedArtistActions = new Set<string>();
   readonly promotionReviewers = new Map<string, OwnerAuthorityCapability>();
   readonly promotionRenderGates = new Map<string, boolean>();
   readonly transferPromotions = new Map<string, TransferPromotionWorkflow>();
-  readonly transferPromotionCheckpoints = new Map<string, Readonly<{
-    sessionId: string; kind: TransferPromotionCheckpointKind;
-    principalId: string; runId: string; state: TransferPromotionWorkflowState['status'];
-    expiresAt: number;
-  }>>();
-  /** Campaign admission state; original owner review remains a separate quality gate. */
+  readonly transferPromotionCheckpoints = new Map<string, Readonly<{ sessionId: string; kind: TransferPromotionCheckpointKind; principalId: string; runId: string; state: TransferPromotionWorkflowState['status']; expiresAt: number; }>>();
   readonly governedOwnerClosures = new Map<string, {
     readonly admission: CampaignRunAdmission;
     readonly manifest: CampaignManifest;
     readonly reviews: ReadonlyMap<string, OwnerReviewLifecycleResult>;
     readonly completedBriefIds: Set<string>;
   }>();
-  /** Host-only durable continuation material; HTTP callers can name only the campaign run. */
   readonly governedContinuations?: DurableCampaignContinuationContextRegistry;
-  /** Exact host registration prevents one Artist Review session closing another brief. */
-  readonly governedRevisionDecisionSessions = new Map<string, Map<string, Readonly<{
-    readonly sessionId: string;
-    readonly revisionEvidenceId: string;
-    readonly ownerDecisionEvidenceId: string;
-  }>>>();
+  readonly governedRevisionDecisionSessions = new Map<string, Map<string, Readonly<{ readonly sessionId: string; readonly revisionEvidenceId: string; readonly ownerDecisionEvidenceId: string; }>>>();
   readonly hostAuthorityRegistry?: BridgeHostAuthorityRegistry;
   readonly campaignPreSpendInstaller: () => void;
   readonly productCommands?: LiminalProductCommandPort;
-  readonly productCreateCommand?: (input: { prompt: string; domain: string;
-    layers: readonly string[]; maxTransportAttempts: number }) =>
+  readonly productCreateCommand?: (input: { prompt: string; domain: string; layers: readonly string[]; maxTransportAttempts: number }) =>
       LiminalCreativeCommand | Promise<LiminalCreativeCommand>;
   readonly dreamCommands?: DreamProductCommandPort;
   readonly dreamTransferCommands?: DreamTransferCommandPort;
   readonly dreamActivationCommands?: DreamActivationCommandPort;
   readonly compoundCreateCommands?: CompoundCreateProofPort;
   readonly now: () => string;
-
   constructor(options: {
     cognitiveWriter?: PostGenerationCognitiveWriter;
     livingLoopConductor?: CortexLivingLoopConductor;
@@ -199,9 +157,7 @@ export class TuiBridgeService {
     ownerReactionPath?: string;
     creativeRunCoordinator?: CreativeRunCoordinator;
     campaignService?: CampaignService;
-    /** Host-authentication configuration used when the bridge composes its coordinator. */
     ownerAuthority?: OwnerAuthorityBootstrapConfig;
-    /** Host-owned durable closure registry; never supplied by a bridge request. */
     closureEvidenceAuthority?: CampaignClosureEvidenceAuthority;
     closurePersistence?: CampaignLedgerPersistence;
     progressPersistence?: CampaignLedgerPersistence;
@@ -209,31 +165,23 @@ export class TuiBridgeService {
     transferEvaluator?: CampaignTransferEvaluator;
     executorAuthority?: HarnessTransportAuthority;
     dreamAssimilation?: DreamAssimilationGovernance;
-    /** Canonical journal-backed Dream consumer; preferred over the legacy adapter. */
     dreamTaskConsumer?: DreamTaskConsumer;
     dreamQueuePath?: string;
     hostAuthorityRegistry?: BridgeHostAuthorityRegistry;
-    /** Construction-only test seam; product requests cannot override this installer. */
     campaignPreSpendInstaller?: () => void;
-    /** Narrow shared Create/proposal/projection port; never raw effect authority. */
     productCommands?: LiminalProductCommandPort;
-    productCreateCommand?: (input: { prompt: string; domain: string;
-      layers: readonly string[]; maxTransportAttempts: number }) =>
+    productCreateCommand?: (input: { prompt: string; domain: string; layers: readonly string[]; maxTransportAttempts: number }) =>
         LiminalCreativeCommand | Promise<LiminalCreativeCommand>;
-    /** Canonical accepted-evidence research handler; never the legacy Dream queue. */
     dreamCommands?: DreamProductCommandPort;
     dreamTransferCommands?: DreamTransferCommandPort;
     dreamActivationCommands?: DreamActivationCommandPort;
     compoundCreateCommands?: CompoundCreateProofPort;
     now?: () => string;
   } = {}) {
-    if (!options.productCommands && process.env.NODE_ENV !== 'test') {
-      throw new Error('LIMINAL_PRODUCT_COMMAND_PORT_REQUIRED');
-    }
+    if (!options.productCommands && process.env.NODE_ENV !== 'test') { throw new Error('LIMINAL_PRODUCT_COMMAND_PORT_REQUIRED'); }
     if (process.env.NODE_ENV !== 'test') bootstrapProductionOwnerReviewHost();
     this.creativeRunCoordinator = options.creativeRunCoordinator
-      ?? new CreativeRunCoordinator({ executorAuthority: options.executorAuthority,
-        ownerAuthority: options.ownerAuthority });
+      ?? new CreativeRunCoordinator({ executorAuthority: options.executorAuthority, ownerAuthority: options.ownerAuthority });
     this.campaignService = options.campaignService
       ?? CampaignService.shared(this.creativeRunCoordinator, {
         closureEvidenceAuthority: options.closureEvidenceAuthority,
@@ -242,67 +190,39 @@ export class TuiBridgeService {
         originVerifier: options.originVerifier,
         transferEvaluator: options.transferEvaluator,
       });
-    this.campaignPreSpendInstaller = options.campaignPreSpendInstaller
-      ?? ensureWave8LivePreSpendInterlockConfigured;
+    this.campaignPreSpendInstaller = options.campaignPreSpendInstaller ?? ensureWave8LivePreSpendInterlockConfigured;
     this.productCommands = options.productCommands;
     this.productCreateCommand = options.productCreateCommand;
     this.dreamCommands = options.dreamCommands;
     this.dreamTransferCommands = options.dreamTransferCommands;
     this.dreamActivationCommands = options.dreamActivationCommands;
     this.compoundCreateCommands = options.compoundCreateCommands;
-    this.governedContinuations = options.progressPersistence
-      ? new DurableCampaignContinuationContextRegistry(options.progressPersistence) : undefined;
-    const dreamQueue = new DreamQueue({ persistPath: options.dreamQueuePath
-      ?? resolveDreamQueuePath() });
+    this.governedContinuations = options.progressPersistence ? new DurableCampaignContinuationContextRegistry(options.progressPersistence) : undefined;
+    const dreamQueue = new DreamQueue({ persistPath: options.dreamQueuePath ?? resolveDreamQueuePath() });
     this.campaignDreamQueue = dreamQueue;
     this.campaignDreamGovernance = options.dreamAssimilation;
     this.governedDreamRunner = options.dreamTaskConsumer
       ?? (options.dreamAssimilation
-          ? new GovernedDreamTaskRunner(dreamQueue, this.creativeRunCoordinator,
-            options.dreamAssimilation)
+          ? new GovernedDreamTaskRunner(dreamQueue, this.creativeRunCoordinator, options.dreamAssimilation)
           : new UnavailableDreamResearchConsumer());
-    this.cognitiveWriter = options.cognitiveWriter ?? new PostGenerationCognitiveWriter({
-      dreamQueue, dreamTaskConsumer: this.governedDreamRunner,
-      evaluationAuthority: this.evaluationAuthority,
-    });
+    this.cognitiveWriter = options.cognitiveWriter ?? new PostGenerationCognitiveWriter({ dreamQueue, dreamTaskConsumer: this.governedDreamRunner, evaluationAuthority: this.evaluationAuthority, });
     this.ownerReactions = options.ownerReactions ?? new OwnerReactionCausality({ persistPath: options.ownerReactionPath });
     this.hostAuthorityRegistry = options.hostAuthorityRegistry;
     this.now = options.now ?? (() => new Date().toISOString());
-    // Start the Cortex perception bus
     this.cortexBus.start();
-    // Broadcast cortex snapshots to all active sessions periodically
-    // Uses emitEphemeral so these high-frequency status updates don't grow
-    // the per-session event log (codex P1 review feedback).
     this.cortexBroadcastTimer = setInterval(() => {
       const snapshot = this.cortexBus.getSnapshot();
-      for (const sessionId of this.sessions.list()) {
-        this.stream.publishEphemeral(sessionId, { type: 'cortex.snapshot', sessionId, snapshot });
-      }
+      for (const sessionId of this.sessions.list()) { this.stream.publishEphemeral(sessionId, { type: 'cortex.snapshot', sessionId, snapshot }); }
     }, CORTEX_BROADCAST_INTERVAL_MS);
-
-    // Start the Cortex background executive loop.
-    // Fuses perception + goals into priority-ranked actions, emitting
-    // cortex.loop_tick, cortex.decision, and cortex.action_proposed events.
     this.cortexLoop = new SinterCortex({
       perceptionBus: this.cortexBus,
-      goalStore: {
-        getActiveGoals: () => this.getGoalStore()?.getActiveGoals() ?? [],
-      },
+      goalStore: { getActiveGoals: () => this.getGoalStore()?.getActiveGoals() ?? [], },
       config: CORTEX_CONFIG,
       livingLoopConductor: options.livingLoopConductor
-        ?? new CortexLivingLoopConductor(new FileCortexCycleStore(
-          process.env.SINTER_CORTEX_CYCLE_ROOT
-            ?? path.join(process.cwd(), '.omx', 'cortex', 'cycles'),
-        )),
+        ?? new CortexLivingLoopConductor(new FileCortexCycleStore(process.env.SINTER_CORTEX_CYCLE_ROOT ?? path.join(process.cwd(), '.omx', 'cortex', 'cycles'),)),
       onEvent: (evt) => {
-        // Broadcast cortex loop events to all active sessions
         for (const sid of this.sessions.list()) {
-          this.stream.publishEphemeral(sid, {
-            type: evt.type,
-            sessionId: sid,
-            tickNumber: evt.tickNumber,
-            data: evt.data,
-          } as Extract<TuiBridgeEvent, { type: typeof evt.type }>);
+          this.stream.publishEphemeral(sid, { type: evt.type, sessionId: sid, tickNumber: evt.tickNumber, data: evt.data, } as Extract<TuiBridgeEvent, { type: typeof evt.type }>);
         }
         if (evt.type === 'cortex.action_proposed') {
           const briefDigest = createHash('sha256').update(JSON.stringify(evt.data)).digest('hex');
@@ -311,22 +231,12 @@ export class TuiBridgeService {
             idempotencyKey: `studio-cortex:${evt.tickNumber}:${briefDigest}`,
             requestedKind: 'generate-candidate', briefDigest,
             authorityDigest: createHash('sha256').update('studio-cortex-v1').digest('hex'),
-          }).catch((error: unknown) => {
-            Logger.warn('TuiBridgeService', 'Cortex proposal failed closed:', error);
-          });
+          }).catch((error: unknown) => { Logger.warn('TuiBridgeService', 'Cortex proposal failed closed:', error); });
         }
       },
     });
     this.cortexLoop.start();
-
-    // Start the Autonomous Gardener — coordinates taste learning, dream
-    // recombination, and emergence evaluation in the background. Each cycle
-    // hydrates the archive from emergence experience persisted to SinterFS by
-    // prior creative runs (EmergenceHooks.onCreativeRun), so the garden
-    // accumulates instead of starting cold. Empty store → [] (handled gracefully).
-    this.gardener = new AutonomousGardener({ ...GARDENER_CONFIG,
-      dreamSourceAdmission: this.dreamSourceAdmission,
-      proposeDream: proposal => this.proposeGardenerDream(proposal) });
+    this.gardener = new AutonomousGardener({ ...GARDENER_CONFIG, dreamSourceAdmission: this.dreamSourceAdmission, proposeDream: proposal => this.proposeGardenerDream(proposal) });
     this.hydrateLatestTasteModel();
     void this.gardener.start(
       () => this.getEmergenceHooks()?.hydrateArchive() ?? [],   // Archive cells hydrated from SinterFS
@@ -345,13 +255,7 @@ export class TuiBridgeService {
           });
         }
       },
-    ).catch((err) => {
-      Logger.warn('TuiBridgeService', 'Gardener background cycle failed:', err);
-    });
-
-    // Wire SWARM_ROUND events from the EventBus to all active TUI sessions.
-    // External consumers (Bubble Tea client, gallery) receive these via SSE
-    // through the existing TuiEventStream subscription mechanism.
+    ).catch((err) => { Logger.warn('TuiBridgeService', 'Gardener background cycle failed:', err); });
     eventBus.onEvent((event) => {
       if (event.type !== EventTypes.SWARM_ROUND) return;
       const data = event.data as {
@@ -364,7 +268,6 @@ export class TuiBridgeService {
         votes: Record<string, unknown>;
         timestamp: number;
       };
-      // Broadcast to every active session
       for (const sessionId of this.sessions.list()) {
         this.stream.publish(sessionId, {
           type: 'swarm.round',
@@ -382,8 +285,7 @@ export class TuiBridgeService {
     });
   }
   submitLiminalCreate(surface: 'studio' | 'chat', command: LiminalCreativeCommand): Promise<LiminalProductProjection> { return productCommands.submitLiminalCreate(this, surface, command); }
-  submitStudioCreate(intent: { prompt: string; domain: string;
-    layers: readonly string[] }): Promise<LiminalProductProjection> { return productCommands.submitStudioCreate(this, intent); }
+  submitStudioCreate(intent: { prompt: string; domain: string; layers: readonly string[] }): Promise<LiminalProductProjection> { return productCommands.submitStudioCreate(this, intent); }
   submitDreamResearch(command: DreamProductCommand): Promise<DreamProductProjection> { return productCommands.submitDreamResearch(this, command); }
   submitDreamTransfer(command: DreamTransferCommand): Promise<DreamTransferProjection> { return productCommands.submitDreamTransfer(this, command); }
   submitDreamActivation(command: DreamActivationCommand): Promise<DreamActivationProjection> { return productCommands.submitDreamActivation(this, command); }
@@ -404,11 +306,7 @@ export class TuiBridgeService {
         readonly ownerReviewBriefIds: readonly string[];
         readonly ownerReviews: Parameters<typeof runGovernedCampaignStudioJourney>[4]['ownerReviews'];
         readonly ownerDecisionClosures?: Parameters<typeof runGovernedCampaignStudioJourney>[4]['ownerDecisionClosures'];
-        /** Host-held durable learning evidence locator; never an owner capability. */
-        readonly continuation?: {
-          readonly learningEvidenceId: string;
-          readonly target: CampaignTransferTarget;
-        };
+        readonly continuation?: { readonly learningEvidenceId: string; readonly target: CampaignTransferTarget; };
       };
     } = {}): Promise<CompositionResult & {
     coupled: boolean;
@@ -424,7 +322,6 @@ export class TuiBridgeService {
     campaignContinuation?: Awaited<ReturnType<typeof continueCampaignStudioJourney>>;
   }> { return productCommands.composeStudioLayers(this, spec, options); }
   createSession(patch: Partial<Pick<TuiSessionStatus, 'provider' | 'model' | 'roles' | 'evaluation'>> = {}, artistReviewGrant?: string): TuiSessionStatus { return productCommands.createSession(this, patch, artistReviewGrant); }
-
   getStatus(sessionId: string): TuiSessionStatus {
     const status = this.sessions.get(sessionId);
     if (!status) throw new Error(`Unknown TUI session: ${sessionId}`);
@@ -461,23 +358,13 @@ export class TuiBridgeService {
   finalizeGovernedCampaignOwnerDecision(sessionId: string, ownerCredential: string, input: { readonly campaignRunId: string; readonly briefId: string }): Promise<Readonly<{ readonly closed: boolean;
     readonly record: Awaited<ReturnType<CampaignService['recordRevisionClosure']>>;
     readonly closure?: Awaited<ReturnType<CampaignService['closeCampaignClosure']>> }>> { return governedCampaign.finalizeGovernedCampaignOwnerDecision(this, sessionId, ownerCredential, input); }
-  startGovernedCampaignOwnerDecisionComparison(sessionId: string, ownerCredential: string, input: { readonly campaignRunId: string; readonly briefId: string;
-      readonly revisionEvidenceId: string }): Promise<ArtistReviewState> { return governedCampaign.startGovernedCampaignOwnerDecisionComparison(this, sessionId, ownerCredential, input); }
-  registerGovernedRevisionDecisionSession(sessionId: string, campaignRunId: string, briefId: string): void { return governedCampaign.registerGovernedRevisionDecisionSession(this, sessionId, campaignRunId, briefId); }
+  startGovernedCampaignOwnerDecisionComparison(sessionId: string, ownerCredential: string, input: { readonly campaignRunId: string; readonly briefId: string; readonly revisionEvidenceId: string }): Promise<ArtistReviewState> { return governedCampaign.startGovernedCampaignOwnerDecisionComparison(this, sessionId, ownerCredential, input); }
   startTransferPromotion(sessionId: string, ownerCredential?: string): Promise<TransferPromotionWorkflowState> { return transferPromotion.startTransferPromotion(this, sessionId, ownerCredential); }
   issueTransferPromotionCheckpointForHost(sessionId: string, kind: TransferPromotionCheckpointKind, credential: string): IssuedBridgeActionCheckpoint { return transferPromotion.issueTransferPromotionCheckpointForHost(this, sessionId, kind, credential); }
-  executeTransferPromotionCheckpoint(sessionId: string, input: {
-    readonly token: string;
-    readonly preferredBlindId?: string;
-    readonly preferredArtifact?: 'treatment' | 'control';
-    readonly claim?: string;
-  }, credential: string): TransferPromotionWorkflowState { return transferPromotion.executeTransferPromotionCheckpoint(this, sessionId, input, credential); }
+  executeTransferPromotionCheckpoint(sessionId: string, input: { readonly token: string; readonly preferredBlindId?: string; readonly preferredArtifact?: 'treatment' | 'control'; readonly claim?: string; }, credential: string): TransferPromotionWorkflowState { return transferPromotion.executeTransferPromotionCheckpoint(this, sessionId, input, credential); }
   getTransferPromotionState(sessionId: string): TransferPromotionWorkflowState { return transferPromotion.getTransferPromotionState(this, sessionId); }
   getTransferPromotionDecision(sessionId: string): TransferPromotionDecision { return transferPromotion.getTransferPromotionDecision(this, sessionId); }
-
-  getEvents(sessionId: string): TuiBridgeEvent[] {
-    return this.stream.history(sessionId);
-  }
+  getEvents(sessionId: string): TuiBridgeEvent[] { return this.stream.history(sessionId); }
   conductLivingLoop(sessionId: string, request: LivingLoopRequest, actorId: string, executor: LivingLoopStepExecutor): Promise<LivingLoopCheckpoint> { return livingLoop.conductLivingLoop(this, sessionId, request, actorId, executor); }
   executeLivingLoopStep<T extends LivingLoopExecutionResult | null>(sessionId: string, request: LivingLoopRequest, actorId: string, executor: LivingLoopStepExecutor, context: LivingLoopExecutionContext, recovering: boolean): Promise<T> { return livingLoop.executeLivingLoopStep(this, sessionId, request, actorId, executor, context, recovering); }
   emitLivingLoopEvent(sessionId: string, request: LivingLoopRequest, actorId: string, step: LivingLoopStep, input: {
@@ -487,26 +374,14 @@ export class TuiBridgeService {
       result?: LivingLoopExecutionResult | null;
       errorClass?: string | null;
     }): void { return livingLoop.emitLivingLoopEvent(this, sessionId, request, actorId, step, input); }
-
-  getEventReplay(): TuiRunEventReplay {
-    return this.stream;
-  }
-
+  getEventReplay(): TuiRunEventReplay { return this.stream; }
   updateStatus(sessionId: string, patch: Partial<TuiSessionStatus>): TuiSessionStatus {
     const status = this.sessions.update(sessionId, patch);
     this.emit(sessionId, { type: 'status.updated', sessionId, status });
     return status;
   }
   publishResolvedGeneratorModel(sessionId: string, provider: string, baseUrl: string, model: string): void { return runLifecycle.publishResolvedGeneratorModel(this, sessionId, provider, baseUrl, model); }
-  beginRun(sessionId: string, details: {
-      kind: TuiRunKind;
-      label: string;
-      executionMode?: 'draft' | 'prove';
-      executor?: TuiRunExecutor;
-      model?: string;
-      provider?: string;
-      runId?: string;
-    }): TuiRunLifecycle { return runLifecycle.beginRun(this, sessionId, details); }
+  beginRun(sessionId: string, details: { kind: TuiRunKind; label: string; executionMode?: 'draft' | 'prove'; executor?: TuiRunExecutor; model?: string; provider?: string; runId?: string; }): TuiRunLifecycle { return runLifecycle.beginRun(this, sessionId, details); }
   startCreativeRun(sessionId: string, prompt: string, provider?: string, model?: string, requestKey?: string): CreativeRunHandle { return runLifecycle.startCreativeRun(this, sessionId, prompt, provider, model, requestKey); }
   requireCreativeThesis(handle: CreativeRunHandle): CreativeThesis { return runLifecycle.requireCreativeThesis(this, handle); }
   finishCreativeRun(sessionId: string, status: 'completed' | 'failed'): Promise<void> { return runLifecycle.finishCreativeRun(this, sessionId, status); }
@@ -519,19 +394,9 @@ export class TuiBridgeService {
   failureProvenance(error: unknown, fallback: TuiFailureProvenance = {}): TuiFailureProvenance { return runLifecycle.failureProvenance(this, error, fallback); }
   errorEvent(sessionId: string, error: unknown, fallback: TuiFailureProvenance = {}): TuiBridgeEvent { return runLifecycle.errorEvent(this, sessionId, error, fallback); }
   emitCommandResponse(sessionId: string, content: string): void { return runLifecycle.emitCommandResponse(this, sessionId, content); }
-
-  /** Emit video render lifecycle events via SSE. */
-  emitVideoRenderStart(sessionId: string, domain: string): void {
-    this.emit(sessionId, { type: 'video:render:start', sessionId, domain });
-  }
-
-  emitVideoRenderComplete(sessionId: string, domain: string, videoPath: string): void {
-    this.emit(sessionId, { type: 'video:render:complete', sessionId, domain, videoPath });
-  }
-
-  emitVideoRenderError(sessionId: string, domain: string, error: string): void {
-    this.emit(sessionId, { type: 'video:render:error', sessionId, domain, error });
-  }
+  emitVideoRenderStart(sessionId: string, domain: string): void { this.emit(sessionId, { type: 'video:render:start', sessionId, domain }); }
+  emitVideoRenderComplete(sessionId: string, domain: string, videoPath: string): void { this.emit(sessionId, { type: 'video:render:complete', sessionId, domain, videoPath }); }
+  emitVideoRenderError(sessionId: string, domain: string, error: string): void { this.emit(sessionId, { type: 'video:render:error', sessionId, domain, error }); }
   submitInput(sessionId: string, input: TuiInputRequest, llm?: LLMClient): Promise<{ reviewRequired: boolean }> { return inputHandling.submitInput(this, sessionId, input, llm); }
   confirmAction(sessionId: string, actionId: string, llm?: LLMClient): Promise<void> { return inputHandling.confirmAction(this, sessionId, actionId, llm); }
   inferPendingActionRoute(description: string): NonNullable<TuiPendingAction['route']> { return inputHandling.inferPendingActionRoute(this, description); }
@@ -545,19 +410,13 @@ export class TuiBridgeService {
   getTasteLearningService(): TasteLearningService | null { return lazyServices.getTasteLearningService(this); }
   hydrateLatestTasteModel(): boolean { return lazyServices.hydrateLatestTasteModel(this); }
   recordReviewPreference(sessionId: string, action: 'pin' | 'reject', artifactId: string, auth?: { nonce: string; eventId: string; source: OwnerReactionSource; occurredAt: string }): Promise<{ saved: boolean; causal: boolean; reactionDigest?: string; reason?: string }> { return lazyServices.recordReviewPreference(this, sessionId, action, artifactId, auth); }
-  registerOwnerArtifact(sessionId: string, lineageId: string, artifact: {
-    artifactPath: string;
-    artifactDigest: string;
-  }): void { return lazyServices.registerOwnerArtifact(this, sessionId, lineageId, artifact); }
+  registerOwnerArtifact(sessionId: string, lineageId: string, artifact: { artifactPath: string; artifactDigest: string; }): void { return lazyServices.registerOwnerArtifact(this, sessionId, lineageId, artifact); }
   ensureSessionsHydrated(): void { return lazyServices.ensureSessionsHydrated(this); }
   streamDirectChat(sessionId: string, userText: string, conversation: ConversationManager, llm: LLMClient): Promise<void> { return streamHandlers.streamDirectChat(this, sessionId, userText, conversation, llm); }
   resolvePriorArtifactExcerpt(priorRunReceipt: unknown, maxChars = PRIOR_ARTIFACT_EXCERPT_MAX_CHARS): Promise<string | undefined> { return streamHandlers.resolvePriorArtifactExcerpt(this, priorRunReceipt, maxChars); }
-  streamGovernedProductCreate(sessionId: string, userText: string, conversation: ConversationManager, options: Pick<TuiInputRequest, 'creativePreferences' | 'guidanceAnswers'> = {}): Promise<void> { return governedCreate.streamGovernedProductCreate(this, sessionId, userText, conversation, options); }
-  /** Retained only as an explicit fail-closed compatibility boundary. */
+  streamGovernedProductCreate(sessionId: string, userText: string, conversation: ConversationManager, options: Pick<TuiInputRequest, 'creativePreferences' | 'guidanceAnswers' | 'loops' | 'minQualityScore'> = {}): Promise<void> { return governedCreate.streamGovernedProductCreate(this, sessionId, userText, conversation, options); }
   async streamDraftGeneration(sessionId: string, userText: string, conversation: ConversationManager, llm: LLMClient, options: Pick<TuiInputRequest, 'maxIterations' | 'candidateCount' | 'minQualityScore' | 'timeoutMinutes' | 'creativePreferences' | 'guidanceAnswers' | 'idempotencyKey'> = {}): Promise<void> {
-    if (process.env.NODE_ENV !== 'test') {
-      throw new Error('LEGACY_TUI_DRAFT_RETIRED_USE_GOVERNED_CREATE');
-    }
+    if (process.env.NODE_ENV !== 'test') { throw new Error('LEGACY_TUI_DRAFT_RETIRED_USE_GOVERNED_CREATE'); }
     return draftGeneration.streamDraftGeneration(this, sessionId, userText, conversation, llm, options);
   }
   generateBestDraftCandidate(orchestrator: RetiredDraftGenerator, prompt: string, domain: string, candidateCount: number, runController: AbortController, generatorModelName: string, sessionId: string, timeoutMinutes: number, userRequest: string = ''): Promise<{ result: RetiredDraftResult | undefined; stopped: boolean }> { return draftGeneration.generateBestDraftCandidate(this, orchestrator, prompt, domain, candidateCount, runController, generatorModelName, sessionId, timeoutMinutes, userRequest); }
@@ -575,8 +434,6 @@ export class TuiBridgeService {
   formatAgentSession(session: LLMSession): string { return streamHandlers.formatAgentSession(this, session); }
   agentToolsUsed(session: LLMSession): string[] { return streamHandlers.agentToolsUsed(this, session); }
   chunkString(str: string, chunkSize: number): string[] { return streamHandlers.chunkString(this, str, chunkSize); }
-
-  /** Context adapter for PreviewService (F20 extraction). */
   get previewCtx(): PreviewContext {
     return {
       emit: (sid: string, ev: TuiBridgeEvent) => this.emit(sid, ev),
@@ -586,8 +443,6 @@ export class TuiBridgeService {
         this.transitionRun(sid, phase, patch),
     };
   }
-
-  /** Context adapter for CommandDispatcher (F20 extraction). */
   get commandCtx(): CommandContext {
     return {
       emit: (sid: string, ev: TuiBridgeEvent) => this.emit(sid, ev),
@@ -618,8 +473,7 @@ export class TuiBridgeService {
         this.executeArtistReviewAction(sid, token),
       getTransferPromotionDecision: (sid: string) =>
         this.getTransferPromotionDecision(sid),
-      streamGovernedProductCreate: (sid: string, text: string, conv: ConversationManager,
-        opts?: Pick<TuiInputRequest, 'creativePreferences' | 'guidanceAnswers'>) =>
+      streamGovernedProductCreate: (sid: string, text: string, conv: ConversationManager, opts?: Pick<TuiInputRequest, 'creativePreferences' | 'guidanceAnswers'>) =>
         this.streamGovernedProductCreate(sid, text, conv, opts),
       streamEngineeringTask: (sid: string, text: string, conv: ConversationManager, llm: LLMClient) =>
         this.streamEngineeringTask(sid, text, conv, llm),
@@ -628,33 +482,14 @@ export class TuiBridgeService {
       cortexConfig: CORTEX_CONFIG,
     };
   }
-
-  /** Context adapter for CreativeIntentHelpers (F20 extraction). */
   get intentCtx(): IntentEmitContext {
-    return {
-      emit: (sid: string, ev: TuiBridgeEvent) => this.emit(sid, ev),
-      updateSession: (sid: string, patch: Partial<TuiSessionStatus>) =>
-        this.sessions.update(sid, patch),
-    };
+    return { emit: (sid: string, ev: TuiBridgeEvent) => this.emit(sid, ev), updateSession: (sid: string, patch: Partial<TuiSessionStatus>) => this.sessions.update(sid, patch), };
   }
-  emit(sessionId: string, event: TuiBridgeEvent): void {
-    this.stream.publish(sessionId, event);
-  }
-
-
-  /**
-   * Publish a typed operator event into a session stream.
-   * Used by the Bubble Tea operator-surface tests and by future explicit
-   * operator instrumentation publishers.
-   */
+  emit(sessionId: string, event: TuiBridgeEvent): void { this.stream.publish(sessionId, event); }
   publishEvent<T extends TuiBridgeEvent['type']>(
-    sessionId: string,
-    event: Omit<Extract<TuiBridgeEvent, { type: T }>, 'sessionId'>,
-  ): void {
-    this.emit(sessionId, { ...event, sessionId } as TuiBridgeEvent);
-  }
+    sessionId: string, event: Omit<Extract<TuiBridgeEvent, { type: T }>, 'sessionId'>,
+  ): void { this.emit(sessionId, { ...event, sessionId } as TuiBridgeEvent); }
   emitLiveNarration(sessionId: string, message: string): void { return streamHandlers.emitLiveNarration(this, sessionId, message); }
-  /** Stop cortex broadcast timer, loop, and perception bus. Call on shutdown. */
   destroy(): void {
     this.artistReviews.clear();
     this.authenticArtistReviews.clear();

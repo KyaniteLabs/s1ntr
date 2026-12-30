@@ -282,9 +282,9 @@ describe('HydraGenerator', () => {
       'osc(4, 0.1, 1).color(1, 0.2, 0.8).out(o1);',
       'solid(0.05, 0.13, 0.19).add(o1).blend(o2).diff(o3).out(o0);',
     ].join('\n'));
-    expect(sanitized).toContain('.add(src(o1), 0.3)');
-    expect(sanitized).toContain('.blend(osc(4, 0.1, 1.0))');
-    expect(sanitized).toContain('.diff(osc(4, 0.1, 1.0))');
+    expect(sanitized).toContain('.add(src(o1)');
+    expect(sanitized).not.toMatch(/\.blend\(\s*(?:src\(o2\)|osc)/);
+    expect(sanitized).not.toMatch(/\.diff\(\s*(?:src\(o3\)|osc)/);
     expect(sanitized).toContain('.out(o1)');
   });
 

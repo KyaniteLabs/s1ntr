@@ -1,26 +1,11 @@
-/**
- * OpenRouterProvider - OpenRouter API gateway (400+ models)
- *
- * Extends OpenAI provider with OpenRouter-specific features:
- * - Unified reasoning parameter across all models
- * - Extra headers (HTTP-Referer, X-Title)
- * - Reasoning details in responses
- */
-
 import { Result, ok, err } from 'neverthrow';
-import type {
-  ProviderRequest,
-  ProviderResponse,
-  ProviderCapabilities,
-  StreamEvent,
-} from '../ProviderTypes.js';
+import type { ProviderRequest, ProviderResponse, ProviderCapabilities, StreamEvent, } from '../ProviderTypes.js';
 import { BaseProvider, effortReasoningWireMaxTokens, mapNativeFinishReason, usesMaxCompletionTokens } from './BaseProvider.js';
 import { CapabilityRegistry } from '../CapabilityRegistry.js';
 import { TIMEOUT_DEFAULT_MS } from '../../constants/limits.js';
 import { extractOpenRouterThinking } from '../ThinkingNormalizer.js';
 import { parseOpenAIStream } from '../StreamParser.js';
 import { createLLMHttpError, isTransientNetworkError, LLMError } from '../errors.js';
-
 function buildOpenAIUserContent(req: ProviderRequest): unknown {
   if (!req.imageInputs || req.imageInputs.length === 0) return req.userPrompt;
   return [
@@ -33,7 +18,6 @@ function buildOpenAIUserContent(req: ProviderRequest): unknown {
     })),
   ];
 }
-
 function normalizeOpenRouterContent(content: unknown): string {
   if (typeof content === 'string') return content;
   if (Array.isArray(content)) {
@@ -55,7 +39,6 @@ function normalizeOpenRouterContent(content: unknown): string {
   }
   return '';
 }
-
 function summarizeOpenRouterResponse(data: unknown): string {
   if (!data || typeof data !== 'object') return 'non-object response';
   const record = data as Record<string, unknown>;
@@ -68,122 +51,60 @@ function summarizeOpenRouterResponse(data: unknown): string {
   const error = typeof record.error === 'object' ? JSON.stringify(record.error).slice(0, 200) : '';
   return `choices=${choices.length}, finish_reason=${finishReason}, content_kind=${contentKind}, error_field=${error || 'none'}, snippet=${JSON.stringify(rawContent).slice(0, 200)}`;
 }
-
 export class OpenRouterProvider extends BaseProvider {
   readonly name = 'openrouter';
-
-  get capabilities(): ProviderCapabilities {
-    return CapabilityRegistry.getCapabilities(this.config.model);
-  }
-
+  get capabilities(): ProviderCapabilities { return CapabilityRegistry.getCapabilities(this.config.model); }
   private getHeaders(): Record<string, string> {
-    const headers: Record<string, string> = {
-      'Content-Type': 'application/json',
-    };
+    const headers: Record<string, string> = { 'Content-Type': 'application/json', };
     if (this.config.apiKey) {
       headers['Authorization'] = `Bearer ${this.config.apiKey}`;
     }
-    // OpenRouter recommended headers
     headers['HTTP-Referer'] = 'https://liminal.art';
     headers['X-Title'] = 'Sinter';
     return headers;
   }
-
   protected async generateImpl(req: ProviderRequest): Promise<Result<ProviderResponse, LLMError>> {
     try {
       const url = `${this.config.baseUrl}/chat/completions`;
       const headers = this.getHeaders();
-
-      const thinkingForBudget = req.thinking?.enabled
-        ? { ...req.thinking, effort: req.thinking.effort || 'high' }
-        : req.thinking;
-      const maxTokensValue = effortReasoningWireMaxTokens(
-        req.maxTokens ?? this.config.maxTokens,
-        thinkingForBudget,
-        this.capabilities,
-      );
+      const thinkingForBudget = req.thinking?.enabled ? { ...req.thinking, effort: req.thinking.effort || 'high' } : req.thinking;
+      const maxTokensValue = effortReasoningWireMaxTokens(req.maxTokens ?? this.config.maxTokens, thinkingForBudget, this.capabilities,);
       const body: Record<string, unknown> = {
         model: this.config.model,
-        messages: [
-          { role: 'system', content: req.systemPrompt },
-          { role: 'user', content: buildOpenAIUserContent(req) },
-        ],
+        messages: [{ role: 'system', content: req.systemPrompt }, { role: 'user', content: buildOpenAIUserContent(req) },],
         temperature: req.temperature ?? this.config.temperature,
       };
-      if (maxTokensValue !== undefined) {
-        body[usesMaxCompletionTokens(this.config.model) ? 'max_completion_tokens' : 'max_tokens'] = maxTokensValue;
-      }
-
+      if (maxTokensValue !== undefined) { body[usesMaxCompletionTokens(this.config.model) ? 'max_completion_tokens' : 'max_tokens'] = maxTokensValue; }
       const jsonOnlyPrompt = /respond with json only/i.test(req.userPrompt);
-      if (jsonOnlyPrompt && this.capabilities.jsonMode && !(req.tools && req.tools.length > 0)) {
-        body.response_format = { type: 'json_object' };
-      }
-
-      // Tool definitions — OpenAI-compatible format
+      if (jsonOnlyPrompt && this.capabilities.jsonMode && !(req.tools && req.tools.length > 0)) { body.response_format = { type: 'json_object' }; }
       if (req.tools && req.tools.length > 0) {
-        body.tools = req.tools.map(t => ({
-          type: 'function' as const,
-          function: { name: t.name, description: t.description, parameters: t.parameters as Record<string, unknown> },
-        }));
+        body.tools = req.tools.map(t => ({ type: 'function' as const, function: { name: t.name, description: t.description, parameters: t.parameters as Record<string, unknown> }, }));
       }
-
-      // Tool results from previous calls
       if (req.toolResults && req.toolResults.length > 0) {
         for (const tr of req.toolResults) {
           (body.messages as Array<Record<string, unknown>>).push({
             role: 'assistant',
             content: '',
-            tool_calls: [{
-              id: tr.toolCallId,
-              type: 'function',
-              function: {
-                name: tr.toolCall?.name || 'tool',
-                arguments: tr.toolCall?.arguments || '{}',
-              },
-            }],
+            tool_calls: [{ id: tr.toolCallId, type: 'function', function: { name: tr.toolCall?.name || 'tool', arguments: tr.toolCall?.arguments || '{}', }, }],
           });
           (body.messages as Array<Record<string, unknown>>).push({ role: 'tool', content: tr.result, tool_call_id: tr.toolCallId });
         }
       }
-
-      // OpenRouter unified reasoning parameter
-      if (req.thinking?.enabled) {
-        body.reasoning = {
-          effort: req.thinking.effort || 'high',
-        };
-      }
-
+      if (req.thinking?.enabled) { body.reasoning = { effort: req.thinking.effort || 'high', }; }
       const signal = this.withTimeout(req.signal, this.config.timeout || TIMEOUT_DEFAULT_MS);
-
-      const response = await this.limitedFetch(url, {
-        method: 'POST',
-        headers,
-        body: JSON.stringify(body),
-        signal,
-      });
-
+      const response = await this.limitedFetch(url, { method: 'POST', headers, body: JSON.stringify(body), signal, });
       if (!response.ok) {
-        return err(await createLLMHttpError({
-          provider: this.name,
-          model: this.config.model,
-          endpoint: url,
-          response,
-          label: 'OpenRouter API error',
-        }));
+        return err(await createLLMHttpError({ provider: this.name, model: this.config.model, endpoint: url, response, label: 'OpenRouter API error', }));
       }
-
       const data = await response.json();
       const thinking = extractOpenRouterThinking(data);
       const choices = data.choices as Array<{ message?: { content?: unknown; tool_calls?: Array<{ id: string; function: { name: string; arguments: string } }> }; finish_reason?: string }> | undefined;
       const message = choices?.[0]?.message;
       const content = normalizeOpenRouterContent(message?.content);
-
       const rawToolCalls = message?.tool_calls || [];
       const toolCalls = rawToolCalls.map(tc => ({ id: tc.id, name: tc.function.name, arguments: tc.function.arguments }));
       const finishReason = mapNativeFinishReason(choices?.[0]?.finish_reason, toolCalls.length > 0);
-
       const usage = data.usage as { prompt_tokens?: number; completion_tokens?: number } | undefined;
-
       const hasContent = content.length > 0 || toolCalls.length > 0;
       if (!hasContent) {
         return ok({
@@ -194,13 +115,9 @@ export class OpenRouterProvider extends BaseProvider {
           error: `OpenRouter provider returned no usable content (${summarizeOpenRouterResponse(data)})`,
           toolCalls: toolCalls.length > 0 ? toolCalls : undefined,
           finishReason,
-          usage: usage ? {
-            inputTokens: usage.prompt_tokens || 0,
-            outputTokens: usage.completion_tokens || 0,
-          } : undefined,
+          usage: usage ? { inputTokens: usage.prompt_tokens || 0, outputTokens: usage.completion_tokens || 0, } : undefined,
         });
       }
-
       return ok({
         content,
         thinking: thinking.source !== 'none' ? thinking : undefined,
@@ -208,10 +125,7 @@ export class OpenRouterProvider extends BaseProvider {
         success: true,
         toolCalls: toolCalls.length > 0 ? toolCalls : undefined,
         finishReason,
-        usage: usage ? {
-          inputTokens: usage.prompt_tokens || 0,
-          outputTokens: usage.completion_tokens || 0,
-        } : undefined,
+        usage: usage ? { inputTokens: usage.prompt_tokens || 0, outputTokens: usage.completion_tokens || 0, } : undefined,
       });
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Unknown error';
@@ -221,58 +135,30 @@ export class OpenRouterProvider extends BaseProvider {
       }));
     }
   }
-
   protected async *streamImpl(req: ProviderRequest): AsyncGenerator<StreamEvent> {
     const url = `${this.config.baseUrl}/chat/completions`;
     const headers = this.getHeaders();
-
-    const thinkingForBudgetStream = req.thinking?.enabled
-      ? { ...req.thinking, effort: req.thinking.effort || 'high' }
-      : req.thinking;
-    const maxTokensValueStream = effortReasoningWireMaxTokens(
-      req.maxTokens ?? this.config.maxTokens,
-      thinkingForBudgetStream,
-      this.capabilities,
-    );
+    const thinkingForBudgetStream = req.thinking?.enabled ? { ...req.thinking, effort: req.thinking.effort || 'high' } : req.thinking;
+    const maxTokensValueStream = effortReasoningWireMaxTokens(req.maxTokens ?? this.config.maxTokens, thinkingForBudgetStream, this.capabilities,);
     const body: Record<string, unknown> = {
       model: this.config.model,
-      messages: [
-        { role: 'system', content: req.systemPrompt },
-        { role: 'user', content: req.userPrompt },
-      ],
+      messages: [{ role: 'system', content: req.systemPrompt }, { role: 'user', content: req.userPrompt },],
       temperature: req.temperature ?? this.config.temperature,
       stream: true,
     };
-    if (maxTokensValueStream !== undefined) {
-      body[usesMaxCompletionTokens(this.config.model) ? 'max_completion_tokens' : 'max_tokens'] = maxTokensValueStream;
-    }
-
-    if (req.thinking?.enabled) {
-      body.reasoning = {
-        effort: req.thinking.effort || 'high',
-      };
-    }
-
+    if (maxTokensValueStream !== undefined) { body[usesMaxCompletionTokens(this.config.model) ? 'max_completion_tokens' : 'max_tokens'] = maxTokensValueStream; }
+    if (req.thinking?.enabled) { body.reasoning = { effort: req.thinking.effort || 'high', }; }
     const signal = this.withTimeout(req.signal, this.config.timeout || TIMEOUT_DEFAULT_MS);
-
-    const response = await this.limitedFetch(url, {
-      method: 'POST',
-      headers,
-      body: JSON.stringify(body),
-      signal,
-    });
-
+    const response = await this.limitedFetch(url, { method: 'POST', headers, body: JSON.stringify(body), signal, });
     if (!response.ok) {
+      await response.body?.cancel().catch(() => undefined);
       yield { type: 'error', error: `OpenRouter API error ${response.status}` };
       return;
     }
-
     if (!response.body) {
       yield { type: 'error', error: 'No response body' };
       return;
     }
-
-    // OpenRouter uses standard SSE with extra reasoning fields
     yield* parseOpenAIStream(response.body);
   }
 }

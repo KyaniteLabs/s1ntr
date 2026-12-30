@@ -1,7 +1,7 @@
 // @no-cli-spawn: reads bin/sinter as text, never runs it
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { execSync } from 'child_process';
-import { existsSync, writeFileSync, mkdirSync, rmSync } from 'fs';
+import { existsSync, readFileSync, writeFileSync, mkdirSync, rmSync } from 'fs';
 import { join } from 'path';
 import { tmpdir } from 'os';
 
@@ -35,9 +35,11 @@ describe('fix command integration', () => {
   // ── CLI help and documentation ─────────────────────────────────────
   describe('CLI help', () => {
     it('help text includes fix command options', () => {
-      // Verify the bin/sinter file contains fix command help
+      // Verify the bin/sinter file contains fix command help; the help copy itself
+      // lives in bin/lib/helpText.mjs since the entrypoint extraction.
       const binPath = join(process.cwd(), 'bin/sinter');
-      const binContent = execSync(`cat "${binPath}"`, { encoding: 'utf-8' });
+      const binContent = [execSync(`cat "${binPath}"`, { encoding: 'utf-8' }),
+        readFileSync(join(process.cwd(), 'bin/lib/helpText.mjs'), 'utf-8')].join('\n');
 
       expect(binContent).toContain('--error');
       expect(binContent).toContain('--test-failures');
@@ -107,9 +109,9 @@ describe('fix command integration', () => {
       const binPath = join(process.cwd(), 'bin/sinter');
       const binContent = execSync(`cat "${binPath}"`, { encoding: 'utf-8' });
 
-      expect(binContent).toContain('fixConfig');
-      expect(binContent).toContain('target: fixTarget');
-      expect(binContent).toContain('error: flags.error');
+      expect(binContent).toContain('fixRequest');
+      expect(binContent).toContain('target: fixTarget || flags.testFile');
+      expect(binContent).toContain('errorDescription: flags.error || fixTarget');
       expect(binContent).toContain('dryRun: flags.dryRun');
     });
 
@@ -234,7 +236,8 @@ describe('fix command integration', () => {
 
     it('prints usage and exits non-zero when fix has no target or mode', () => {
       const binPath = join(process.cwd(), 'bin/sinter');
-      const binContent = execSync(`cat "${binPath}"`, { encoding: 'utf-8' });
+      const binContent = [execSync(`cat "${binPath}"`, { encoding: 'utf-8' }),
+        readFileSync(join(process.cwd(), 'bin/lib/helpText.mjs'), 'utf-8')].join('\n');
 
       expect(binContent).toContain('printFixUsage()');
       expect(binContent).toContain('Usage: sinter fix <file|description>');

@@ -23,38 +23,25 @@
  *    own and are NOT the security boundary;
  *  - resolution and Cycles samples are capped after the script runs.
  */
-
 import { spawn } from 'node:child_process';
 import { closeSync, constants, fstatSync, lstatSync, mkdirSync, mkdtempSync, openSync, readSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-
 import { Logger } from '../utils/Logger.js';
 import { BWRAP_STATUS_FD, buildSandboxedCommand, hostSandboxDeps, type SandboxKind } from './BlenderSandbox.js';
-
 export const BLENDER_DEFAULT_BINARY = 'blender';
 export const BLENDER_BINARY_ENV = 'SINTER_BLENDER_BIN';
 export const BLENDER_MAX_RESOLUTION = 640;
 export const BLENDER_MAX_SAMPLES = 32;
-export const BLENDER_DEFAULT_TIMEOUT_MS = 240_000; // measured renders took 36, 71 and 91 s on 4 niced cores (90 s was too tight)
+export const BLENDER_DEFAULT_TIMEOUT_MS = 240_000;
 export const BLENDER_INSTALL_HINT =
   'Install Blender 4.x (Debian/Ubuntu: `sudo apt install blender`, macOS: `brew install --cask blender`, or https://www.blender.org/download/) and make sure `blender` is on PATH';
-
 const OUTPUT_NAME = 'render.png';
 const LOG_TAIL_BYTES = 16_000;
 const KILL_GRACE_MS = 2_000;
 const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
-
 export type BlenderFailureKind = 'script' | 'timeout' | 'no-output' | 'binary-missing' | 'sandbox-unavailable';
-
-export interface BlenderRunSpec {
-  command: string;
-  args: string[];
-  cwd: string;
-  env: Record<string, string>;
-  timeoutMs: number;
-}
-
+export interface BlenderRunSpec { command: string; args: string[]; cwd: string; env: Record<string, string>; timeoutMs: number; signal?: AbortSignal; }
 export interface BlenderRunResult {
   exitCode: number | null;
   signal: string | null;
@@ -62,27 +49,20 @@ export interface BlenderRunResult {
   stderr: string;
   timedOut: boolean;
   spawnError?: { code?: string; message: string };
-  /** The OS sandbox could not be set up; the script was NOT run (fail closed). */
   sandboxError?: string;
-  /** Loud operator warning, e.g. the unsandboxed escape hatch was used. */
   warning?: string;
-  /** Which OS sandbox the script ran under; absent when it never ran. */
   sandbox?: SandboxKind;
 }
-
-/** The subprocess boundary. Tests inject a fake; production uses spawnBlender. */
 export type BlenderRunner = (spec: BlenderRunSpec) => Promise<BlenderRunResult>;
-
 export interface BlenderRenderOptions {
   runner?: BlenderRunner;
   binary?: string;
   timeoutMs?: number;
+  signal?: AbortSignal;
   maxResolution?: number;
   maxSamples?: number;
-  /** Keep the render here (created if needed) and return `pngPath`. Otherwise a temp dir is used and removed. */
   outputDir?: string;
 }
-
 export interface BlenderRenderResult {
   success: boolean;
   png?: Buffer;
@@ -92,10 +72,8 @@ export interface BlenderRenderResult {
   error?: string;
   failureKind?: BlenderFailureKind;
   logs: string[];
-  /** Which OS sandbox the script ran under. Only 'bwrap' is network-isolated. */
   sandbox?: SandboxKind;
 }
-
 const FORBIDDEN_SCRIPT_PATTERNS: ReadonlyArray<{ pattern: RegExp; label: string }> = [
   { pattern: /^\s*(?:import|from)\s+(socket|subprocess|ctypes|urllib\w*|http\w*|requests|ftplib|smtplib|telnetlib|multiprocessing|asyncio|importlib|pty|shutil)\b/m, label: '$1' },
   { pattern: /\bimport[ \t]+[\w.,\t ]*\b(socket|subprocess|ctypes|requests|importlib|shutil)\b/, label: '$1' },
@@ -103,8 +81,6 @@ const FORBIDDEN_SCRIPT_PATTERNS: ReadonlyArray<{ pattern: RegExp; label: string 
   { pattern: /^\s*from\s+os\s+import\b/m, label: 'from os import' },
   { pattern: /(?<![\w.])(exec|eval|compile|__import__)\s*\(/, label: '$1()' },
 ];
-
-/** Static pre-flight: returns the first forbidden construct, or null. */
 export function findForbiddenBlenderConstruct(script: string): string | null {
   for (const { pattern, label } of FORBIDDEN_SCRIPT_PATTERNS) {
     const match = pattern.exec(script);
@@ -112,8 +88,6 @@ export function findForbiddenBlenderConstruct(script: string): string | null {
   }
   return null;
 }
-
-/** The Python driver Blender runs. Reads its limits from the environment. */
 export const BLENDER_DRIVER = `# Sinter Blender driver. Generated; do not edit by hand.
 import builtins, io, os, socket
 
@@ -143,13 +117,61 @@ socket.create_connection = _no_network
 socket.getaddrinfo = _no_network
 
 import bpy
+import mathutils
+
+def look_at(cam, target):
+    dest = target.location if hasattr(target, "location") else mathutils.Vector(target)
+    direction = mathutils.Vector(dest) - mathutils.Vector(cam.location)
+    if direction.length >= 1e-6:
+        cam.rotation_euler = direction.to_track_quat("-Z", "Y").to_euler()
+    return cam
+
+def key_fill_rim(strength=800, kelvin=5200):
+    def area(name, loc, energy, size):
+        light = bpy.data.lights.new(name, "AREA")
+        light.energy = energy
+        light.size = size
+        obj = bpy.data.objects.new(name, light)
+        bpy.context.scene.collection.objects.link(obj)
+        obj.location = loc
+        return obj
+    return (
+        area("Key", (2.2, -2.4, 3.2), strength, 2.5),
+        area("Fill", (-2.4, -1.6, 1.6), strength * 0.35, 3.0),
+        area("Rim", (0.2, 2.6, 2.4), strength * 0.55, 1.4),
+    )
+
+def backdrop(color=(0.08, 0.09, 0.11, 1)):
+    world = bpy.context.scene.world or bpy.data.worlds.new("World")
+    bpy.context.scene.world = world
+    world.use_nodes = True
+    bg = world.node_tree.nodes.get("Background")
+    if bg:
+        bg.inputs[0].default_value = (color[0], color[1], color[2], 1)
+        bg.inputs[1].default_value = 0.15
+    return world
 
 with _real_open(_SCRIPT, "r", encoding="utf-8") as _fh:
     _source = _fh.read()
-exec(compile(_source, _SCRIPT, "exec"), {"__name__": "__main__", "__file__": _SCRIPT})
+exec(compile(_source, _SCRIPT, "exec"), {
+    "__name__": "__main__",
+    "__file__": _SCRIPT,
+    "look_at": look_at,
+    "key_fill_rim": key_fill_rim,
+    "backdrop": backdrop,
+})
 
 scene = bpy.context.scene
 scene.render.engine = "CYCLES"
+try:
+    scene.view_settings.view_transform = "AgX"
+    scene.view_settings.look = "AgX - Medium High Contrast"
+except Exception:
+    pass
+try:
+    scene.cycles.use_denoising = True
+except Exception:
+    pass
 try:
     scene.cycles.device = "CPU"
 except Exception:
@@ -182,33 +204,27 @@ except RuntimeError as _render_err:
     else:
         raise
 `;
-
-function tail(text: string, max = LOG_TAIL_BYTES): string {
-  return text.length > max ? text.slice(text.length - max) : text;
-}
-
+function tail(text: string, max = LOG_TAIL_BYTES): string { return text.length > max ? text.slice(text.length - max) : text; }
 function pngSize(buffer: Buffer): { width: number; height: number } | null {
   if (buffer.length < 24 || !buffer.subarray(0, 8).equals(PNG_SIGNATURE)) return null;
   return { width: buffer.readUInt32BE(16), height: buffer.readUInt32BE(20) };
 }
-
 function killTree(pid: number): void {
   try {
     if (process.platform === 'win32') {
       const killer = spawn('taskkill', ['/pid', String(pid), '/T', '/F'], { stdio: 'ignore' });
       killer.on('error', () => {});
-    } else {
-      process.kill(-pid, 'SIGKILL');
-    }
+    } else { process.kill(-pid, 'SIGKILL'); }
   } catch {
     // Already gone.
   }
 }
-
-/** Production runner: own process group, bounded output, tree kill on timeout. */
 export const spawnBlender: BlenderRunner = (spec) => new Promise((resolve) => {
+  if (spec.signal?.aborted) {
+    resolve({ exitCode: null, signal: 'SIGKILL', stdout: '', stderr: 'aborted before start', timedOut: true });
+    return;
+  }
   const deps = hostSandboxDeps();
-  // A missing blender is an install problem, reported as such before any sandbox talk.
   if (!deps.which(spec.command)) {
     resolve({ exitCode: null, signal: null, stdout: '', stderr: '', timedOut: false, spawnError: { code: 'ENOENT', message: `spawn ${spec.command} ENOENT` } });
     return;
@@ -219,22 +235,12 @@ export const spawnBlender: BlenderRunner = (spec) => new Promise((resolve) => {
     return;
   }
   if (plan.warning) Logger.warn('BlenderRenderer', plan.warning);
-
   let stdout = '';
   let stderr = '';
   let timedOut = false;
   let settled = false;
   let forceTimer: NodeJS.Timeout | undefined;
-
-  const child = spawn(plan.command, plan.args, {
-    cwd: spec.cwd,
-    env: spec.env,
-    detached: process.platform !== 'win32',
-    stdio: ['ignore', 'pipe', 'pipe', ...(plan.sandbox === 'bwrap' ? ['pipe' as const] : [])],
-  });
-  // bwrap writes {"exit-code": N} to this fd only after the sandboxed command itself ran and
-  // exited (child-pid is written earlier, before the mounts, so it proves nothing). Its absence
-  // on a failing exit, not anything the script prints, proves the sandbox failed to start.
+  const child = spawn(plan.command, plan.args, { cwd: spec.cwd, env: spec.env, detached: process.platform !== 'win32', stdio: ['ignore', 'pipe', 'pipe', ...(plan.sandbox === 'bwrap' ? ['pipe' as const] : [])], });
   let childRan = false;
   let statusBuf = '';
   const statusStream = child.stdio[BWRAP_STATUS_FD];
@@ -244,46 +250,40 @@ export const spawnBlender: BlenderRunner = (spec) => new Promise((resolve) => {
       if (/"exit-code"\s*:\s*\d+/.test(statusBuf)) childRan = true;
     });
   }
-
   const finish = (result: BlenderRunResult) => {
     if (settled) return;
     settled = true;
     clearTimeout(timer);
     if (forceTimer) clearTimeout(forceTimer);
-    // The wrapper itself failing (for example user namespaces disabled) means the script never
-    // ran: bwrap reports exit-code on the status fd only once it did. A child that started and
-    // then failed is always a script failure, whatever it printed to stderr.
+    spec.signal?.removeEventListener('abort', onAbort);
     if (plan.sandbox === 'bwrap' && !childRan && !result.timedOut && result.exitCode !== null && result.exitCode !== 0) {
       resolve({ ...result, sandboxError: `Blender sandbox unavailable: bwrap failed to start: ${result.stderr.trim().slice(0, 500)}. The script was not run.` });
       return;
     }
     resolve({ ...result, sandbox: plan.sandbox, ...(plan.warning ? { warning: plan.warning } : {}) });
   };
-
-  const timer = setTimeout(() => {
+  const onAbort = () => {
+    if (settled) return;
+    clearTimeout(timer);
     timedOut = true;
     if (child.pid) killTree(child.pid);
-    // If a stubborn descendant keeps the pipes open, do not wait for 'close' forever.
-    forceTimer = setTimeout(() => finish({ exitCode: null, signal: 'SIGKILL', stdout, stderr, timedOut }), KILL_GRACE_MS);
+    if (!forceTimer) {
+      forceTimer = setTimeout(() => finish({ exitCode: null, signal: 'SIGKILL', stdout, stderr: tail(`${stderr}\naborted by signal`), timedOut }), KILL_GRACE_MS);
+    }
+  };
+  spec.signal?.addEventListener('abort', onAbort, { once: true });
+  const timer = setTimeout(() => {
+    if (settled) return;
+    timedOut = true;
+    if (child.pid) killTree(child.pid);
+    if (!forceTimer) { forceTimer = setTimeout(() => finish({ exitCode: null, signal: 'SIGKILL', stdout, stderr, timedOut }), KILL_GRACE_MS); }
   }, spec.timeoutMs);
-
   child.stdout?.on('data', (chunk: Buffer) => { stdout = tail(stdout + chunk.toString('utf-8')); });
   child.stderr?.on('data', (chunk: Buffer) => { stderr = tail(stderr + chunk.toString('utf-8')); });
-  child.on('error', (error: NodeJS.ErrnoException) => {
-    finish({ exitCode: null, signal: null, stdout, stderr, timedOut, spawnError: { code: error.code, message: error.message } });
-  });
-  child.on('close', (exitCode, signal) => {
-    finish({ exitCode, signal, stdout, stderr, timedOut });
-  });
+  child.on('error', (error: NodeJS.ErrnoException) => { finish({ exitCode: null, signal: null, stdout, stderr, timedOut, spawnError: { code: error.code, message: error.message } }); });
+  child.on('close', (exitCode, signal) => { finish({ exitCode, signal, stdout, stderr, timedOut }); });
 });
-
 const MAX_PNG_BYTES = 32 * 1024 * 1024;
-
-/**
- * Read a file the sandboxed script produced. The script controls the output dir, so
- * refuse symlinks (it could point at any host file) and oversized files, and read
- * from an O_NOFOLLOW fd so a swap after the check cannot redirect the read.
- */
 export function readRegularFile(file: string, maxBytes: number): Buffer {
   if (!lstatSync(file).isFile()) throw new Error('not a regular file');
   const fd = openSync(file, constants.O_RDONLY | constants.O_NOFOLLOW);
@@ -304,33 +304,22 @@ export function readRegularFile(file: string, maxBytes: number): Buffer {
     closeSync(fd);
   }
 }
-
-function fail(kind: BlenderFailureKind, error: string, logs: string[] = []): BlenderRenderResult {
-  return { success: false, failureKind: kind, error, logs };
-}
-
+function fail(kind: BlenderFailureKind, error: string, logs: string[] = []): BlenderRenderResult { return { success: false, failureKind: kind, error, logs }; }
 function clampPositive(value: number | undefined, fallback: number, hardCap: number): number {
   const wanted = Number.isFinite(value) && (value as number) > 0 ? Math.floor(value as number) : fallback;
   return Math.min(wanted, hardCap);
 }
-
-/**
- * Render a bpy script to a PNG. Never throws: every failure comes back as
- * `{ success: false, failureKind, error }` with Blender's stderr surfaced.
- */
 export async function renderBlender(script: string, options: BlenderRenderOptions = {}): Promise<BlenderRenderResult> {
   if (!script || !script.trim()) return fail('script', 'Blender script is empty');
   const forbidden = findForbiddenBlenderConstruct(script);
   if (forbidden) {
     return fail('script', `Blender script uses "${forbidden}", which is not allowed in the sandboxed render (no network, subprocess, shell or dynamic code)`);
   }
-
   const runner = options.runner ?? spawnBlender;
   const binary = options.binary ?? process.env[BLENDER_BINARY_ENV] ?? BLENDER_DEFAULT_BINARY;
   const timeoutMs = clampPositive(options.timeoutMs, BLENDER_DEFAULT_TIMEOUT_MS, 600_000);
   const maxResolution = clampPositive(options.maxResolution, BLENDER_MAX_RESOLUTION, BLENDER_MAX_RESOLUTION);
   const maxSamples = clampPositive(options.maxSamples, BLENDER_MAX_SAMPLES, BLENDER_MAX_SAMPLES);
-
   const keepOutput = Boolean(options.outputDir);
   const inputDir = mkdtempSync(path.join(os.tmpdir(), 'sinter-blender-in-'));
   const outDir = options.outputDir ?? mkdtempSync(path.join(os.tmpdir(), 'sinter-blender-out-'));
@@ -340,12 +329,12 @@ export async function renderBlender(script: string, options: BlenderRenderOption
     const driverPath = path.join(inputDir, 'driver.py');
     writeFileSync(scriptPath, script, 'utf-8');
     writeFileSync(driverPath, BLENDER_DRIVER, 'utf-8');
-
     const spec: BlenderRunSpec = {
       command: binary,
       args: ['-b', '--factory-startup', '--disable-autoexec', '--python-exit-code', '1', '-P', driverPath],
       cwd: outDir,
       timeoutMs,
+      ...(options.signal ? { signal: options.signal } : {}),
       env: {
         PATH: '/usr/bin:/bin', // fixed: never leak the host PATH into the sandbox
         LANG: 'C.UTF-8',
@@ -357,14 +346,10 @@ export async function renderBlender(script: string, options: BlenderRenderOption
         SINTER_BLENDER_MAX_SAMPLES: String(maxSamples),
       },
     };
-
     const run = await runner(spec);
-    // stdout is the log; failures carry stderr inside the error text.
     const logs = run.stdout.trim() ? [run.stdout.trim()] : [];
     if (run.warning) logs.unshift(`WARNING: ${run.warning}`);
-
     if (run.sandboxError) return fail('sandbox-unavailable', run.sandboxError, logs);
-
     if (run.spawnError) {
       if (run.spawnError.code === 'ENOENT') {
         return fail(
@@ -381,7 +366,6 @@ export async function renderBlender(script: string, options: BlenderRenderOption
       const detail = tail((run.stderr || run.stdout).trim(), 4000);
       return fail('script', `Blender exited with code ${run.exitCode}${run.signal ? ` (signal ${run.signal})` : ''}${detail ? `:\n${detail}` : ''}`);
     }
-
     const pngPath = path.join(outDir, OUTPUT_NAME);
     let png: Buffer;
     try {
@@ -392,16 +376,7 @@ export async function renderBlender(script: string, options: BlenderRenderOption
     }
     const size = pngSize(png);
     if (!size) return fail('no-output', `Blender wrote ${OUTPUT_NAME} but it is not a valid PNG`, logs);
-
-    return {
-      success: true,
-      png,
-      ...(keepOutput ? { pngPath } : {}),
-      width: size.width,
-      height: size.height,
-      logs,
-      ...(run.sandbox ? { sandbox: run.sandbox } : {}),
-    };
+    return { success: true, png, ...(keepOutput ? { pngPath } : {}), width: size.width, height: size.height, logs, ...(run.sandbox ? { sandbox: run.sandbox } : {}), };
   } finally {
     try { rmSync(inputDir, { recursive: true, force: true }); } catch { /* ignore cleanup errors */ }
     if (!keepOutput) {

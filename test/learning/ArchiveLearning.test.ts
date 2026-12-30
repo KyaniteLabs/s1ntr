@@ -172,6 +172,27 @@ describe('ArchiveLearning', () => {
     expect(enhanced).toContain('new prompt');
   });
 
+  it('buildEnhancedPrompt uses a mined fragment when no few-shot example exists', async () => {
+    await archive.addFragment({
+      id: 'frag-reef',
+      text: 'radial caustic ripples',
+      score: 14,
+      source: 'proposal',
+      persona: 'chromatic-alchemist',
+      mode: 'shader',
+      round: 1,
+      tags: [],
+      sessionPrompt: 'bioluminescent reef',
+      extractedAt: '2026-11-25T00:00:00.000Z',
+    }, 'p5');
+
+    const enhanced = archive.buildEnhancedPrompt('new prompt', 'p5');
+
+    expect(enhanced).toContain('Fragment');
+    expect(enhanced).toContain('radial caustic ripples');
+    expect(enhanced).toContain('new prompt');
+  });
+
   it('buildEnhancedPrompt returns original prompt when useExamples is false', async () => {
     const noExamplesArchive = new ArchiveLearning({
       archivePath: tempArchivePath,

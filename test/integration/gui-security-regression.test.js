@@ -83,7 +83,7 @@ async function closeResponse(res) {
 function expectStudioCommonSecurityHeaders(headers) {
   expect(headers.get('X-Content-Type-Options')).toBe('nosniff');
   expect(headers.get('Referrer-Policy')).toBe('no-referrer');
-  expect(headers.get('Strict-Transport-Security')).toContain('max-age=31536000');
+  expect(headers.get('Strict-Transport-Security')).toBeNull();
   expect(headers.get('X-Frame-Options')).toBe('SAMEORIGIN');
 }
 
@@ -740,5 +740,74 @@ describe('Security regression — Wave 7 red team remediation', () => {
     const start = Date.now();
     logger.logSecurityEvent({ type: 'gallery_write', severity: 'low', message: 'test' });
     expect(Date.now() - start).toBeLessThan(1000);
+  });
+});
+
+// ===========================================================================
+// Gallery project segment traversal & symlink escape hardening (ADV-01)
+// ===========================================================================
+
+describe('Security regression — gallery project route containment', () => {
+  let server, port, cleanup, configPath, galleryDir;
+
+  beforeAll(async () => {
+    const tmp = makeTempDir('sec-gallery-containment');
+    cleanup = tmp.cleanup;
+    configPath = tmp.configPath;
+    galleryDir = path.join(tmp.dir, 'gallery');
+    await fs.mkdir(galleryDir, { recursive: true });
+    await fs.writeFile(configPath, JSON.stringify({
+      defaultProvider: 'ollama',
+      galleryPath: galleryDir,
+    }), 'utf-8');
+    await fs.symlink('/etc', path.join(galleryDir, 'escape-link'));
+
+    process.env.LIMINAL_CONFIG_PATH = configPath;
+    delete process.env.SINTER_GUI_TOKEN;
+    delete process.env.LIMINAL_GUI_TOKEN;
+
+    const { createApp } = await import('../../gui/server.js');
+    const app = createApp(configPath);
+    const info = await startServer(app);
+    server = info.server;
+    port = info.port;
+  }, 60000);
+
+  afterAll(async () => {
+    if (server) await new Promise((r) => server.close(r));
+    delete process.env.LIMINAL_CONFIG_PATH;
+    await cleanup();
+  }, 60000);
+
+  it('rejects traversal, malformed percent-encoding, and symlink escapes with 400', async () => {
+    const encodedTraversal = await jsonFetch(`http://127.0.0.1:${port}/api/gallery/..%2F..%2Fetc`);
+    expect(encodedTraversal.status).toBe(400);
+    expect(encodedTraversal.body.error).toBe('Invalid project path');
+
+    const uppercaseTraversal = await jsonFetch(`http://127.0.0.1:${port}/api/gallery/%2E%2E%2Fetc`);
+    expect(uppercaseTraversal.status).toBe(400);
+    expect(uppercaseTraversal.body.error).toBe('Invalid project path');
+
+    const malformedEncoding = await jsonFetch(`http://127.0.0.1:${port}/api/gallery/%E0%A4%A`);
+    expect(malformedEncoding.status).toBe(400);
+
+    const symlinkEscape = await jsonFetch(`http://127.0.0.1:${port}/api/gallery/escape-link`);
+    expect(symlinkEscape.status).toBe(400);
+    expect(symlinkEscape.body.error).toBe('Invalid project path');
+
+    const renderTraversal = await jsonFetch(`http://127.0.0.1:${port}/api/gallery/..%2F..%2Fetc/render`);
+    expect(renderTraversal.status).toBe(400);
+    expect(renderTraversal.body.error).toBe('Invalid project path');
+
+    const benignMissing = await jsonFetch(`http://127.0.0.1:${port}/api/gallery/2026-12-02--nonexistent`);
+    expect(benignMissing.status).toBe(200);
+    expect(benignMissing.body).toEqual({ iterations: [] });
+
+    const mergeTraversal = await jsonFetch(`http://127.0.0.1:${port}/api/merge`, {
+      method: 'POST',
+      body: JSON.stringify({ dirName: '../etc', versionA: 1, versionB: 2 }),
+    });
+    expect(mergeTraversal.status).toBe(400);
+    expect(mergeTraversal.body.error).toBe('Invalid project path');
   });
 });

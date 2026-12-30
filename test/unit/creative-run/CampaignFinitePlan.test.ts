@@ -48,7 +48,8 @@ import {
   runOwnerReviewLifecycle,
   type OwnerReviewLifecycleResult,
 } from '../../../src/creative-run/OwnerReviewLifecycle.js';
-import { HostAdapterRegistry, mintTrustKey, sha256Hex } from '../../../src/identity/hostAdapterRegistry.js';
+import { HostAdapterRegistry, mintTrustKey } from '../../../src/identity/hostAdapterRegistry.js';
+import { sha256Hex } from '../../../src/utils/sha256.js';
 import { bootstrapExecutorAuthority, bootstrapHostAuthority,
   bootstrapTestCampaignExecutorAuthority } from '../../../src/identity/executorAuthorityBootstrap.js';
 import { meteredFunding, subscriptionFunding } from '../../../src/identity/fundingTruth.js';

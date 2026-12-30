@@ -311,7 +311,7 @@ describe('SVGGenerator', () => {
 
     expect(html).toContain('<!DOCTYPE html>');
     expect(html).toContain('<svg');
-    expect(html).toContain('contain: content');
+    expect(html).toContain('contain:content');
   });
 
   it('adds mode-specific prompt constraints for all modes', async () => {

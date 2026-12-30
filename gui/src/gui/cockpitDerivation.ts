@@ -1,6 +1,5 @@
 import type { BridgeEvent } from './bridgeEvents';
 export type { BridgeEvent } from './bridgeEvents';
-
 const HUMAN_DOMAIN_CHECKS: Record<string, string[]> = {
   p5: ['motion quality', 'visual taste', 'recognizability'],
   svg: ['shape recognizability', 'composition', 'brand fit'],
@@ -15,39 +14,12 @@ const HUMAN_DOMAIN_CHECKS: Record<string, string[]> = {
   kinetic: ['animated typography', 'readability', 'motion taste'],
   textgen: ['poetic quality', 'readability', 'not placeholder text'],
 };
-
-function humanChecksForDomain(domain: string): string[] {
-  return HUMAN_DOMAIN_CHECKS[domain.toLowerCase()] || ['taste', 'domain fit', 'recording usefulness'];
-}
-
-function uniqueStrings(values: string[]): string[] {
-  return [...new Set(values.filter(Boolean))];
-}
-
-function optionalString(value: unknown): string | undefined {
-  return typeof value === 'string' ? value : undefined;
-}
-
-function optionalNumber(value: unknown): number | undefined {
-  return typeof value === 'number' ? value : undefined;
-}
-
-function optionalBoolean(value: unknown): boolean | undefined {
-  return typeof value === 'boolean' ? value : undefined;
-}
-
-export type FailureReceipt = {
-  title: string;
-  message: string;
-  summary: string;
-  provider?: string;
-  model?: string;
-  endpoint?: string;
-  statusCode?: number;
-  retryable?: boolean;
-  responseBody?: string;
-};
-
+function humanChecksForDomain(domain: string): string[] { return HUMAN_DOMAIN_CHECKS[domain.toLowerCase()] || ['taste', 'domain fit', 'recording usefulness']; }
+function uniqueStrings(values: string[]): string[] { return [...new Set(values.filter(Boolean))]; }
+function optionalString(value: unknown): string | undefined { return typeof value === 'string' ? value : undefined; }
+function optionalNumber(value: unknown): number | undefined { return typeof value === 'number' ? value : undefined; }
+function optionalBoolean(value: unknown): boolean | undefined { return typeof value === 'boolean' ? value : undefined; }
+export type FailureReceipt = { title: string; message: string; summary: string; provider?: string; model?: string; endpoint?: string; statusCode?: number; retryable?: boolean; responseBody?: string; };
 function routeSelectionMessage(domain: string | undefined, domains: string[] | undefined): string {
   const selected = domain || domains?.[0] || 'domain';
   const backups = (domains || []).filter((item) => item !== selected);
@@ -55,18 +27,13 @@ function routeSelectionMessage(domain: string | undefined, domains: string[] | u
     ? `Selected ${selected}; backup domains if needed: ${backups.join(' -> ')}`
     : `Selected ${selected}; no backup domain`;
 }
-
-function failureMessage(event: BridgeEvent): string {
-  return String(event.error || event.message || 'failure');
-}
-
+function failureMessage(event: BridgeEvent): string { return String(event.error || event.message || 'failure'); }
 function formatProviderFailureSummary(event: BridgeEvent): string {
   const providerModel = [event.provider, event.model].filter(Boolean).join(' / ');
   const status = event.statusCode ? `HTTP ${event.statusCode}` : '';
   const retry = event.retryable === true ? 'retryable' : event.retryable === false ? 'not retryable' : '';
   return [providerModel, event.endpoint, status, retry].filter(Boolean).join(' · ');
 }
-
 function buildFailureReceipt(event: BridgeEvent): FailureReceipt {
   const title = event.type === 'generation.attempt.failed'
     ? `${event.domain || 'unknown'} attempt ${event.attempt || '?'} / ${event.attemptTotal || '?'} failed`
@@ -83,23 +50,14 @@ function buildFailureReceipt(event: BridgeEvent): FailureReceipt {
     responseBody: optionalString(event.responseBody),
   };
 }
-
 function attemptFailureDetail(event: BridgeEvent): string {
   const summary = formatProviderFailureSummary(event);
   return summary ? `${failureMessage(event)} · ${summary}` : failureMessage(event);
 }
-
 function hasFailureProvenance(event: BridgeEvent): boolean {
   return Boolean(event.provider || event.model || event.endpoint || event.statusCode || event.retryable !== undefined || event.responseBody);
 }
-
-function isCancelledLifecycle(event: BridgeEvent): boolean {
-  return event.type === 'run.lifecycle'
-    && Boolean(event.run)
-    && typeof event.run === 'object'
-    && event.run.outcome === 'cancelled';
-}
-
+function isCancelledLifecycle(event: BridgeEvent): boolean { return event.type === 'run.lifecycle' && Boolean(event.run) && typeof event.run === 'object' && event.run.outcome === 'cancelled'; }
 export function deriveCockpit(events: BridgeEvent[], now = Date.now()) {
   const planEvent = [...events].reverse().find((event) => event.type === 'generation.domain_plan');
   const plan = Array.isArray(planEvent?.domains) ? planEvent!.domains! : [];
@@ -128,20 +86,15 @@ export function deriveCockpit(events: BridgeEvent[], now = Date.now()) {
   const failures: string[] = [];
   const failureReceipts: FailureReceipt[] = [];
   const receipts: Array<{ organ: string; status: string; detail: string }> = [];
-
   for (const event of events) {
     if (event.type === 'activity.updated' && event.message) latestMessage = event.message;
     if (event.type === 'generation.intent_brief') {
       phase = event.willClarify ? 'clarifying intent' : 'briefing';
-      latestMessage = Array.isArray(event.requirements) && event.requirements[0]
-        ? String(event.requirements[0])
-        : latestMessage;
+      latestMessage = Array.isArray(event.requirements) && event.requirements[0] ? String(event.requirements[0]) : latestMessage;
     }
     if (event.type === 'generation.clarification_needed') {
       phase = 'clarifying intent';
-      latestMessage = Array.isArray(event.questions) && event.questions[0]
-        ? String(event.questions[0])
-        : event.reason || latestMessage;
+      latestMessage = Array.isArray(event.questions) && event.questions[0] ? String(event.questions[0]) : event.reason || latestMessage;
     }
     if (event.type === 'generation.reasoning_trace') {
       phase = String(event.phase || 'reasoning');
@@ -151,15 +104,11 @@ export function deriveCockpit(events: BridgeEvent[], now = Date.now()) {
       phase = String(event.toolName || 'tool');
       latestMessage = String(event.displayLabel || event.argsSummary || latestMessage);
     }
-    if (event.type === 'tool.completed') {
-      latestMessage = String(event.resultSummary || latestMessage);
-    }
+    if (event.type === 'tool.completed') { latestMessage = String(event.resultSummary || latestMessage); }
     if (event.type === 'generation.route.selected') {
       activeDomain = event.domain || activeDomain;
       phase = 'route selected';
-      latestMessage = Array.isArray(event.domains)
-        ? routeSelectionMessage(event.domain, event.domains)
-        : latestMessage;
+      latestMessage = Array.isArray(event.domains) ? routeSelectionMessage(event.domain, event.domains) : latestMessage;
       timeoutMinutes = event.timeoutMinutes || timeoutMinutes;
       candidateCount = event.candidateCount || candidateCount;
       executionMode = event.executionMode || executionMode;
@@ -180,12 +129,7 @@ export function deriveCockpit(events: BridgeEvent[], now = Date.now()) {
       timeoutMinutes = event.timeoutMinutes || timeoutMinutes;
       candidateCount = event.candidateCount || candidateCount;
       executionMode = event.executionMode || executionMode;
-      attempts.set(`${event.attempt}-${event.domain}`, {
-        attempt: event.attempt || 0,
-        total: event.attemptTotal || 0,
-        domain: event.domain || 'unknown',
-        status: 'running',
-      });
+      attempts.set(`${event.attempt}-${event.domain}`, { attempt: event.attempt || 0, total: event.attemptTotal || 0, domain: event.domain || 'unknown', status: 'running', });
     }
     if (event.type === 'generation.candidate.generated') {
       activeDomain = event.domain || activeDomain;
@@ -196,9 +140,7 @@ export function deriveCockpit(events: BridgeEvent[], now = Date.now()) {
       const previous = attempts.get(key);
       if (previous) attempts.set(key, { ...previous, status: 'candidate', detail: `${event.codeSize || 0} bytes` });
     }
-    if (event.type === 'generation.iteration' && Array.isArray(event.stageTimings)) {
-      latestIterationStageTimings = event.stageTimings.filter((timing) => typeof timing?.durationMs === 'number');
-    }
+    if (event.type === 'generation.iteration' && Array.isArray(event.stageTimings)) { latestIterationStageTimings = event.stageTimings.filter((timing) => typeof timing?.durationMs === 'number'); }
     if (event.type === 'generation.attempt.failed') {
       phase = 'fallback';
       currentAttempt = event.attempt || currentAttempt;
@@ -206,13 +148,7 @@ export function deriveCockpit(events: BridgeEvent[], now = Date.now()) {
       const detail = attemptFailureDetail(event);
       failures.push(`${event.domain || 'unknown'}: ${detail}`);
       failureReceipts.push(buildFailureReceipt(event));
-      attempts.set(`${event.attempt}-${event.domain}`, {
-        attempt: event.attempt || 0,
-        total: event.attemptTotal || 0,
-        domain: event.domain || 'unknown',
-        status: 'failed',
-        detail,
-      });
+      attempts.set(`${event.attempt}-${event.domain}`, { attempt: event.attempt || 0, total: event.attemptTotal || 0, domain: event.domain || 'unknown', status: 'failed', detail, });
     }
     if (event.type === 'artifact.found' && event.artifactPath) {
       if (!hasGenerationComplete) phase = 'artifact';
@@ -221,9 +157,7 @@ export function deriveCockpit(events: BridgeEvent[], now = Date.now()) {
       artifacts.push({ label: artifactLabel, path: event.artifactPath });
     }
     if (event.type === 'generation.cognitive_receipt' && Array.isArray(event.receipts)) {
-      for (const item of event.receipts) {
-        receipts.push({ organ: String(item.organ || 'organ'), status: String(item.status || 'unknown'), detail: String(item.detail || '') });
-      }
+      for (const item of event.receipts) { receipts.push({ organ: String(item.organ || 'organ'), status: String(item.status || 'unknown'), detail: String(item.detail || '') }); }
     }
     if (event.type === 'preview.completed') {
       if (!hasGenerationComplete) phase = 'previewed';
@@ -257,8 +191,6 @@ export function deriveCockpit(events: BridgeEvent[], now = Date.now()) {
     if (isCancelledLifecycle(event)) {
       hasCancelled = true;
       phase = 'stopped';
-      // isCancelledLifecycle guarantees event.run is a cancelled run lifecycle object;
-      // the BridgeEvent union widens event.run, so narrow to read its optional error.
       latestMessage = String((event.run as { error?: string } | undefined)?.error || 'Generation stopped by operator.');
     }
     if (event.type === 'stream.disconnected' && isDisconnected) {
@@ -271,23 +203,16 @@ export function deriveCockpit(events: BridgeEvent[], now = Date.now()) {
       completedDuration = event.duration || 0;
       executionMode = event.executionMode || executionMode;
       generationCompletedAt = readEventTime(event) || generationCompletedAt;
-      if (event.qualityState === 'unscored') {
-        latestMessage = event.reason || latestMessage;
-      }
+      if (event.qualityState === 'unscored') { latestMessage = event.reason || latestMessage; }
     }
   }
-
   const elapsedMs = completedDuration || (generationStartedAt ? Math.max(0, now - generationStartedAt) : 0);
   const timeoutMs = timeoutMinutes * 60_000;
   const boundedTotalMs = Math.max(1, (attemptTotal || plan.length || 1) * timeoutMs);
   const activeElapsedMs = activeAttemptStartedAt ? Math.max(0, now - activeAttemptStartedAt) : 0;
   const spentMs = currentAttempt > 0 ? ((currentAttempt - 1) * timeoutMs) + activeElapsedMs : elapsedMs;
   const isTerminal = hasGenerationComplete || hasCancelled || hasMissingPreview || isDisconnected || phase === 'complete' || phase === 'previewed' || phase === 'verified preview' || phase === 'preview missing' || phase === 'stopped' || phase === 'disconnected';
-  const progressPercent = isTerminal
-    ? 1
-    : currentAttempt > 0
-      ? Math.min(0.96, Math.max(0.03, spentMs / boundedTotalMs))
-      : 0;
+  const progressPercent = isTerminal ? 1 : currentAttempt > 0 ? Math.min(0.96, Math.max(0.03, spentMs / boundedTotalMs)) : 0;
   const remainingMs = isTerminal ? 0 : Math.max(0, boundedTotalMs - spentMs);
   const selectedDomain = selectedArtifactDomain || activeDomain;
   const hasVerifiedPreview = events.some((event) => event.type === 'preview.verified');
@@ -312,25 +237,12 @@ export function deriveCockpit(events: BridgeEvent[], now = Date.now()) {
                 : 'Idle';
   const stageTimings: Array<{ label: string; durationLabel: string }> = [];
   const renderEndAt = previewCompletedAt || generationCompletedAt;
-  if (generationStartedAt && activeAttemptStartedAt > generationStartedAt) {
-    stageTimings.push({ label: 'Plan', durationLabel: formatDuration(activeAttemptStartedAt - generationStartedAt) });
-  }
+  if (generationStartedAt && activeAttemptStartedAt > generationStartedAt) { stageTimings.push({ label: 'Plan', durationLabel: formatDuration(activeAttemptStartedAt - generationStartedAt) }); }
   if (latestIterationStageTimings.length > 0) {
-    for (const timing of latestIterationStageTimings) {
-      stageTimings.push({ label: timing.label, durationLabel: formatDuration(timing.durationMs) });
-    }
-  } else if (activeAttemptStartedAt && renderEndAt > activeAttemptStartedAt) {
-    stageTimings.push({ label: 'Generate', durationLabel: formatDuration(renderEndAt - activeAttemptStartedAt) });
-  }
-  if (generationCompletedAt && previewCompletedAt > generationCompletedAt) {
-    stageTimings.push({ label: 'Render', durationLabel: formatDuration(previewCompletedAt - generationCompletedAt) });
-  }
-
-  const attemptedDomains = uniqueStrings([
-    ...[...attempts.values()].map((attempt) => attempt.domain),
-    ...artifacts.map((artifact) => artifact.label.split(' ')[0]),
-    activeDomain,
-  ].map((value) => String(value || '').toLowerCase()));
+    for (const timing of latestIterationStageTimings) { stageTimings.push({ label: timing.label, durationLabel: formatDuration(timing.durationMs) }); }
+  } else if (activeAttemptStartedAt && renderEndAt > activeAttemptStartedAt) { stageTimings.push({ label: 'Generate', durationLabel: formatDuration(renderEndAt - activeAttemptStartedAt) }); }
+  if (generationCompletedAt && previewCompletedAt > generationCompletedAt) { stageTimings.push({ label: 'Render', durationLabel: formatDuration(previewCompletedAt - generationCompletedAt) }); }
+  const attemptedDomains = uniqueStrings([...[...attempts.values()].map((attempt) => attempt.domain), ...artifacts.map((artifact) => artifact.label.split(' ')[0]), activeDomain,].map((value) => String(value || '').toLowerCase()));
   const humanFocus = uniqueStrings(attemptedDomains.flatMap(humanChecksForDomain));
   const latestArtifact = artifacts.at(-1);
   const humanReviewStatus = failures.length > 0 ? 'blocked' : phase === 'complete' || phase === 'previewed' || artifacts.length > 0 ? 'ready' : 'waiting';
@@ -339,9 +251,7 @@ export function deriveCockpit(events: BridgeEvent[], now = Date.now()) {
     heading: humanReviewStatus === 'blocked' ? 'Fix machine blockers before humans' : humanReviewStatus === 'ready' ? 'Ready for human-only judgment' : 'Not ready for humans yet',
     summary: humanReviewStatus === 'ready'
       ? 'Machine context is collected; humans should judge taste, audio, motion, recognizability, and recording usefulness.'
-      : humanReviewStatus === 'blocked'
-        ? failures[failures.length - 1]
-        : 'Wait for artifact, preview, and receipt context before spending human time.',
+      : humanReviewStatus === 'blocked' ? failures[failures.length - 1] : 'Wait for artifact, preview, and receipt context before spending human time.',
     checks: [
       { label: 'Machine blockers', status: failures.length > 0 ? 'blocked' : 'ready', detail: failures.length > 0 ? failures.slice(-2).join(' | ') : 'No attempt failures in this run.' },
       { label: 'Artifact context', status: artifacts.length > 0 ? 'ready' : 'waiting', detail: latestArtifact ? `${latestArtifact.label}: ${latestArtifact.path}` : 'Waiting for artifact path.' },
@@ -366,7 +276,6 @@ export function deriveCockpit(events: BridgeEvent[], now = Date.now()) {
       '- recording impact: blocks / caveat / cosmetic',
     ].join('\n'),
   };
-
   return {
     plan,
     attempts: [...attempts.values()],
@@ -396,7 +305,6 @@ export function deriveCockpit(events: BridgeEvent[], now = Date.now()) {
     humanReview,
   };
 }
-
 function readEventTime(event?: BridgeEvent): number {
   if (!event) return 0;
   const startedAt = optionalString(event.startedAt);
@@ -404,7 +312,6 @@ function readEventTime(event?: BridgeEvent): number {
   if (Number.isFinite(parsed)) return parsed;
   return optionalNumber(event.receivedAt) || 0;
 }
-
 function formatDuration(ms: number): string {
   const safeMs = Math.max(0, ms);
   if (safeMs < 1000) return `${Math.round(safeMs)}ms`;

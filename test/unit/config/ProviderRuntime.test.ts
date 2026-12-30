@@ -159,6 +159,23 @@ describe('ProviderRuntime', () => {
     expect(apiKeyEnvNamesForEndpoint('https://api.openai.com/v1', 'claude-sonnet')).toEqual(['OPENAI_API_KEY']);
   });
 
+  it('names Google and Kilo keys for their status labels', () => {
+    expect(detectProviderLabel('https://generativelanguage.googleapis.com/v1beta', 'gemini-2.5-flash')).toBe('google');
+    expect(apiKeyEnvNamesForProvider('google')).toEqual(['GOOGLE_API_KEY', 'GEMINI_API_KEY']);
+    expect(detectProviderLabel('https://api.kilo.ai/api/gateway', 'zai/glm-5')).toBe('kilo');
+    expect(apiKeyEnvNamesForEndpoint('https://api.kilo.ai/api/gateway', 'zai/glm-5')).toEqual(['KILO_API_KEY']);
+  });
+
+  it('lets the host, not a vendor-looking model id, claim another provider seat', () => {
+    // A gateway serving a GLM model is still that gateway: it never borrows GLM's key.
+    expect(detectProviderLabel('http://localhost:8317/v1', 'glm-5')).toBe('custom');
+    expect(detectProviderLabel('http://127.0.0.1:1234/v1', 'glm-5')).toBe('lmstudio');
+    expect(detectRuntimeProviderFromUrl('https://generativelanguage.googleapis.com/v1beta', 'glm-4.6')).toBe('custom');
+    expect(detectRuntimeProviderFromUrl('http://localhost:11434', 'glm-4.6')).toBe('ollama');
+    // Only an unnamed host lets the model id name the vendor.
+    expect(detectRuntimeProviderFromUrl('http://localhost:8000/v1', 'glm-4.6')).toBe('glm');
+  });
+
   it('promotes Anthropic to a first-class menu key while Google stays adapter-only', () => {
     // Anthropic is the product's default provider — now a first-class menu entry.
     expect(detectRuntimeProviderFromUrl('https://api.anthropic.com/v1')).toBe('anthropic');

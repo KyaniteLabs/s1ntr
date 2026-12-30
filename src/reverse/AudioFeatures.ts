@@ -1,15 +1,6 @@
-/**
- * Deterministic audio feature extraction for reverse mode. No model calls.
- * Input is mono float samples; output is a small card of numbers.
- */
 import { detectKey } from '../audio/BPMKeyDetector.js';
 import { curveToSections, round, type ArcSection } from './Arc.js';
-
-export interface DecodedAudio {
-  readonly samples: Float32Array; // mono, -1..1
-  readonly sampleRate: number;
-}
-
+export interface DecodedAudio { readonly samples: Float32Array; readonly sampleRate: number; }
 export interface AudioFeatures {
   durationSec: number;
   sampleRate: number;
@@ -17,19 +8,13 @@ export interface AudioFeatures {
   key: string;
   mode: 'major' | 'minor';
   barSeconds: number;
-  /** RMS per bar, scaled so the loudest bar is 1. */
   barEnergy: number[];
-  /** Detected onsets per second. */
   onsetDensity: number;
   spectralCentroidHz: number;
   sections: ArcSection[];
 }
-
-/** Decode a RIFF/WAVE buffer (PCM 8/16/24/32 or float32/64) to mono. Throws on anything else. */
 export function decodeWav(buf: Buffer): DecodedAudio {
-  if (buf.length < 44 || buf.toString('ascii', 0, 4) !== 'RIFF' || buf.toString('ascii', 8, 12) !== 'WAVE') {
-    throw new Error('not a RIFF/WAVE file');
-  }
+  if (buf.length < 44 || buf.toString('ascii', 0, 4) !== 'RIFF' || buf.toString('ascii', 8, 12) !== 'WAVE') { throw new Error('not a RIFF/WAVE file'); }
   let fmt: { tag: number; channels: number; rate: number; bits: number } | null = null;
   let dataStart = -1;
   let dataLen = 0;
@@ -75,8 +60,6 @@ export function decodeWav(buf: Buffer): DecodedAudio {
   }
   return { samples: out, sampleRate: rate };
 }
-
-/** In-place iterative radix-2 FFT. */
 export function fft(re: Float64Array, im: Float64Array): void {
   const n = re.length;
   for (let i = 1, j = 0; i < n; i++) {
@@ -106,7 +89,6 @@ export function fft(re: Float64Array, im: Float64Array): void {
     }
   }
 }
-
 function pickBpm(onset: Float64Array, hopSec: number): number {
   const minLag = Math.max(2, Math.ceil(60 / 180 / hopSec));
   const maxLag = Math.min(Math.floor(60 / 70 / hopSec), Math.floor(onset.length / 2));
@@ -119,10 +101,8 @@ function pickBpm(onset: Float64Array, hopSec: number): number {
   }
   let best = minLag;
   for (let lag = minLag; lag <= maxLag; lag++) if (ac[lag] > ac[best]) best = lag;
-  // Prefer the faster pulse when it is nearly as strong (half-tempo ambiguity).
   const half = Math.round(best / 2);
   if (half >= minLag && ac[half] >= 0.8 * ac[best]) best = half;
-  // Parabolic interpolation around the peak for sub-frame lag.
   const a = ac[best - 1];
   const b = ac[best];
   const c = ac[best + 1];
@@ -130,12 +110,10 @@ function pickBpm(onset: Float64Array, hopSec: number): number {
   const shift = denom < 0 ? Math.max(-0.5, Math.min(0.5, (0.5 * (a - c)) / denom)) : 0;
   return 60 / ((best + shift) * hopSec);
 }
-
-/** Mean onset strength captured per beat by the best-phase beat grid at `bpm` (any phase). */
 function gridMean(onset: Float64Array, hopSec: number, bpm: number): number {
-  const period = 60 / bpm / hopSec; // frames per beat
+  const period = 60 / bpm / hopSec;
   if (period < 2 || onset.length < period * 2) return -1;
-  const w = Math.max(1, Math.round(0.025 / hopSec)); // +-25 ms tolerance
+  const w = Math.max(1, Math.round(0.025 / hopSec));
   let best = 0;
   for (let ph = 0; ph < 24; ph++) {
     const phase = (ph * period) / 24;
@@ -155,15 +133,13 @@ function gridMean(onset: Float64Array, hopSec: number, bpm: number): number {
   }
   return best;
 }
-
-/** Fraction of total onset energy that lies within +-25 ms of the best-phase beat grid at `bpm`. */
 function gridCoverage(onset: Float64Array, hopSec: number, bpm: number): number {
   const period = 60 / bpm / hopSec;
   if (period < 2 || onset.length < period * 2) return -1;
   let total = 0;
   for (let i = 0; i < onset.length; i++) total += onset[i];
   if (total <= 0) return 0;
-  const tol = 0.025 / hopSec; // frames
+  const tol = 0.025 / hopSec;
   let best = 0;
   for (let ph = 0; ph < 24; ph++) {
     const phase = (ph * period) / 24;
@@ -171,30 +147,20 @@ function gridCoverage(onset: Float64Array, hopSec: number, bpm: number): number 
     for (let f = 0; f < onset.length; f++) {
       let g = (f - phase) % period;
       if (g < 0) g += period;
-      g = Math.min(g, period - g); // distance to the nearest grid point
+      g = Math.min(g, period - g);
       if (g <= tol) cap += onset[f];
     }
     if (cap > best) best = cap;
   }
   return best / total;
 }
-
-/**
- * Rescore the autocorrelation tempo against x1, x3/2, x2, x1/2 candidates by
- * beat-grid alignment (mean captured strength per beat x fraction of onset
- * energy covered). A dotted-quarter accent pattern makes raw autocorrelation
- * lock onto the 2/3 subharmonic (a 126 BPM song reads as 84 BPM); the quarter
- * grid covers every second eighth where the dotted grid covers every third, so
- * alignment separates them. A candidate must beat the estimate by 15% to win;
- * unambiguous inputs keep their autocorrelation tempo.
- */
 function refineTempo(onset: Float64Array, hopSec: number, bpm: number): number {
   let baseScore = -1;
   let bestBpm = bpm;
   let bestScore = -1;
   for (const r of [1, 1.5, 2, 0.5]) {
     const c = bpm * r;
-    if (c < 70 || c > 180) continue; // pickBpm only searches this window
+    if (c < 70 || c > 180) continue;
     const mean = gridMean(onset, hopSec, c);
     const coverage = gridCoverage(onset, hopSec, c);
     if (mean < 0 || coverage < 0) continue;
@@ -207,13 +173,10 @@ function refineTempo(onset: Float64Array, hopSec: number, bpm: number): number {
   }
   return baseScore > 0 && bestScore > baseScore * 1.15 ? bestBpm : bpm;
 }
-
 export function analyzeAudio(audio: DecodedAudio): AudioFeatures {
   const { samples, sampleRate } = audio;
   const durationSec = samples.length / sampleRate;
   if (durationSec < 1) throw new Error(`audio is ${round(durationSec)}s long; need at least 1 s`);
-
-  // Short-time RMS (20 ms window, 5 ms hop) -> onset novelty.
   const hop = Math.max(1, Math.round(sampleRate * 0.005));
   const win = hop * 4;
   const frames = Math.max(1, Math.floor((samples.length - win) / hop));
@@ -226,10 +189,7 @@ export function analyzeAudio(audio: DecodedAudio): AudioFeatures {
   const hopSec = hop / sampleRate;
   const onset = new Float64Array(frames);
   for (let f = 1; f < frames; f++) onset[f] = Math.max(0, rms[f] - rms[f - 1]);
-
   const bpm = round(refineTempo(onset, hopSec, pickBpm(onset, hopSec)), 1);
-
-  // Onset density: peaks above 15% of the strongest, at least 150 ms apart.
   const maxOnset = onset.reduce((m, v) => Math.max(m, v), 0);
   const minGap = Math.round(0.15 / hopSec);
   let peaks = 0;
@@ -241,8 +201,6 @@ export function analyzeAudio(audio: DecodedAudio): AudioFeatures {
     }
   }
   const onsetDensity = round(peaks / durationSec, 2);
-
-  // Spectrum: chroma for the key, centroid for brightness.
   const nfft = sampleRate > 24000 ? 16384 : 8192;
   const chroma = new Array<number>(12).fill(0);
   let centroidSum = 0;
@@ -274,8 +232,6 @@ export function analyzeAudio(audio: DecodedAudio): AudioFeatures {
     if (den > 1e-9) { centroidSum += num / den; centroidCount++; }
   }
   const key = detectKey(chroma);
-
-  // Per-bar energy (4/4) and sections.
   const barSeconds = (4 * 60) / bpm;
   const nBars = Math.max(1, Math.floor(durationSec / barSeconds + 0.25));
   const barRms: number[] = [];

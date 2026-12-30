@@ -1,46 +1,14 @@
-/**
- * Behavior feature vector extraction for MAP-Elites grid placement.
- * Extracts ~32-dim behavior feature vectors from code strings.
- */
-
 export type Domain = 'p5' | 'glsl' | 'three' | 'music' | 'html' | 'ascii' | 'hydra' | 'strudel';
-
-/** Detect what domain a code string belongs to. */
 export function detectDomain(code: string): Domain {
-  // 1. GLSL: void main() + gl_FragColor or out vec4
-  if (/void\s+main\s*\(\s*\)/.test(code) && (/gl_FragColor/.test(code) || /out\s+vec4/.test(code))) {
-    return 'glsl';
-  }
-
-  // 2. Three.js: import from 'three' or THREE.* globals
-  if (/import\s+.*\s+from\s+['"]three/.test(code) || /THREE\.(Scene|Camera|Renderer|Mesh|Geometry|Material|Light|Group|Object3D)/.test(code)) {
-    return 'three';
-  }
-
-  // 3. Strudel before Hydra (#618): Strudel audio chains can use .shape()/.out()
-  //    too, so a Hydra-first check misroutes works like `.sound("bd*4").out()`.
-  //    Mirror the canonical detector (CodeValidator.detectDomain) ordering: the
-  //    Strudel-specific calls (sound/note/seq/stack/s-pattern/.cpm) win first.
-  if (/\bs\s+\(|stack\s*\(|seq\s*\(|note\s*\(|sound\s*\(|\.cpm\b/.test(code)) {
-    return 'strudel';
-  }
-
-  // 4. Hydra: video synth patterns (only reached when no Strudel call matched).
-  if (/\.out\(|osc\(|shape\(|kaleid\(|scrollX|scrollY/.test(code)) {
-    return 'hydra';
-  }
-
-  // 5. ASCII Art: box-drawing and block characters (Unicode only — avoid false positives from %, *, @ in code)
-  if (/[\u2580-\u259F\u2500-\u257F]/.test(code) || (/[█▓▒░]/.test(code) && code.length < 5000)) {
-    return 'ascii';
-  }
-
-  // 6. HTML: markup structure
-  if (/<!DOCTYPE\s+html>|<html[\s>]/i.test(code) || (/<(div|section|header|footer|main|article)/i.test(code) && /<\/html>/i.test(code))) {
-    return 'html';
-  }
-
-  // 7. Music: audio-specific patterns
+  if (/\bSinterCinema\.create\s*\(/.test(code)) { return 'html'; }
+  if (/\bimport\s+bpy\b/.test(code)) { return 'three'; }
+  if (/\bnbe:converged\b|\bCONVERGENCE_STEPS\b/.test(code)) { return 'glsl'; }
+  if (/void\s+main\s*\(\s*\)/.test(code) && (/gl_FragColor/.test(code) || /out\s+vec4/.test(code))) { return 'glsl'; }
+  if (/import\s+.*\s+from\s+['"]three/.test(code) || /THREE\.(Scene|Camera|Renderer|Mesh|Geometry|Material|Light|Group|Object3D)/.test(code)) { return 'three'; }
+  if (/\bs\s+\(|stack\s*\(|seq\s*\(|note\s*\(|sound\s*\(|\.cpm\b/.test(code)) { return 'strudel'; }
+  if (/\.out\(|osc\(|shape\(|kaleid\(|scrollX|scrollY/.test(code)) { return 'hydra'; }
+  if (/[\u2580-\u259F\u2500-\u257F]/.test(code) || (/[█▓▒░]/.test(code) && code.length < 5000)) { return 'ascii'; }
+  if (/<svg[\s>]/i.test(code) || /<!DOCTYPE\s+html>|<html[\s>]/i.test(code) || (/<(div|section|header|footer|main|article)/i.test(code) && /<\/html>/i.test(code))) { return 'html'; }
   if (
     /play\s*\(\s*\)/.test(code) ||
     /oscillator/i.test(code) ||
@@ -50,20 +18,10 @@ export function detectDomain(code: string): Domain {
     /note\s*\(/i.test(code) ||
     /scale\s*\(/i.test(code) ||
     /\bbpm\b/i.test(code)
-  ) {
-    return 'music';
-  }
-
-  // 8. p5: setup, draw, createCanvas
-  if (/\bsetup\s*\(\s*\)/.test(code) || /\bdraw\s*\(\s*\)/.test(code) || /\bcreateCanvas\s*\(/.test(code)) {
-    return 'p5';
-  }
-
-  // 10. Default to p5 (most common domain)
+  ) { return 'music'; }
+  if (/\bsetup\s*\(\s*\)/.test(code) || /\bdraw\s*\(\s*\)/.test(code) || /\bcreateCanvas\s*\(/.test(code)) { return 'p5'; }
   return 'p5';
 }
-
-/** Count occurrences of any of the given patterns in code. */
 function countPatterns(code: string, patterns: RegExp[]): number {
   let total = 0;
   for (const pat of patterns) {
@@ -72,8 +30,6 @@ function countPatterns(code: string, patterns: RegExp[]): number {
   }
   return total;
 }
-
-/** Normalize complexity: count structural elements, divide by divisor, clamp to [0,1]. */
 function measureComplexity(code: string, divisor = 50): number {
   const count = countPatterns(code, [
     /\bfunction\b/g,
@@ -89,8 +45,6 @@ function measureComplexity(code: string, divisor = 50): number {
   ]);
   return Math.min(count / divisor, 1);
 }
-
-/** Extract the 8-element p5 feature sub-vector. */
 function extractP5Features(code: string): number[] {
   return [
     /\bsetup\s*\(\s*\)/.test(code) ? 1 : 0,           // 0: hasSetup
@@ -103,8 +57,6 @@ function extractP5Features(code: string): number[] {
     measureComplexity(code),                            // 7: codeComplexity
   ];
 }
-
-/** Extract the 8-element GLSL feature sub-vector. */
 function extractGLSLFeatures(code: string): number[] {
   const uniformCount = (code.match(/\buniform\b/g) || []).length;
   return [
@@ -118,8 +70,6 @@ function extractGLSLFeatures(code: string): number[] {
     measureComplexity(code),                            // 15: codeComplexity
   ];
 }
-
-/** Extract the 8-element Three.js feature sub-vector. */
 function extractThreeFeatures(code: string): number[] {
   return [
     /THREE\.\s*Scene\b|new\s+Scene\b/.test(code) ? 1 : 0,   // 16: hasScene
@@ -132,8 +82,6 @@ function extractThreeFeatures(code: string): number[] {
     measureComplexity(code),                                    // 23: codeComplexity
   ];
 }
-
-/** Extract the 8-element music feature sub-vector. */
 function extractMusicFeatures(code: string): number[] {
   return [
     /oscillator/i.test(code) ? 1 : 0,                  // 24: hasOscillator
@@ -146,8 +94,6 @@ function extractMusicFeatures(code: string): number[] {
     measureComplexity(code),                             // 31: codeComplexity
   ];
 }
-
-/** Extract the 8-element HTML feature sub-vector. */
 function extractHTMLFeatures(code: string): number[] {
   return [
     /<header|hero|banner/i.test(code) ? 1 : 0,          // 0: hasHeader
@@ -160,8 +106,6 @@ function extractHTMLFeatures(code: string): number[] {
     measureComplexity(code),                             // 7: codeComplexity
   ];
 }
-
-/** Extract the 8-element ASCII art feature sub-vector. */
 function extractASCIIFeatures(code: string): number[] {
   const blockChars = (code.match(/[\u2580-\u259F]/g) || []).length;
   const lineChars = (code.match(/[\u2500-\u257F]/g) || []).length;
@@ -176,8 +120,6 @@ function extractASCIIFeatures(code: string): number[] {
     measureComplexity(code),                             // 7: codeComplexity
   ];
 }
-
-/** Extract the 8-element Hydra feature sub-vector. */
 function extractHydraFeatures(code: string): number[] {
   return [
     /\.out\(/.test(code) ? 1 : 0,                       // 0: hasOutput
@@ -190,8 +132,6 @@ function extractHydraFeatures(code: string): number[] {
     measureComplexity(code),                             // 7: codeComplexity
   ];
 }
-
-/** Extract the 8-element Strudel feature sub-vector. */
 function extractStrudelFeatures(code: string): number[] {
   return [
     /\bs\s+\(/.test(code) ? 1 : 0,                      // 0: usesPattern
@@ -204,23 +144,22 @@ function extractStrudelFeatures(code: string): number[] {
     measureComplexity(code),                             // 7: codeComplexity
   ];
 }
-
-/**
- * Map an arbitrary domain label to the 8 feature-extraction domains, collapsing
- * synonyms (`shader`/`webgl` → `glsl`, `tone` → `music`). Returns `undefined` for
- * labels with no extractor (`svg`/`kinetic`/`textgen`/`revideo`/unknown) so the
- * caller falls back to detecting the domain from the code rather than producing an
- * all-zero vector. Without this, passing a synonym (e.g. `shader`) matched none of
- * the branches in {@link extractBehavior} and zeroed the whole vector — so novelty
- * and aesthetic scores were computed on garbage for every shader/tone work.
- */
 function normalizeFeatureDomain(domain?: string): Domain | undefined {
   switch (domain) {
     case 'shader':
     case 'webgl':
+    case 'nbe':
       return 'glsl';
     case 'tone':
       return 'music';
+    case 'cinema':
+    case 'kinetic':
+    case 'dataviz':
+    case 'custom':
+    case 'freeform':
+      return 'html';
+    case 'blender':
+      return 'three';
     case 'p5':
     case 'glsl':
     case 'three':
@@ -234,11 +173,8 @@ function normalizeFeatureDomain(domain?: string): Domain | undefined {
       return undefined;
   }
 }
-
-/** Extract a 32-dim behavior feature vector from code. Each value in [0, 1]. */
 export function extractBehavior(code: string, domain?: string): number[] {
   const detected = normalizeFeatureDomain(domain) ?? detectDomain(code);
-
   const p5Features       = detected === 'p5'       ? extractP5Features(code)       : new Array(8).fill(0);
   const glslFeatures     = detected === 'glsl'     ? extractGLSLFeatures(code)     : new Array(8).fill(0);
   const threeFeatures    = detected === 'three'    ? extractThreeFeatures(code)    : new Array(8).fill(0);
@@ -247,7 +183,5 @@ export function extractBehavior(code: string, domain?: string): number[] {
   const asciiFeatures    = detected === 'ascii'    ? extractASCIIFeatures(code)    : new Array(8).fill(0);
   const hydraFeatures    = detected === 'hydra'    ? extractHydraFeatures(code)    : new Array(8).fill(0);
   const strudelFeatures  = detected === 'strudel'  ? extractStrudelFeatures(code)  : new Array(8).fill(0);
-
-  return [...p5Features, ...glslFeatures, ...threeFeatures, ...musicFeatures,
-          ...htmlFeatures, ...asciiFeatures, ...hydraFeatures, ...strudelFeatures];
+  return [...p5Features, ...glslFeatures, ...threeFeatures, ...musicFeatures, ...htmlFeatures, ...asciiFeatures, ...hydraFeatures, ...strudelFeatures];
 }

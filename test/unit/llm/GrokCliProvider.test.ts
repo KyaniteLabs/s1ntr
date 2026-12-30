@@ -254,4 +254,86 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
       rmSync(directory, { recursive: true, force: true });
     }
   });
+
+  it('caps ACP stderr buffer, ignores ambient XAI_API_KEY when config.apiKey is absent, and honors resolveProviderTimeoutMs', async () => {
+    const prevEnvKey = process.env.XAI_API_KEY;
+    const prevTimeoutEnv = process.env.LIMINAL_OPENAI_TIMEOUT_MS;
+    const directory = mkdtempSync(join(tmpdir(), 'grok-cli-acp-hardening-'));
+    const executable = join(directory, 'grok');
+    const script = `#!/usr/bin/env node
+const readline = require('node:readline');
+readline.createInterface({ input: process.stdin }).on('line', line => {
+  const message = JSON.parse(line);
+  if (message.method === 'initialize') {
+    process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: message.id, result: { authMethods: [{ id: 'xai.api_key' }, { id: 'cached_token' }] } }) + '\\n');
+    return;
+  }
+  if (message.method === 'authenticate') {
+    if (message.params.methodId !== 'cached_token') process.exit(55);
+    process.stderr.write('X'.repeat(40000) + 'TAIL_MARKER');
+    process.stderr.write('', () => process.exit(43));
+  }
+});`;
+    writeFileSync(executable, script);
+    chmodSync(executable, 0o700);
+    const previousPath = process.env.PATH;
+    process.env.PATH = `${directory}:${previousPath ?? ''}`;
+    process.env.XAI_API_KEY = 'ambient-should-be-ignored';
+    process.env.LIMINAL_OPENAI_TIMEOUT_MS = '12345';
+    try {
+      const provider = new GrokCliProvider({ ...config, apiKey: undefined });
+      const res = await provider.generate({
+        systemPrompt: 'system',
+        userPrompt: 'score',
+        imageInputs: [{ mimeType: 'image/png', dataBase64: 'A'.repeat(40_000) }],
+      });
+      expect(res.isErr()).toBe(true);
+      if (res.isErr()) {
+        // Exited 43 (not 55), proving ambient XAI_API_KEY was ignored and cached_token selected;
+        // stderr was bounded (16KB tail cap + sanitizeGrokErrorDetail 2000-char cap).
+        expect(res.error.message.length).toBeLessThan(2500);
+        expect(res.error.message).toMatch(/^Grok CLI failed: X+…$/);
+      }
+
+      const spyRunner = vi.fn<GrokCliRunner>().mockResolvedValue({ stdout: 'ok' });
+      const timedProvider = new GrokCliProvider(config, spyRunner);
+      await timedProvider.generate({ systemPrompt: 's', userPrompt: 'u' });
+      expect(spyRunner.mock.calls[0][1].timeoutMs).toBe(12345);
+
+      // Multi-byte UTF-8 stderr is capped by UTF-8 byte length (16 KiB), not UTF-16 code units.
+      const utf8Script = `#!/usr/bin/env node
+const readline = require('node:readline');
+readline.createInterface({ input: process.stdin }).on('line', line => {
+  const message = JSON.parse(line);
+  if (message.method === 'initialize') {
+    process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: message.id, result: { authMethods: [{ id: 'cached_token' }] } }) + '\\n');
+    return;
+  }
+  if (message.method === 'authenticate') {
+    process.stderr.write('HEAD_' + '🔥'.repeat(6000) + '_TAIL');
+    process.stderr.write('', () => process.exit(44));
+  }
+});`;
+      writeFileSync(executable, utf8Script);
+      chmodSync(executable, 0o700);
+      const utf8Res = await provider.generate({
+        systemPrompt: 'system',
+        userPrompt: 'score',
+        imageInputs: [{ mimeType: 'image/png', dataBase64: 'A'.repeat(40_000) }],
+      });
+      expect(utf8Res.isErr()).toBe(true);
+      if (utf8Res.isErr()) {
+        expect(utf8Res.error.message).not.toContain('HEAD_');
+        expect(utf8Res.error.message.length).toBeLessThan(2500);
+      }
+    } finally {
+      if (previousPath === undefined) delete process.env.PATH;
+      else process.env.PATH = previousPath;
+      if (prevEnvKey === undefined) delete process.env.XAI_API_KEY;
+      else process.env.XAI_API_KEY = prevEnvKey;
+      if (prevTimeoutEnv === undefined) delete process.env.LIMINAL_OPENAI_TIMEOUT_MS;
+      else process.env.LIMINAL_OPENAI_TIMEOUT_MS = prevTimeoutEnv;
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
 });

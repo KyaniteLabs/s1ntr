@@ -1,16 +1,12 @@
-/** Read local wall taste measurements for the advisory line in the readiness report. */
 import { existsSync, readFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import type { SinterFS } from '../fs/SinterFS.js';
 import type { ArchiveEntry } from '../emergence/types.js';
-
 export interface TasteEvidence { readonly auc: number; readonly votes: number; readonly file: string }
-
 export function readTasteEvidence(cwd: string, env: NodeJS.ProcessEnv = process.env): TasteEvidence | null {
   const artHome = env.S1NTR_ART_HOME ?? path.join(os.homedir(), 's1ntr-art');
-  const candidates = [path.join(cwd, 'beauty-eval.json'), path.join(cwd, '.sinter', 'learning', 'beauty-eval.json'),
-    path.join(artHome, 'learning', 'beauty-eval.json')];
+  const candidates = [path.join(cwd, 'beauty-eval.json'), path.join(cwd, '.sinter', 'learning', 'beauty-eval.json'), path.join(artHome, 'learning', 'beauty-eval.json')];
   for (const file of candidates) {
     if (!existsSync(file)) continue;
     try {
@@ -24,16 +20,12 @@ export function readTasteEvidence(cwd: string, env: NodeJS.ProcessEnv = process.
   }
   return null;
 }
-
-/** Archive alignment requires a persisted model with held-out pair evidence. */
 export async function tasteAlignedIdsFromModel(
-  sinterFs: SinterFS,
-  entries: ReadonlyArray<Pick<ArchiveEntry, 'id' | 'descriptor' | 'qualityScore'>>,
+  sinterFs: SinterFS, entries: ReadonlyArray<Pick<ArchiveEntry, 'id' | 'descriptor' | 'qualityScore'>>,
 ): Promise<Set<string> | undefined> {
   const { TasteLearningService } = await import('../learning/TasteLearningService.js');
   const weights = new TasteLearningService(sinterFs).loadLatestModel();
-  if (!weights || !Number.isSafeInteger(weights.heldOutPairCount) || (weights.heldOutPairCount ?? 0) < 1
-    || !unitRate(weights.heldOutAgreement) || weights.heldOutAgreement <= 0.5
+  if (!weights || !Number.isSafeInteger(weights.heldOutPairCount) || (weights.heldOutPairCount ?? 0) < 1 || !unitRate(weights.heldOutAgreement) || weights.heldOutAgreement <= 0.5
     || !unitRate(weights.heldOutTieRate) || weights.heldOutAgreement + weights.heldOutTieRate > 1
     || !unitRate(weights.qualityWeight) || !weights.axisWeights.length
     || !weights.axisWeights.every(Number.isFinite)) return undefined;
@@ -42,7 +34,4 @@ export async function tasteAlignedIdsFromModel(
   runtime.load(weights);
   return new Set(entries.filter(entry => runtime.score(entry) >= 0.5).map(entry => entry.id));
 }
-
-function unitRate(value: number | undefined): value is number {
-  return value !== undefined && Number.isFinite(value) && value >= 0 && value <= 1;
-}
+function unitRate(value: number | undefined): value is number { return value !== undefined && Number.isFinite(value) && value >= 0 && value <= 1; }

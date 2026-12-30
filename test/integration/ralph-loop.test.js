@@ -631,7 +631,7 @@ describe('RalphLoop Integration Tests', () => {
       expect(RalphLoop.getState().history).toEqual([]);
     });
 
-    test('isRunning should return true when loop has run', async () => {
+    test('isRunning returns false after the loop finishes', async () => {
       const prompt = 'Test isRunning';
 
       expect(RalphLoop.isRunning()).toBe(false);
@@ -641,7 +641,7 @@ describe('RalphLoop Integration Tests', () => {
         galleryDir: testGalleryDir
       });
 
-      expect(RalphLoop.isRunning()).toBe(true);
+      expect(RalphLoop.isRunning()).toBe(false);
     });
 
     test('isRunning should return false when no loop has run', () => {

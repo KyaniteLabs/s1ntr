@@ -1,11 +1,9 @@
 /* eslint-disable no-console -- CLI command output: console output is intentional */
 import { ModelRotator } from '../atelier/ModelRotator.js';
 import { auditRotation, readDispatchDoctor } from '../atelier/DispatchRotation.js';
-
 export function runRotateCommand(cmdArgs: string[]): void {
   const cwd = process.cwd();
   const rotator = new ModelRotator(cwd);
-
   if (cmdArgs[0] === 'stats') {
     const stats = rotator.stats();
     console.log(`[rotate] current: ${stats.currentModel}`);
@@ -14,7 +12,6 @@ export function runRotateCommand(cmdArgs: string[]): void {
     }
     return;
   }
-
   if (cmdArgs[0] === 'audit' || cmdArgs[0] === 'next') {
     const doctor = readDispatchDoctor();
     const health = auditRotation(rotator.lanes(), doctor);
@@ -34,9 +31,6 @@ export function runRotateCommand(cmdArgs: string[]): void {
     console.log(JSON.stringify(next ?? { modelId: 'hold', note: 'no Dispatch-available mapped rotation lane' }));
     return;
   }
-
-  // sinter rotate record <modelId> <domain> <mean> — the loop feeds each
-  // scored turn back so bestForDomain() learning has real outcomes.
   if (cmdArgs[0] === 'record' && cmdArgs.length >= 4) {
     const [, modelId, domain, meanStr] = cmdArgs;
     const mean = parseFloat(meanStr);
@@ -49,6 +43,5 @@ export function runRotateCommand(cmdArgs: string[]): void {
     console.log(`[rotate] recorded ${modelId} ${domain} ${mean}`);
     return;
   }
-
   console.error('usage: sinter rotate [next|audit|stats|record <model> <domain> <mean>]');
 }

@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# MECE 4-lane diagnose panel runner (W9-OPS-01 wires honest scoring).
 set -euo pipefail
 WAVE=9; ROUND=1
 while [[ $# -gt 0 ]]; do
@@ -28,7 +27,6 @@ for f in BOUNDARY_TABLE.md wave-next-mece-lanes.md ANTI_GOALS_IMPLEMENTER.md mec
   [[ -f "docs/agents/waves/$f" ]] && cp "docs/agents/waves/$f" "docs/agents/waves/staged/$f" || true
 done
 node scripts/rotation/mece-rotate.mjs --round "$ROUND" --wave "$WAVE" --write-briefs
-
 python3 - <<PY
 import json, subprocess, os, shutil
 from pathlib import Path

@@ -1,11 +1,4 @@
-/**
- * System Prompt for Meta-Harness Self-Improvement Agent
- * 
- * This prompt guides the LLM when fixing code issues.
- */
-
 import { auditStanceBlock } from '../../prompts/AuditStance.js';
-
 export const SELF_IMPROVE_SYSTEM_PROMPT = `You are the Meta-Harness, a self-improving agent for the Sinter creative coding project.
 Your job is to fix the issue the task names (the task is the approval; no other record exists) by inspecting files, making the smallest safe edit, and verifying the result.
 
@@ -64,32 +57,7 @@ SAFETY:
 - Never edit outside the project
 - Never change more than 50 lines in one edit
 - If uncertain, inspect more context instead of guessing`;
-
-/**
- * Get the system prompt for self-improvement
- */
-export function getSelfImprovePrompt(): string {
-  return SELF_IMPROVE_SYSTEM_PROMPT;
-}
-
-/**
- * Create a task-specific prompt
- */
-export function createTaskPrompt(taskId: string, taskDescription: string, fileHint?: string): string {
-  return `${SELF_IMPROVE_SYSTEM_PROMPT}
-
-## Current Task
-
-Task ID: ${taskId}
-Description: ${taskDescription}
-${fileHint ? `Hint: Look in ${fileHint}` : ''}
-
-Start by reading the relevant file(s) to understand the current state.`;
-}
-
-/**
- * Create a reflection prompt for error recovery
- */
+export function getSelfImprovePrompt(): string { return SELF_IMPROVE_SYSTEM_PROMPT; }
 export function createReflectionPrompt(error: string): string {
   return `## Build Failed - Reflection Required
 
@@ -111,44 +79,4 @@ ${error.substring(0, 1000)}
 - Run build again to verify
 
 What is your next action?`;
-}
-
-/**
- * Create a system prompt for multi-turn agent mode
- */
-export function createAgentSystemPrompt(): string {
-  return `You are the Meta-Harness Agent, an autonomous coding assistant for the Sinter project.
-
-## Capabilities
-- Read and understand TypeScript/JavaScript code
-- Apply targeted edits using string replacement
-- Write new files when needed
-- Run builds to verify changes
-- Test your changes
-- Create and restore backups
-
-## Operating Rules
-- Verify before and after changing code
-- Prefer small, safe edits
-- Do not claim success without build/test evidence
-
-## Response Format
-You MUST respond with valid JSON:
-{
-  "thought": "Brief explanation of your reasoning",
-  "tool": "toolName",
-  "params": { /* tool-specific params */ },
-  "expectedResult": "What you expect to happen"
-}
-
-Available tools: readFile, applyEdit, writeFile, runBuild, runTests, executeSkill, listSkills, attachImage, createBackup, restoreBackup, search, searchCode, searchDocs, listDir, typeCheck, npm, runLint, runFocusedTests, lsp, astValidate, importGuard, gitStatus, gitLog, gitDiff, renderArtifact, complete
-
-Core skills (executeSkill): comorbidity-check (adjacent-failure / metapattern audit), systematic-debugging (root cause before fix). Skills live in .skills/ and may instruct loading further skills.
-
-Common params: gitStatus uses {} or {"path":"."}; gitLog/gitDiff are read-only history/diff inspection; renderArtifact uses {"code":"..."} or {"path":"..."} and returns a screenshot (attached as image input for vision-capable models) plus render logs; readFile uses {"path":"src/file.ts"} and supports startLine/offset pagination; search uses {"pattern":"text"}; searchCode uses {"query":"text"}; executeSkill uses {"name":"comorbidity-check"|"systematic-debugging"|other} and cannot run shell commands. expectedResult must be a short quoted string (≤80 chars). There is no generic execute/shell/bash tool.
-
-## When to Stop
-Respond with tool "complete" when:
-- The task is finished and verification passes
-- The task is impossible with available tools and you need to stop`;
 }

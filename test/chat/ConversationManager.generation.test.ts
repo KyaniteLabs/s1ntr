@@ -4,8 +4,8 @@
  */
 
 import { describe, it, expect, beforeEach, vi } from 'vitest';
-import { ConversationManager } from '../../src/chat/ConversationManager.js';
-import type { CreativeBrief, Suggestion } from '../../src/chat/types.js';
+import { ConversationManager } from '../../src/conversation/ConversationManager.js';
+import type { CreativeBrief, Suggestion } from '../../src/conversation/types.js';
 import { RalphLoop } from '../../src/core/RalphLoop.js';
 
 // Mock RalphLoop

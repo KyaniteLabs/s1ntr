@@ -172,30 +172,41 @@ describe('HyperFramesRenderer', () => {
       return undefined;
     });
 
+    const clipPath = path.join(tempDir, 'clips/intro.mp4');
+    const imagePath = path.join(tempDir, 'images/logo.png');
+    const audioPath = path.join(tempDir, 'audio/bgm.wav');
     const assets = [
-      { path: '/clips/intro.mp4', type: 'video' as const, startAt: 0, duration: 5 },
-      { path: '/images/logo.png', type: 'image' as const, startAt: 2, duration: 3 },
-      { path: '/audio/bgm.wav', type: 'audio' as const, startAt: 0, duration: 10 },
+      { path: clipPath, type: 'video' as const, startAt: 0, duration: 5 },
+      { path: imagePath, type: 'image' as const, startAt: 2, duration: 3 },
+      { path: audioPath, type: 'audio' as const, startAt: 0, duration: 10 },
     ];
 
     await renderer.render('<html><body>scene</body></html>', outputPath, { assets, duration: 3 });
 
     // Video element with data attributes — paths converted to file:// URLs
-    expect(capturedHtml).toContain('<video src="file:///clips/intro.mp4"');
+    expect(capturedHtml).toContain(`<video src="file://${clipPath}"`);
     expect(capturedHtml).toContain('data-start="0"');
     expect(capturedHtml).toContain('data-duration="5"');
     expect(capturedHtml).toContain('data-track-index="0"');
 
     // Image element
-    expect(capturedHtml).toContain('<img src="file:///images/logo.png"');
+    expect(capturedHtml).toContain(`<img src="file://${imagePath}"`);
     expect(capturedHtml).toContain('data-track-index="1"');
 
     // Audio element
-    expect(capturedHtml).toContain('<audio src="file:///audio/bgm.wav"');
+    expect(capturedHtml).toContain(`<audio src="file://${audioPath}"`);
     expect(capturedHtml).toContain('data-track-index="2"');
 
     // Injection container
     expect(capturedHtml).toContain('id="sinter-injected-assets"');
+
+    // Paths outside cwd and tmpdir are rejected
+    await expect(
+      renderer.render('<html><body>scene</body></html>', outputPath, {
+        assets: [{ path: '/etc/passwd', type: 'image' as const, startAt: 0, duration: 1 }],
+        duration: 1,
+      })
+    ).rejects.toThrow(/escapes allowed directory|PathSanitizationError/i);
   });
 
   it('passes fps, quality and format to createRenderJob; calls executeRenderJob with (job, projectDir, outputPath)', async () => {
@@ -230,5 +241,61 @@ describe('HyperFramesRenderer', () => {
 
     const callConfig = mockCreateRenderJob.mock.calls[0][0] as { format: string };
     expect(callConfig.format).toBe('webm');
+  });
+
+  it('wires resolved Chromium chromePath into producerConfig when producer has none', async () => {
+    vi.resetModules();
+    const createJob = vi.fn((config) => ({ ...config, id: 'chrome-job' }));
+    const executeJob = vi.fn(async (_job: unknown, _dir: string, out: string) => { await fs.writeFile(out, 'mp4'); });
+    const resolveConfigMock = vi.fn(() => ({ browserGpuMode: 'auto', chromePath: undefined }));
+    vi.doMock('@hyperframes/producer', () => ({
+      createRenderJob: createJob,
+      executeRenderJob: executeJob,
+      resolveConfig: resolveConfigMock,
+    }));
+
+    const { HyperFramesRenderer: FreshRenderer } = await import('../../../src/render/HyperFramesRenderer.js');
+    const resolveChrome = vi.fn(() => '/opt/test/chromium');
+    const configured = new FreshRenderer({ tempDir, probeMedia: async () => probed, resolveChromePath: resolveChrome });
+    await configured.render('<html></html>', path.join(tempDir, 'out.mp4'));
+
+    expect(resolveChrome).toHaveBeenCalledOnce();
+    expect(createJob).toHaveBeenCalledWith(expect.objectContaining({
+      producerConfig: { browserGpuMode: 'auto', chromePath: '/opt/test/chromium' },
+    }));
+
+    vi.resetModules();
+    vi.doMock('@hyperframes/producer', () => ({
+      createRenderJob: mockCreateRenderJob,
+      executeRenderJob: mockExecuteRenderJob,
+    }));
+    await import('../../../src/render/HyperFramesRenderer.js');
+  });
+
+  it('does not override explicit producerConfig chromePath when resolveConfig already provides one', async () => {
+    vi.resetModules();
+    const createJob = vi.fn((config) => ({ ...config, id: 'explicit-chrome-job' }));
+    const executeJob = vi.fn(async (_job: unknown, _dir: string, out: string) => { await fs.writeFile(out, 'mp4'); });
+    const resolveConfigMock = vi.fn(() => ({ browserGpuMode: 'auto', chromePath: '/explicit/chrome' }));
+    vi.doMock('@hyperframes/producer', () => ({
+      createRenderJob: createJob,
+      executeRenderJob: executeJob,
+      resolveConfig: resolveConfigMock,
+    }));
+
+    const { HyperFramesRenderer: FreshRenderer } = await import('../../../src/render/HyperFramesRenderer.js');
+    const resolveChrome = vi.fn(() => '/opt/test/chromium');
+    const configured = new FreshRenderer({ tempDir, probeMedia: async () => probed, resolveChromePath: resolveChrome });
+    await configured.render('<html></html>', path.join(tempDir, 'out.mp4'));
+
+    expect(resolveChrome).not.toHaveBeenCalled();
+    expect(createJob.mock.calls[0][0]).not.toHaveProperty('producerConfig');
+
+    vi.resetModules();
+    vi.doMock('@hyperframes/producer', () => ({
+      createRenderJob: mockCreateRenderJob,
+      executeRenderJob: mockExecuteRenderJob,
+    }));
+    await import('../../../src/render/HyperFramesRenderer.js');
   });
 });

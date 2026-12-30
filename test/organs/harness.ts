@@ -21,14 +21,14 @@ import type { LLMClient } from '../../src/llm/LLMClient.js';
 
 /** A tiny, valid, animated html piece: cheap to render, never blank. */
 export const LIVELY_HTML = `<!DOCTYPE html><html><head><meta charset="utf-8"><title>Orbit</title><meta name="viewport" content="width=device-width,initial-scale=1"><style>
-html,body{margin:0;height:100%;background:#0b0b1a;overflow:hidden}
+html,body{margin:0;height:100%;background:#1e2a4a;overflow:hidden}
 canvas{display:block}</style></head><body><canvas id="c"></canvas><script>
 const c=document.getElementById('c');const x=c.getContext('2d');
 function fit(){c.width=innerWidth;c.height=innerHeight}fit();addEventListener('resize',fit);
-let t=0;(function f(){t+=0.04;x.fillStyle='rgba(11,11,26,0.18)';x.fillRect(0,0,c.width,c.height);
+let t=0;(function f(){t+=0.04;x.fillStyle='rgba(30,42,74,0.22)';x.fillRect(0,0,c.width,c.height);
 for(let i=0;i<40;i++){const a=t*(0.3+i*0.02)+i;const r=60+i*7+Math.sin(t+i)*30;
-x.fillStyle='hsl('+(i*9+t*40)%360+',90%,'+(35+25*Math.sin(t+i))+'%)';
-x.beginPath();x.arc(c.width/2+Math.cos(a)*r,c.height/2+Math.sin(a)*r,4+3*Math.sin(t*2+i),0,7);x.fill()}
+x.fillStyle='hsl('+(i*9+t*40)%360+',90%,'+(58+24*Math.sin(t+i))+'%)';
+x.beginPath();x.arc(c.width/2+Math.cos(a)*r,c.height/2+Math.sin(a)*r,14+6*Math.sin(t*2+i),0,7);x.fill()}
 requestAnimationFrame(f)})();</script></body></html>`;
 
 export interface SeatCall { readonly system: string; readonly user: string; readonly images: number }

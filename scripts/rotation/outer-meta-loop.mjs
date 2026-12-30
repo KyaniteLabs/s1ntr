@@ -1,46 +1,16 @@
 #!/usr/bin/env node
-/**
- * Outer meta loop — draft harvest / claims / dreams / priors / interwave queue after a stamp.
- *
- * Does NOT auto-merge product PRs. Does NOT rewrite tour-seat-live-freeze.json unless
- * LIMINAL_APPLY_FREEZE=1 and --apply-freeze.
- *
- * Usage:
- *   node scripts/rotation/outer-meta-loop.mjs --stamp-dir .quality/tour/wave-2/<stamp>
- *   node scripts/rotation/outer-meta-loop.mjs --wave 2 --latest
- *   node scripts/rotation/outer-meta-loop.mjs --stamp-dir PATH --apply-docs --apply-claims --apply-priors
- *
- * wave2-run hooks this unless LIMINAL_OUTER_META=0.
- */
 import { promises as fs } from 'node:fs';
 import fsSync from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import {
-  claimFingerprint,
-  appendClaimLifecycle,
-  readClaimLedger,
-  resolveGitTip,
-  REPO_ROOT,
-  DEFAULT_CLAIM_LEDGER,
-} from './tour-instrumentation.mjs';
-
+import { isMainModule } from '../lib/isMainModule.mjs';
+import { claimFingerprint, appendClaimLifecycle, readClaimLedger, resolveGitTip, REPO_ROOT, DEFAULT_CLAIM_LEDGER, } from './tour-instrumentation.mjs';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO = REPO_ROOT;
 const FREEZE_PATH = path.join(REPO, 'docs/agents/waves/tour-seat-live-freeze.json');
 const DOCS_WAVES = path.join(REPO, 'docs/agents/waves');
-
 export function parseArgs(argv) {
-  const out = {
-    stampDir: null,
-    wave: null,
-    latest: false,
-    applyDocs: true,
-    applyClaims: true,
-    applyPriors: true,
-    applyFreeze: false,
-    dryRun: false,
-  };
+  const out = { stampDir: null, wave: null, latest: false, applyDocs: true, applyClaims: true, applyPriors: true, applyFreeze: false, dryRun: false, };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === '--stamp-dir' && argv[i + 1]) out.stampDir = path.resolve(argv[++i]);
@@ -57,39 +27,24 @@ export function parseArgs(argv) {
   }
   return out;
 }
-
 export function resolveLatestStampDir(wave) {
   const root = path.join(REPO, '.quality', 'tour', `wave-${wave}`);
   if (!fsSync.existsSync(root)) return null;
-  const dirs = fsSync
-    .readdirSync(root, { withFileTypes: true })
-    .filter((d) => d.isDirectory())
-    .map((d) => d.name)
-    .sort();
+  const dirs = fsSync .readdirSync(root, { withFileTypes: true }) .filter((d) => d.isDirectory()) .map((d) => d.name) .sort();
   if (!dirs.length) return null;
   return path.join(root, dirs[dirs.length - 1]);
 }
-
 export function loadJsonSafe(p) {
   try {
     return JSON.parse(fsSync.readFileSync(p, 'utf8'));
-  } catch {
-    return null;
-  }
+  } catch { return null; }
 }
-
-/**
- * Scan stamp seat packs for summaries + productCandidate receipts.
- */
 export function extractStampEvidence(stampDir) {
   const seats = [];
   const productCandidates = [];
-  if (!stampDir || !fsSync.existsSync(stampDir)) {
-    return { seats, productCandidates, report: null };
-  }
+  if (!stampDir || !fsSync.existsSync(stampDir)) { return { seats, productCandidates, report: null }; }
   const report = loadJsonSafe(path.join(stampDir, 'wave2-run-report.json'));
   const checkpoint = loadJsonSafe(path.join(stampDir, 'wave2-checkpoint.json'));
-
   for (const name of fsSync.readdirSync(stampDir, { withFileTypes: true })) {
     if (!name.isDirectory()) continue;
     const packDir = path.join(stampDir, name.name);
@@ -106,18 +61,13 @@ export function extractStampEvidence(stampDir) {
       northStarId: summary.northStar?.id ?? summary.metrics?.northStarId ?? null,
       join: summary.join ?? null,
     });
-
     const receiptsDir = path.join(packDir, 'receipts');
     if (!fsSync.existsSync(receiptsDir)) continue;
     for (const f of fsSync.readdirSync(receiptsDir)) {
       if (!f.endsWith('.json') || f.includes('envelope')) continue;
       const rec = loadJsonSafe(path.join(receiptsDir, f));
       if (!rec) continue;
-      const pc =
-        rec.metrics?.productCandidate
-        ?? rec.extra?.raw?.productCandidate
-        ?? rec.extra?.productCandidate
-        ?? null;
+      const pc = rec.metrics?.productCandidate ?? rec.extra?.raw?.productCandidate ?? rec.extra?.productCandidate ?? null;
       if (pc === true || pc === 'true') {
         productCandidates.push({
           seat,
@@ -130,10 +80,8 @@ export function extractStampEvidence(stampDir) {
       }
     }
   }
-
   return { seats, productCandidates, report, checkpoint, stampDir };
 }
-
 export function renderHarvestMarkdown(ev, { wave, tip, stamp }) {
   const lines = [];
   lines.push(`# Wave ${wave} — Auto harvest`);
@@ -156,9 +104,7 @@ export function renderHarvestMarkdown(ev, { wave, tip, stamp }) {
   lines.push('');
   lines.push('## productCandidate (Interwave input)');
   lines.push('');
-  if (!ev.productCandidates.length) {
-    lines.push('_None stamped — no auto product claims from this run._');
-  } else {
+  if (!ev.productCandidates.length) { lines.push('_None stamped — no auto product claims from this run._'); } else {
     lines.push('| Seat | Task | Verdict | Pack |');
     lines.push('|------|------|---------|------|');
     for (const p of ev.productCandidates) {
@@ -172,9 +118,7 @@ export function renderHarvestMarkdown(ev, { wave, tip, stamp }) {
     lines.push(`- concurrency: ${ev.report.concurrency ?? ev.report.parallel ?? '—'}`);
     lines.push(`- ok: ${ev.report.ok}`);
     lines.push(`- freezeHash: \`${ev.report.freezeHash || '—'}\``);
-  } else {
-    lines.push('_No wave2-run-report.json_');
-  }
+  } else { lines.push('_No wave2-run-report.json_'); }
   lines.push('');
   lines.push('## Law reminder');
   lines.push('');
@@ -183,7 +127,6 @@ export function renderHarvestMarkdown(ev, { wave, tip, stamp }) {
   lines.push('');
   return `${lines.join('\n')}\n`;
 }
-
 export function renderSynthesisMarkdown(ev, { wave, tip }) {
   const lines = [];
   lines.push(`# Wave ${wave} — Auto synthesis (draft)`);
@@ -218,13 +161,10 @@ export function renderSynthesisMarkdown(ev, { wave, tip }) {
   for (const p of ev.productCandidates) {
     lines.push(`- **${p.taskId}** (${p.seat}): queued Interwave (auto-claim)`);
   }
-  if (!ev.productCandidates.length) {
-    lines.push('- No productCandidate — empty Interwave only if owner accepts.');
-  }
+  if (!ev.productCandidates.length) { lines.push('- No productCandidate — empty Interwave only if owner accepts.'); }
   lines.push('');
   return `${lines.join('\n')}\n`;
 }
-
 export function renderDreamsMarkdown(ev, { wave, freeze }) {
   const w = Number(wave) || 0;
   const next = w + 1;
@@ -247,7 +187,6 @@ export function renderDreamsMarkdown(ev, { wave, freeze }) {
   lines.push('');
   lines.push('| Seat | Wave2 (current) | Proposed next |');
   lines.push('|------|-----------------|---------------|');
-  // simple rotate: harness<-chat, gen stays or cycle brains
   const brains = [w2.harness, w2.generator, w2.evaluator, w2.chat].filter(Boolean);
   const rot = (i) => brains[(i + 1) % Math.max(brains.length, 1)] || 'TBD';
   lines.push(`| harness | ${w2.harness ?? '—'} | ${rot(0)} |`);
@@ -259,7 +198,6 @@ export function renderDreamsMarkdown(ev, { wave, freeze }) {
   lines.push('');
   return `${lines.join('\n')}\n`;
 }
-
 export function buildFreezeProposal(freeze, { wave, tip }) {
   const w2 = freeze?.wave2 || {};
   const brains = [w2.harness, w2.generator, w2.evaluator, w2.chat].filter(Boolean);
@@ -272,16 +210,10 @@ export function buildFreezeProposal(freeze, { wave, tip }) {
     toWave: Number(wave) + 1,
     note: 'PROPOSAL ONLY — apply with LIMINAL_APPLY_FREEZE=1 --apply-freeze',
     current: freeze?.wave2 || null,
-    proposed: {
-      harness: rot(0),
-      generator: rot(1),
-      evaluator: rot(2),
-      chat: rot(3),
-    },
+    proposed: { harness: rot(0), generator: rot(1), evaluator: rot(2), chat: rot(3), },
     fixedJudge: freeze?.fixedJudge || null,
   };
 }
-
 export function buildPriors(ev, { wave, tip }) {
   return {
     schema: 'sinter-wave-priors-v1',
@@ -289,27 +221,16 @@ export function buildPriors(ev, { wave, tip }) {
     tip,
     generatedAt: new Date().toISOString(),
     policy: {
-      // next run should bias attention; not hard fail
       watchDomains: ['p5'],
       productCandidateTaskIds: ev.productCandidates.map((p) => p.taskId),
       requireLiveModeForFit: true,
       banClaimTagRateAlone: true,
       fixedJudgeRouteRequired: 'agy-cliproxy',
     },
-    seatHints: Object.fromEntries(
-      ev.seats.map((s) => [
-        s.seat,
-        { lastMode: s.mode, lastNorthStar: s.northStar, model: s.model },
-      ]),
-    ),
-    learningsRefs: [
-      'docs/agents/learnings-2026-07.md',
-      'docs/agent-law/wave-gate-dream-cycle.md',
-      'docs/agents/waves/mece-wave-gate-alignment.md',
-    ],
+    seatHints: Object.fromEntries(ev.seats.map((s) => [s.seat, { lastMode: s.mode, lastNorthStar: s.northStar, model: s.model },]),),
+    learningsRefs: ['docs/agents/learnings-2026-07.md', 'docs/agent-law/wave-gate-dream-cycle.md', 'docs/agents/waves/mece-wave-gate-alignment.md',],
   };
 }
-
 export function buildInterwaveQueue(ev, { wave }) {
   const lines = [];
   lines.push(`# Interwave queue — after wave ${wave}`);
@@ -330,27 +251,13 @@ export function buildInterwaveQueue(ev, { wave }) {
   lines.push('');
   return `${lines.join('\n')}\n`;
 }
-
-/**
- * Open claims for product candidates; idempotent by fingerprint.
- */
-export function openProductCandidateClaims(ev, {
-  wave,
-  tip,
-  ledgerPath = DEFAULT_CLAIM_LEDGER,
-  dryRun = false,
-} = {}) {
+export function openProductCandidateClaims(ev, { wave, tip, ledgerPath = DEFAULT_CLAIM_LEDGER, dryRun = false, } = {}) {
   const ledger = readClaimLedger(ledgerPath);
   const opened = [];
   const skipped = [];
-
   for (const p of ev.productCandidates) {
     const title = `productCandidate: ${p.taskId} (${p.seat})`;
-    const fingerprint = claimFingerprint({
-      title,
-      seat: p.seat,
-      pathHints: [p.taskId, p.pack],
-    });
+    const fingerprint = claimFingerprint({ title, seat: p.seat, pathHints: [p.taskId, p.pack], });
     const existing = (ledger.claims || []).find(
       (c) => c.fingerprint === fingerprint || c.id === `W${wave}-PC-${p.taskId}`,
     );
@@ -383,32 +290,17 @@ export function openProductCandidateClaims(ev, {
     }
     opened.push(claim);
   }
-
   if (!dryRun && opened.length) {
     ledger.notes = `${ledger.notes || ''} Outer-meta opened ${opened.length} productCandidate claims (wave ${wave}).`.trim();
     fsSync.writeFileSync(ledgerPath, `${JSON.stringify(ledger, null, 2)}\n`, 'utf8');
     for (const c of opened) {
-      appendClaimLifecycle({
-        action: 'open',
-        claimId: c.id,
-        fingerprint: c.fingerprint,
-        seat: c.seat,
-        model: c.model,
-        wave,
-        tip,
-        detail: c.note,
-        ledgerPath,
-      });
+      appendClaimLifecycle({ action: 'open', claimId: c.id, fingerprint: c.fingerprint, seat: c.seat, model: c.model, wave, tip, detail: c.note, ledgerPath, });
     }
   }
-
   return { opened, skipped, ledgerPath };
 }
-
 export function applyFreezeProposal(proposal, freezePath = FREEZE_PATH) {
-  if (process.env.LIMINAL_APPLY_FREEZE !== '1') {
-    throw new Error('Refusing freeze apply: set LIMINAL_APPLY_FREEZE=1');
-  }
+  if (process.env.LIMINAL_APPLY_FREEZE !== '1') { throw new Error('Refusing freeze apply: set LIMINAL_APPLY_FREEZE=1'); }
   const freeze = loadJsonSafe(freezePath) || {};
   const nextWave = proposal.toWave || 3;
   freeze[`wave${nextWave}`] = proposal.proposed;
@@ -417,23 +309,11 @@ export function applyFreezeProposal(proposal, freezePath = FREEZE_PATH) {
   fsSync.writeFileSync(freezePath, `${JSON.stringify(freeze, null, 2)}\n`, 'utf8');
   return freezePath;
 }
-
-/**
- * Full outer-meta pass.
- */
 export async function runOuterMetaLoop(opts) {
-  const args = typeof opts.stampDir === 'string' || opts.wave != null
-    ? opts
-    : parseArgs(opts.argv || process.argv.slice(2));
-
+  const args = typeof opts.stampDir === 'string' || opts.wave != null ? opts : parseArgs(opts.argv || process.argv.slice(2));
   let stampDir = args.stampDir;
-  if (!stampDir && args.latest && args.wave) {
-    stampDir = resolveLatestStampDir(args.wave);
-  }
-  if (!stampDir) {
-    throw new Error('Need --stamp-dir PATH or --wave N --latest');
-  }
-
+  if (!stampDir && args.latest && args.wave) { stampDir = resolveLatestStampDir(args.wave); }
+  if (!stampDir) { throw new Error('Need --stamp-dir PATH or --wave N --latest'); }
   const stamp = path.basename(stampDir);
   const wave = args.wave
     || (stampDir.includes('wave-')
@@ -442,47 +322,28 @@ export async function runOuterMetaLoop(opts) {
   const tip = resolveGitTip();
   const freeze = loadJsonSafe(FREEZE_PATH) || {};
   const ev = extractStampEvidence(stampDir);
-
-  const artifacts = {
-    stampDir,
-    wave,
-    tip,
-    harvestPath: null,
-    synthesisPath: null,
-    dreamsPath: null,
-    freezeProposalPath: null,
-    priorsPath: null,
-    queuePath: null,
-    claims: null,
-  };
-
+  const artifacts = { stampDir, wave, tip, harvestPath: null, synthesisPath: null, dreamsPath: null, freezeProposalPath: null, priorsPath: null, queuePath: null, claims: null, };
   const metaDir = path.join(stampDir, 'outer-meta');
   if (!args.dryRun) fsSync.mkdirSync(metaDir, { recursive: true });
-
   if (args.applyDocs && !args.dryRun) {
     const harvest = renderHarvestMarkdown(ev, { wave, tip, stamp });
     const synthesis = renderSynthesisMarkdown(ev, { wave, tip });
     const dreams = renderDreamsMarkdown(ev, { wave, freeze });
     const queue = buildInterwaveQueue(ev, { wave });
-
     artifacts.harvestPath = path.join(metaDir, 'harvest.md');
     artifacts.synthesisPath = path.join(metaDir, 'synthesis.md');
     artifacts.dreamsPath = path.join(metaDir, 'dreams.md');
     artifacts.queuePath = path.join(metaDir, 'INTERWAVE_QUEUE.md');
-
     fsSync.writeFileSync(artifacts.harvestPath, harvest);
     fsSync.writeFileSync(artifacts.synthesisPath, synthesis);
     fsSync.writeFileSync(artifacts.dreamsPath, dreams);
     fsSync.writeFileSync(artifacts.queuePath, queue);
-
-    // Also mirror under docs/agents/waves for operator discovery
     const docHarvest = path.join(DOCS_WAVES, `wave-${wave}-auto-harvest.md`);
     const docSynth = path.join(DOCS_WAVES, `wave-${wave}-auto-synthesis.md`);
     const docDream = path.join(DOCS_WAVES, `wave-${wave}-auto-dreams.md`);
     fsSync.writeFileSync(docHarvest, harvest);
     fsSync.writeFileSync(docSynth, synthesis);
     fsSync.writeFileSync(docDream, dreams);
-
     const proposal = buildFreezeProposal(freeze, { wave, tip });
     artifacts.freezeProposalPath = path.join(metaDir, 'tour-seat-live-freeze.PROPOSED.json');
     fsSync.writeFileSync(artifacts.freezeProposalPath, `${JSON.stringify(proposal, null, 2)}\n`);
@@ -490,17 +351,12 @@ export async function runOuterMetaLoop(opts) {
       path.join(DOCS_WAVES, `tour-seat-live-freeze.PROPOSED-wave-${wave}.json`),
       `${JSON.stringify(proposal, null, 2)}\n`,
     );
-
-    if (args.applyFreeze) {
-      applyFreezeProposal(proposal);
-    }
+    if (args.applyFreeze) { applyFreezeProposal(proposal); }
   }
-
   if (args.applyPriors && !args.dryRun) {
     const priors = buildPriors(ev, { wave, tip });
     artifacts.priorsPath = path.join(metaDir, 'wave-priors.json');
     fsSync.writeFileSync(artifacts.priorsPath, `${JSON.stringify(priors, null, 2)}\n`);
-    // pointer for next run
     const pointer = path.join(REPO, '.quality', 'tour', `wave-${wave}`, 'LATEST_PRIORS.json');
     fsSync.mkdirSync(path.dirname(pointer), { recursive: true });
     fsSync.writeFileSync(
@@ -508,15 +364,7 @@ export async function runOuterMetaLoop(opts) {
       `${JSON.stringify({ path: artifacts.priorsPath, wave, tip, at: new Date().toISOString() }, null, 2)}\n`,
     );
   }
-
-  if (args.applyClaims) {
-    artifacts.claims = openProductCandidateClaims(ev, {
-      wave,
-      tip,
-      dryRun: args.dryRun,
-    });
-  }
-
+  if (args.applyClaims) { artifacts.claims = openProductCandidateClaims(ev, { wave, tip, dryRun: args.dryRun, }); }
   const summary = {
     schema: 'sinter-outer-meta-result-v1',
     wave,
@@ -528,27 +376,18 @@ export async function runOuterMetaLoop(opts) {
     claimsOpened: artifacts.claims?.opened?.length ?? 0,
     claimsSkipped: artifacts.claims?.skipped?.length ?? 0,
   };
-
   if (!args.dryRun) {
     fsSync.writeFileSync(
       path.join(metaDir, 'outer-meta-result.json'),
       `${JSON.stringify(summary, null, 2)}\n`,
     );
   }
-
   return summary;
 }
-
 async function main() {
   const args = parseArgs(process.argv.slice(2));
   const result = await runOuterMetaLoop(args);
   console.log(JSON.stringify(result, null, 2));
 }
-
-const isMain = process.argv[1] && path.resolve(process.argv[1]).endsWith('outer-meta-loop.mjs');
-if (isMain) {
-  main().catch((err) => {
-    console.error('[outer-meta-loop] FATAL', err);
-    process.exit(1);
-  });
-}
+const isMain = isMainModule(import.meta.url, process.argv[1]);
+if (isMain) { main().catch((err) => { console.error('[outer-meta-loop] FATAL', err); process.exit(1); }); }

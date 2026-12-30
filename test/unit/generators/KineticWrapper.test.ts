@@ -21,10 +21,8 @@ describe('KineticWrapper', () => {
     expect(result).toContain('<title>Kinetic Artwork</title>');
   });
 
-  const POLICY = "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' blob:; connect-src 'none'; font-src 'self';";
-  const HEADERS = '<meta http-equiv="X-Frame-Options" content="DENY">'
-    + '<meta http-equiv="X-Content-Type-Options" content="nosniff">'
-    + '<meta http-equiv="Referrer-Policy" content="strict-origin-when-cross-origin">'
+  const POLICY = "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' blob:; connect-src 'none'; font-src 'self'; base-uri 'none'; form-action 'none';";
+  const HEADERS = '<meta name="referrer" content="strict-origin-when-cross-origin">'
     + `<meta http-equiv="Content-Security-Policy" content="${POLICY}">`;
 
   it('gives a full page the model wrote the network policy, first thing in its head', () => {
@@ -59,10 +57,10 @@ describe('KineticWrapper', () => {
 
   it('includes security headers in wrapped output', () => {
     const result = KineticWrapper.wrap('<div>Test</div>');
-    expect(result).toContain('X-Frame-Options');
-    expect(result).toContain('X-Content-Type-Options');
+    expect(result).toContain('name="referrer"');
     expect(result).toContain('Content-Security-Policy');
-    expect(result).toContain('Referrer-Policy');
+    expect(result).toContain("base-uri 'none'");
+    expect(result).not.toContain('X-Frame-Options');
   });
 
   it('includes base reset styles', () => {

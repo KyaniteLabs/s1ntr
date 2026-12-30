@@ -17,8 +17,8 @@ const { mockLaunch, mockClose, mockNewPage, mockStart, mockCapture, mockSetViewp
   mockWaitForSelector: vi.fn().mockResolvedValue(undefined),
 }));
 
-vi.mock('puppeteer', () => ({
-  default: {
+vi.mock('playwright', () => ({
+  chromium: {
     launch: (...args: unknown[]) => mockLaunch(...args),
   },
 }));
@@ -80,13 +80,16 @@ describe('AccessibilityGuardrails', () => {
     });
 
     it('runs an html page as written, with no p5 wrap, no canvas wait and no network', async () => {
-      const handlers: Record<string, (request: { url(): string; continue(): Promise<void>; abort(): Promise<void> }) => void> = {};
-      const setRequestInterception = vi.fn().mockResolvedValue(undefined);
-      const evaluateOnNewDocument = vi.fn().mockResolvedValue(undefined);
+      const handlers: Record<string, (arg: never) => void> = {};
+      const route = vi.fn().mockImplementation(async (_pattern: string, handler: (arg: never) => void) => {
+        handlers.route = handler;
+      });
+      const addInitScript = vi.fn().mockResolvedValue(undefined);
+      const evaluate = vi.fn().mockResolvedValue(undefined);
       mockLaunch.mockResolvedValue({
         newPage: () => Promise.resolve({
-          setContent: mockSetContent, waitForSelector: mockWaitForSelector, setViewport: mockSetViewport,
-          setRequestInterception, evaluateOnNewDocument,
+          setContent: mockSetContent, waitForSelector: mockWaitForSelector, setViewportSize: mockSetViewport,
+          route, addInitScript, evaluate,
           on: (event: string, handler: never) => { handlers[event] = handler; },
         }),
         close: mockClose,
@@ -99,20 +102,24 @@ describe('AccessibilityGuardrails', () => {
       expect(mockClose).toHaveBeenCalledTimes(1);
       mockClose.mockClear();
 
-      expect(mockSetContent).toHaveBeenCalledWith(page, { waitUntil: 'load' });
+      expect(evaluate).toHaveBeenCalledWith(String(addInitScript.mock.calls[0][0]));
+      expect(mockSetContent).toHaveBeenCalledWith(
+        `<!doctype html><script>${String(addInitScript.mock.calls[0][0])}</script><title>plain</title><p>still</p>`,
+        { waitUntil: 'load' },
+      );
       expect(mockWaitForSelector).not.toHaveBeenCalled();
-      expect(setRequestInterception).toHaveBeenCalledWith(true);
+      expect(route).toHaveBeenCalledWith('**/*', expect.any(Function));
       const verdicts = ['data:text/plain,x', 'https://example.com/a.js'].map((url) => {
-        const request = { url: () => url, continue: vi.fn().mockRejectedValue(new Error('page closed')),
+        const routeCtx = { request: () => ({ url: () => url }), continue: vi.fn().mockRejectedValue(new Error('page closed')),
           abort: vi.fn().mockRejectedValue(new Error('page closed')) };
-        handlers.request!(request);
-        return [request.continue.mock.calls.length, request.abort.mock.calls.length];
+        (handlers.route as unknown as (r: typeof routeCtx) => void)(routeCtx);
+        return [routeCtx.continue.mock.calls.length, routeCtx.abort.mock.calls.length];
       });
       expect(verdicts).toEqual([[1, 0], [0, 1]]);
       const sandbox = vm.createContext({ navigator: {}, WebSocket: class {}, EventSource: class {} });
       sandbox.window = sandbox;
       sandbox.window.open = () => ({});
-      vm.runInContext(String(evaluateOnNewDocument.mock.calls[0][0]), sandbox);
+      vm.runInContext(String(addInitScript.mock.calls[0][0]), sandbox);
       expect(() => vm.runInContext('new WebSocket("wss://example.com")', sandbox)).toThrow('LIMINAL_NETWORK_DENIED');
       expect(() => vm.runInContext('new EventSource("https://example.com")', sandbox)).toThrow('LIMINAL_NETWORK_DENIED');
       expect(vm.runInContext('window.open("https://example.com")', sandbox)).toBeNull();
@@ -120,7 +127,7 @@ describe('AccessibilityGuardrails', () => {
       expect(result.photosensitivity.measurement?.frames).toBeGreaterThan(0);
     });
 
-    it('launches the Chromium the renderer resolves, not whatever puppeteer caches', async () => {
+    it('launches the Chromium the renderer resolves, not whatever Playwright caches', async () => {
       mockLaunch.mockRejectedValue(new Error('stop after launch'));
       await expect(new AccessibilityGuardrails().check('code', 'p5')).rejects.toThrow('stop after launch');
       expect(mockLaunch).toHaveBeenLastCalledWith(expect.objectContaining({ executablePath: '/managed/chromium' }));
@@ -144,7 +151,7 @@ describe('AccessibilityGuardrails', () => {
       const mockPage = {
         setContent: mockSetContent,
         waitForSelector: mockWaitForSelector,
-        setViewport: mockSetViewport,
+        setViewportSize: mockSetViewport,
       };
       mockLaunch.mockResolvedValue({
         newPage: () => Promise.resolve(mockPage),
@@ -164,7 +171,7 @@ describe('AccessibilityGuardrails', () => {
       const mockPage = {
         setContent: mockSetContent,
         waitForSelector: mockWaitForSelector,
-        setViewport: mockSetViewport,
+        setViewportSize: mockSetViewport,
       };
       mockLaunch.mockResolvedValue({
         newPage: () => Promise.resolve(mockPage),
@@ -184,7 +191,7 @@ describe('AccessibilityGuardrails', () => {
     it('loads p5 inline and records from before the page loads, at the renderer size', async () => {
       mockCapture.mockResolvedValueOnce(steadyCapture());
       mockLaunch.mockResolvedValue({
-        newPage: () => Promise.resolve({ setContent: mockSetContent, waitForSelector: mockWaitForSelector, setViewport: mockSetViewport }),
+        newPage: () => Promise.resolve({ setContent: mockSetContent, waitForSelector: mockWaitForSelector, setViewportSize: mockSetViewport }),
         close: mockClose,
       });
       mockSetContent.mockClear();
@@ -205,7 +212,7 @@ describe('AccessibilityGuardrails', () => {
 
     it('fails photosensitivity when no frame was measured', async () => {
       mockLaunch.mockResolvedValue({
-        newPage: () => Promise.resolve({ setContent: mockSetContent, waitForSelector: mockWaitForSelector, setViewport: mockSetViewport }),
+        newPage: () => Promise.resolve({ setContent: mockSetContent, waitForSelector: mockWaitForSelector, setViewportSize: mockSetViewport }),
         close: mockClose,
       });
       mockCapture.mockResolvedValue(null);
@@ -222,7 +229,7 @@ describe('AccessibilityGuardrails', () => {
       const mockPage = {
         setContent: mockSetContent,
         waitForSelector: mockWaitForSelector,
-        setViewport: mockSetViewport,
+        setViewportSize: mockSetViewport,
       };
       mockLaunch.mockResolvedValue({
         newPage: () => Promise.resolve(mockPage),
@@ -243,7 +250,7 @@ describe('AccessibilityGuardrails', () => {
       const mockPage = {
         setContent: mockSetContent,
         waitForSelector: mockWaitForSelector,
-        setViewport: mockSetViewport,
+        setViewportSize: mockSetViewport,
       };
       mockLaunch.mockResolvedValue({
         newPage: () => Promise.resolve(mockPage),
@@ -261,7 +268,7 @@ describe('AccessibilityGuardrails', () => {
       const mockPage = {
         setContent: mockSetContent,
         waitForSelector: mockWaitForSelector,
-        setViewport: mockSetViewport,
+        setViewportSize: mockSetViewport,
       };
       mockLaunch.mockResolvedValue({
         newPage: () => Promise.resolve(mockPage),
@@ -279,7 +286,7 @@ describe('AccessibilityGuardrails', () => {
       const mockPage = {
         setContent: mockSetContent,
         waitForSelector: mockWaitForSelector,
-        setViewport: mockSetViewport,
+        setViewportSize: mockSetViewport,
       };
       mockLaunch.mockResolvedValue({
         newPage: () => Promise.resolve(mockPage),

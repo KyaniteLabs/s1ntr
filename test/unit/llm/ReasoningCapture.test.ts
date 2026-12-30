@@ -24,6 +24,9 @@ const {
 
 vi.mock('fs', () => ({
   writeFileSync: (...args: unknown[]) => mockWriteFileSync(...args),
+  renameSync: vi.fn(),
+  unlinkSync: vi.fn(),
+  lstatSync: vi.fn(() => ({ isSymbolicLink: () => false })),
   existsSync: (...args: unknown[]) => mockExistsSync(...args),
   mkdirSync: (...args: unknown[]) => mockMkdirSync(...args),
   readFileSync: (...args: unknown[]) => mockReadFileSync(...args),

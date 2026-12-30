@@ -7,29 +7,15 @@ import { directAttemptTimeoutMs } from '../directAttemptTimeout.js';
 import { SVG_MODE_PROFILES, inferSVGMode, type SVGMode } from './SVGModeProfiles.js';
 import { salvageSVG, sanitizeSVG } from './SVGSanitizer.js';
 import { validateSVG } from './SVGValidator.js';
-
-export interface SVGGeneratorOptions extends TierBasedGeneratorOptions {
-  mode?: SVGMode;
-}
-
-// SVG path/transform data is extremely token-dense (every number and comma is a
-// token), so a detailed illustration spends ~2200 tokens before closing </svg>
-// and gets truncated — the live svg_no_raw failure class was 100% truncation
-// (openSvg=true, closeSvg=false). These budgets give a complete document room to
-// finish. Backoff between attempts gives an overloaded provider time to recover.
+export interface SVGGeneratorOptions extends TierBasedGeneratorOptions { mode?: SVGMode; }
 const SVG_MAX_ATTEMPTS = 3;
 const SVG_RETRY_BACKOFF_BASE_MS = 1_000;
 const SVG_PRIMARY_MAX_TOKENS = 8_000;
 const SVG_RETRY_MAX_TOKENS = 8_000;
 const SVG_MINIMAL_MAX_TOKENS = 4_000;
-
 export class SVGGenerator extends TierBasedGenerator {
   private currentMode: SVGMode = 'generative-art';
-
-  constructor(llmOrConfig?: ConstructorParameters<typeof TierBasedGenerator>[1]) {
-    super('svg', llmOrConfig);
-  }
-
+  constructor(llmOrConfig?: ConstructorParameters<typeof TierBasedGenerator>[1]) { super('svg', llmOrConfig); }
   async generate(prompt: string, options?: SVGGeneratorOptions): Promise<string> {
     await this.resolveConfigIfNeeded();
     this.currentMode = options?.mode ?? inferSVGMode(prompt);
@@ -43,13 +29,7 @@ export class SVGGenerator extends TierBasedGenerator {
       { directRetryError: direct.error, attempts: direct.attempts },
     );
   }
-
-  private async completeSVGAttempt(attempt: {
-    systemPrompt: string;
-    prompt: string;
-    maxTokens: number;
-    temperature?: number;
-  }, options?: SVGGeneratorOptions): Promise<Awaited<ReturnType<typeof this.llm.complete>>> {
+  private async completeSVGAttempt(attempt: { systemPrompt: string; prompt: string; maxTokens: number; temperature?: number; }, options?: SVGGeneratorOptions): Promise<Awaited<ReturnType<typeof this.llm.complete>>> {
     const timeoutMs = directAttemptTimeoutMs(this.llm.getTimeoutOverride());
     return this.withAttemptTimeout(
       options?.signal,
@@ -64,43 +44,29 @@ export class SVGGenerator extends TierBasedGenerator {
       }),
     );
   }
-
   private validateCandidate(text: string, mode: SVGMode): { svg: string | null; error?: string } {
-    // Deterministic salvage first: strip fences + extract first complete
-    // <svg>...</svg> from prose before any rejection path runs. Truncated
-    // output (no closing </svg>) is rejected by validateSVG — we never
-    // fabricate closing tags.
     const salvaged = salvageSVG(text);
     const sanitized = sanitizeSVG(salvaged);
     const validation = validateSVG(sanitized, { mode });
-    if (validation.valid) {
-      return { svg: validation.sanitized ?? sanitized };
-    }
+    if (validation.valid) { return { svg: validation.sanitized ?? sanitized }; }
     return { svg: null, error: validation.error };
   }
-
   private async buildTieredSVGPrompt(svgPrompt: string, options?: SVGGeneratorOptions): Promise<{ systemPrompt: string; userPrompt: string }> {
     await this.llm.resolveEffectiveModel().catch(() => undefined);
     this.tier = detectModelTier(this.llm.getConfig());
     this.promptBuilder = new PromptBuilder(this.llm.getConfig());
-
     const context = await PromptBuilder.loadContext(this.domain, svgPrompt);
     if (context.domainDocs) {
       const budget = options?.contextBudget ?? 8_000;
       context.domainDocs = trimContext(context.domainDocs, Math.floor(budget * 0.3));
     }
-
     const built = this.promptBuilder.build(context);
-    return this.tier === 'tiny'
-      ? { systemPrompt: '', userPrompt: built.combined || built.user }
-      : { systemPrompt: built.system, userPrompt: built.user };
+    return this.tier === 'tiny' ? { systemPrompt: '', userPrompt: built.combined || built.user } : { systemPrompt: built.system, userPrompt: built.user };
   }
-
   protected validateOutput(code: string): { valid: boolean; error?: string } {
     const result = validateSVG(code, { mode: this.currentMode });
     return result.valid ? { valid: true } : { valid: false, error: result.error };
   }
-
   private buildSVGPrompt(prompt: string, options: { mode?: SVGMode } = {}): string {
     const mode = options.mode ?? inferSVGMode(prompt);
     const profile = SVG_MODE_PROFILES[mode];
@@ -112,8 +78,8 @@ export class SVGGenerator extends TierBasedGenerator {
       'Include xmlns="http://www.w3.org/2000/svg" and a valid viewBox.',
       'Do not return markdown fences, prose, HTML wrappers, scripts, event handlers, foreignObject, external images, external fonts, or remote hrefs.',
       'Use self-contained vector geometry only.',
-      'Keep the SVG compact: no comments, no repeated decorative boilerplate, and prefer 6-18 purposeful visible elements.',
-      'Completion is mandatory: finish the entire document and close </svg>. A complete, simpler SVG is far better than an unfinished ornate one — if you are running long, reduce detail (fewer path nodes, fewer elements) rather than truncate. Keep the whole document under ~6000 characters.',
+      'Keep the SVG compact: no repeated decorative boilerplate, and organize rich multi-scale vector craft (macro silhouette, meso ribs/subdivisions, micro accents) inside named <g> layers.',
+      'Completion is mandatory: finish the entire document and close </svg>. If you are running long, trim redundant path nodes rather than truncating the closing tag. Keep the whole document cleanly bounded under ~16000 characters.',
       'End with </svg>.',
       this.transparentBackgroundGuidance(prompt),
       ...profile.promptGuidance,
@@ -125,12 +91,10 @@ export class SVGGenerator extends TierBasedGenerator {
       `User request: ${prompt}`,
     ].filter(Boolean).join('\n');
   }
-
   private isTimeoutError(error: unknown): boolean {
     const message = error instanceof Error ? error.message : String(error);
     return /timed out|timeout|ETIMEDOUT|ECONNRESET/i.test(message);
   }
-
   private emitProviderTimeoutEvent(attemptIndex: number, error: unknown): void {
     try {
       Logger.warn('SVGGenerator', `svg.provider_timeout attempt=${attemptIndex + 1} error="${this.describeError(error)}"`);
@@ -139,7 +103,6 @@ export class SVGGenerator extends TierBasedGenerator {
       // Telemetry must never fail the generation.
     }
   }
-
   private async retrySVGDirect(prompt: string, primaryPrompt: { systemPrompt: string; userPrompt: string }, options?: SVGGeneratorOptions): Promise<{ svg: string | null; error?: string; attempts: number }> {
     const mode = this.currentMode;
     let lastError: string | undefined;
@@ -151,14 +114,8 @@ export class SVGGenerator extends TierBasedGenerator {
         prompt: this.buildEmptyCodeRetryPrompt(prompt, primaryPrompt.userPrompt),
         maxTokens: options?.maxTokens ?? SVG_RETRY_MAX_TOKENS,
       },
-      {
-        systemPrompt: this.buildMinimalRetrySystemPrompt(),
-        prompt: this.buildMinimalRetryPrompt(prompt),
-        maxTokens: SVG_MINIMAL_MAX_TOKENS,
-        isMinimal: true,
-      },
+      { systemPrompt: this.buildMinimalRetrySystemPrompt(prompt), prompt: this.buildMinimalRetryPrompt(prompt), maxTokens: SVG_MINIMAL_MAX_TOKENS, isMinimal: true, },
     ];
-
     for (let attemptIndex = 0; attemptIndex < Math.min(prompts.length, SVG_MAX_ATTEMPTS); attemptIndex += 1) {
       const attempt = prompts[attemptIndex];
       if (attemptIndex > 0) {
@@ -187,31 +144,22 @@ export class SVGGenerator extends TierBasedGenerator {
         const t = (result.text ?? '').trim();
         Logger.error('SVGGenerator', `[svg-diagnose] maxTokens=${attempt.maxTokens} len=${t.length} openSvg=${/<svg\b/i.test(t)} closeSvg=${/<\/svg>\s*$/i.test(t)} err="${candidate.error}" tail=${JSON.stringify(t.slice(-70))}`);
       }
-      // If the provider returned content but it was invalid, don't count it as a
-      // timeout; keep the stricter prompt for the next attempt unless this was
-      // already the minimal fallback.
-      if (attempt.isMinimal) {
-        return { svg: null, error: lastError, attempts: attemptIndex + 1 };
-      }
+      if (attempt.isMinimal) { return { svg: null, error: lastError, attempts: attemptIndex + 1 }; }
     }
-
     const errorPrefix = timeoutCount > 0
       ? `SVG provider timed out ${timeoutCount} time(s). `
       : '';
     return { svg: null, error: `${errorPrefix}${lastError ?? 'provider returned no valid SVG candidate'}`, attempts: SVG_MAX_ATTEMPTS };
   }
-
-  private buildMinimalRetrySystemPrompt(): string {
-    return [
-      'Generate raw SVG only.',
-      'Return exactly one complete <svg>...</svg> document with xmlns and viewBox.',
-      'Use at most 4 simple vector shapes (rect, circle, path).',
-      'No gradients, filters, masks, patterns, text, scripts, or external references.',
-      'End with </svg>.',
-      'Do not include markdown fences or prose.',
-    ].join('\n');
+  private buildMinimalRetrySystemPrompt(prompt: string): string {
+    const mode = this.currentMode;
+    const floor = mode === 'logo' || mode === 'icon' || /\blogo|icon|mark\b/i.test(prompt)
+      ? 'Logo floor: one mark, at most 6 elements, 2 colours, flat fills.'
+      : mode === 'diagram' || /\bdiagram|flowchart|graph\b/i.test(prompt)
+        ? 'Diagram floor: at most 10 nodes plus connectors.'
+        : 'Keep at most 8 simple shapes.';
+    return [ 'Generate raw SVG only.', 'Return exactly one complete <svg>...</svg> document with xmlns and viewBox.', floor, 'No gradients, filters, masks, patterns, text, scripts, or external references.', 'End with </svg>.', 'Do not include markdown fences or prose.', ].join('\n');
   }
-
   private buildMinimalRetryPrompt(prompt: string): string {
     return [
       `User request: ${prompt}`,
@@ -221,31 +169,21 @@ export class SVGGenerator extends TierBasedGenerator {
       'A complete, minimal SVG is far better than an incomplete ornate one.',
     ].join('\n');
   }
-
   private transparentBackgroundGuidance(prompt: string): string {
     return /\btransparent\b|\bno background\b|\bwithout background\b/i.test(prompt)
       ? 'Transparent background requested: do not draw a full-canvas background rect, backdrop, or opaque root-sized shape; keep only foreground logo/vector elements.'
       : '';
   }
-
   private async withAttemptTimeout<T>(
-    parentSignal: AbortSignal | undefined,
-    timeoutMs: number,
-    run: (signal: AbortSignal) => Promise<T>,
+    parentSignal: AbortSignal | undefined, timeoutMs: number, run: (signal: AbortSignal) => Promise<T>,
   ): Promise<T> {
-    if (parentSignal?.aborted) {
-      throw new Error('SVG generation aborted before provider attempt started');
-    }
-
+    if (parentSignal?.aborted) { throw new Error('SVG generation aborted before provider attempt started'); }
     const controller = new AbortController();
     const timeout = setTimeout(() => {
       controller.abort(new Error(`SVG provider attempt timed out after ${timeoutMs}ms`));
     }, timeoutMs);
-    const abortFromParent = () => {
-      controller.abort(parentSignal?.reason ?? new Error('SVG generation aborted'));
-    };
+    const abortFromParent = () => { controller.abort(parentSignal?.reason ?? new Error('SVG generation aborted')); };
     parentSignal?.addEventListener('abort', abortFromParent, { once: true });
-
     try {
       return await run(controller.signal);
     } finally {
@@ -253,11 +191,7 @@ export class SVGGenerator extends TierBasedGenerator {
       parentSignal?.removeEventListener('abort', abortFromParent);
     }
   }
-
-  private describeError(error: unknown): string {
-    return error instanceof Error ? error.message : String(error);
-  }
-
+  private describeError(error: unknown): string { return error instanceof Error ? error.message : String(error); }
   wrapForGallery(code: string): string {
     const svg = sanitizeSVG(code);
     return `<!DOCTYPE html>
@@ -268,10 +202,10 @@ export class SVGGenerator extends TierBasedGenerator {
 <title>SVG Preview</title>
 <style>
 *{box-sizing:border-box}
-html,body{margin:0;min-height:100%;background:#f8fafc}
-body{display:grid;place-items:center;padding:24px}
-.svg-stage{width:min(92vw,960px);height:min(82vh,720px);display:grid;place-items:center;background:white;border:1px solid #cbd5e1;contain: content}
-.svg-stage>svg{max-width:100%;max-height:100%;width:100%;height:100%}
+html,body{margin:0;height:100%;background:#ebe8e2}
+@media (prefers-color-scheme: dark){html,body,.svg-stage{background:#16181d}}
+.svg-stage{width:100%;height:100%;display:block;background:#ebe8e2;contain:content}
+.svg-stage>svg{width:100%;height:100%;display:block}
 </style>
 </head>
 <body>

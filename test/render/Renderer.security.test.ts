@@ -1,28 +1,28 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-interface FakeRequest {
-  url: () => string;
+interface FakeRoute {
+  request: () => { url: () => string };
   continue: ReturnType<typeof vi.fn>;
   abort: ReturnType<typeof vi.fn>;
-  respond: ReturnType<typeof vi.fn>;
+  fulfill: ReturnType<typeof vi.fn>;
 }
 
 const { mockLaunch, mockRequestHandlers, mockPage, mockAccess, mockMkdir } = vi.hoisted(() => {
   const mockLaunch = vi.fn();
-  const mockRequestHandlers: Array<(req: FakeRequest) => void> = [];
+  const mockRequestHandlers: Array<(route: FakeRoute) => void> = [];
   const mockAccess = vi.fn();
   const mockMkdir = vi.fn();
 
   const mockPage = {
-    setRequestInterception: vi.fn().mockResolvedValue(undefined),
-    setViewport: vi.fn().mockResolvedValue(undefined),
+    route: vi.fn(async (_pattern: string, handler: unknown) => {
+      mockRequestHandlers.push(handler as (route: FakeRoute) => void);
+    }),
+    setViewportSize: vi.fn().mockResolvedValue(undefined),
     setContent: vi.fn().mockResolvedValue(undefined),
     waitForSelector: vi.fn().mockResolvedValue(undefined),
     $: vi.fn().mockResolvedValue({ screenshot: vi.fn().mockResolvedValue(undefined) }),
     close: vi.fn().mockResolvedValue(undefined),
-    on: vi.fn((event: string, handler: unknown) => {
-      if (event === 'request') mockRequestHandlers.push(handler as (req: FakeRequest) => void);
-    }),
+    on: vi.fn(),
   };
 
   return { mockLaunch, mockRequestHandlers, mockPage, mockAccess, mockMkdir };
@@ -32,8 +32,8 @@ vi.mock('../../src/utils/browserAssetFallbacks.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../src/utils/browserAssetFallbacks.js')>()),
   resolveChromiumExecutablePath: () => '/opt/chromium',
 }));
-vi.mock('puppeteer', () => ({
-  default: { launch: mockLaunch },
+vi.mock('playwright', () => ({
+  chromium: { launch: mockLaunch },
 }));
 
 vi.mock('fs/promises', () => ({
@@ -56,12 +56,12 @@ vi.mock('../../src/utils/htmlWrapper.js', () => ({
 
 import { Renderer } from '../../src/render/Renderer.js';
 
-function makeRequest(url: string): FakeRequest {
+function makeRequest(url: string): FakeRoute {
   return {
-    url: () => url,
+    request: () => ({ url: () => url }),
     continue: vi.fn().mockResolvedValue(undefined),
     abort: vi.fn().mockResolvedValue(undefined),
-    respond: vi.fn().mockResolvedValue(undefined),
+    fulfill: vi.fn().mockResolvedValue(undefined),
   };
 }
 

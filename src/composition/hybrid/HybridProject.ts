@@ -1,17 +1,3 @@
-/**
- * Hybrid project: the hybrid path's use of the composition organs.
- *
- *  - CompositionEngine + LayerManager hold the layers (one Layer per planned layer);
- *  - registerAllAdapters supplies per-domain validation (a bad layer fails loudly, by name);
- *  - LayerMaskManager writes the CSS mask for every mask layer (generateCSSMask);
- *  - LayerManager.createAnimation + KeyframeAnimation.generateCSS write the beat grid
- *    (one loop per beat at plan.bpm, on the target layer's scale or opacity);
- *  - LayerSequencer.orderDomains gives the planned generation order recorded in the manifest;
- *  - ProjectSerializer exports and validates composition.project.json;
- *  - CompositionAnalyzer cross-checks the planner's domains against the prompt's keywords.
- * LayerSequencer.generateLayers makes the layers before this runs (HybridGeneration.ts).
- * CompositionControlRuntime rehearses the beat recipe at build time (HybridControl.ts); the page runs its embedded twin.
- */
 import type { ControlRecipe } from '../ControlRecipe.js';
 import { buildHybridControlRecipe, validateHybridControlRecipe } from './HybridControl.js';
 import type { CompositionResult, ComposedLayer } from '../CompositionOrchestrator.js';
@@ -23,37 +9,26 @@ import { CompositionAnalyzer, DOMAIN_RENDER_ORDER } from '../CompositionAnalyzer
 import { KeyframeAnimation } from '../KeyframeAnimation.js';
 import type { DomainType, Layer, SinterProject } from '../types.js';
 import type { HybridPlan } from './HybridPlan.js';
-
-/** Domains whose adapter validates the raw layer code (html/ascii adapters judge fragments, not full pages). */
 const ADAPTER_VALIDATED = new Set<string>(['p5', 'three', 'shader', 'hydra', 'tone', 'strudel']);
-
 export class HybridAdapterError extends Error {
   constructor(message: string, readonly layerIndex: number, readonly domain: string) {
     super(message);
     this.name = 'HybridAdapterError';
   }
 }
-
 export interface HybridProjectBuild {
   readonly project: SinterProject;
-  /** CSS for the masks (LayerMaskManager) and the beat grid (KeyframeAnimation), ready to put in a <style>. */
   readonly css: string;
-  /** layer index -> class names to add to its iframe. */
   readonly classes: ReadonlyMap<number, readonly string[]>;
-  /** layer index -> mask data URI the stage binds to --mask-source on the target. */
   readonly sequencerOrder: readonly string[];
   readonly analyzer: { readonly keywordDomains: readonly string[]; readonly agreeing: readonly string[]; readonly renderOrder: readonly string[] };
-  /** Control recipe for the beat signals (undefined when the plan has none); the page runs it. */
   readonly control?: ControlRecipe;
   readonly masks: ReadonlyArray<{ readonly source: number; readonly target: number; readonly cssRule: string }>;
   readonly animations: ReadonlyArray<{ readonly layer: number; readonly param: string; readonly className: string }>;
 }
-
 export function layerId(index: number): string { return `layer-${index}`; }
-
 export function buildHybridProject(
-  plan: HybridPlan, result: CompositionResult, prompt: string,
-  maskUri: (index: number) => string,
+  plan: HybridPlan, result: CompositionResult, prompt: string, maskUri: (index: number) => string,
 ): HybridProjectBuild {
   const engine = new CompositionEngine();
   registerAllAdapters(engine);
@@ -68,10 +43,7 @@ export function buildHybridProject(
         position: { x: 0, y: 0 }, scale: 1, role: planned.role === 'mask' || planned.role === 'background' || planned.role === 'overlay' ? planned.role : 'standalone',
         transparentBackground: planned.role !== 'background',
       },
-      metadata: {
-        prompt: planned.prompt, model: 'hybrid-plan', generatedAt: new Date().toISOString(),
-        validation: { passed: true },
-      } as Layer['metadata'],
+      metadata: { prompt: planned.prompt, model: 'hybrid-plan', generatedAt: new Date().toISOString(), validation: { passed: true }, } as Layer['metadata'],
       enabled: true, locked: false,
     };
     if (ADAPTER_VALIDATED.has(planned.domain)) {
@@ -84,7 +56,6 @@ export function buildHybridProject(
     }
     engine.addLayer(layer);
   });
-
   const cssParts: string[] = [];
   const classes = new Map<number, string[]>();
   const masks: Array<{ source: number; target: number; cssRule: string }> = [];
@@ -97,7 +68,6 @@ export function buildHybridProject(
     cssParts.push(rule);
     masks.push({ source: index, target: planned.maskTarget, cssRule: rule });
   });
-
   const layerManager = engine.getLayerManager();
   const keyframes = new KeyframeAnimation();
   if (plan.bpm) {
@@ -117,26 +87,19 @@ export function buildHybridProject(
       animations.push({ layer: signal.to, param: signal.param, className });
     }
   }
-
   const rawControl = buildHybridControlRecipe(plan);
   const control = rawControl ? validateHybridControlRecipe(rawControl) : undefined;
-
   const sequencer = new LayerSequencer();
   const sequencerOrder = sequencer.orderDomains(plan.layers.map((l) => l.domain as DomainType));
   const keywordDomains = [...new Set(new CompositionAnalyzer({ useLLM: false }).analyzeWithKeywords(prompt).map((r) => r.domain as string))];
   const planned = new Set(plan.layers.map((l) => l.domain as string));
-
   const project = new ProjectSerializer().exportProject(engine, { animations: engine.getAnimations() });
   project.composition.metadata.name = plan.title;
   const valid = new ProjectSerializer().validateProject(project);
   if (!valid.valid) throw new Error(`hybrid project failed validation: ${(valid.errors ?? []).join(', ')}`);
-
   return {
     project, css: cssParts.join('\n'), classes, sequencerOrder, masks, animations,
     ...(control ? { control } : {}),
-    analyzer: {
-      keywordDomains, agreeing: keywordDomains.filter((d) => planned.has(d)),
-      renderOrder: DOMAIN_RENDER_ORDER.filter((d) => planned.has(d as string)),
-    },
+    analyzer: { keywordDomains, agreeing: keywordDomains.filter((d) => planned.has(d)), renderOrder: DOMAIN_RENDER_ORDER.filter((d) => planned.has(d as string)), },
   };
 }

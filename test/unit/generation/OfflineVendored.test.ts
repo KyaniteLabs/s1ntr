@@ -169,7 +169,8 @@ describe("vendored capability libraries (#1000 integration)", () => {
 		const holo = csp(HTMLWrapper.wrap(three.code, { domain: "three", libraries: ["three-webgpu", "holospot"] }));
 		expect(holo).toMatch(/connect-src 'self'/);
 		expect(holo).not.toMatch(/connect-src[^;]*'none'/);
-		expect(holo).toMatch(/worker-src blob: 'self'/);
+		expect(holo).toMatch(/worker-src[^;]*\bblob:/);
+		expect(holo).toMatch(/worker-src[^;]*'self'/);
 		const plain = csp(HTMLWrapper.wrap(three.code, { domain: "three", libraries: ["perfect-freehand"] }));
 		expect(plain).toMatch(/connect-src 'none'/);
 		expect(plain).not.toMatch(/worker-src/);

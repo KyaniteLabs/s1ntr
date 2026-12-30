@@ -1,8 +1,6 @@
-/** `sinter learn-from-existing-art`: parse flags, run the digest, print the per-organ report. */
 import os from 'node:os';
 import path from 'node:path';
 import { runDigest, type DigestOptions, type DigestReport } from '../learning/ExistingArtDigest.js';
-
 export const LEARN_FROM_EXISTING_ART_USAGE = `Usage: sinter learn-from-existing-art --root <runs-dir> [--root ...] [--dry-run] [--with-model-calls] [options]
   Inventories finished pieces and replays verified Create evidence, oldest first.
   --root <dir>            run folders to read (read-only); repeatable
@@ -18,10 +16,9 @@ export const LEARN_FROM_EXISTING_ART_USAGE = `Usage: sinter learn-from-existing-
   --limit <n>             first n pieces by date
   --dry-run               write nothing; print per-organ counts
   --json                  print the report as JSON`;
-
 export function parseDigestArgs(argv: readonly string[], cwd = process.cwd(), env = process.env): { opts: DigestOptions; json: boolean } {
   const roots: string[] = []; const v: Record<string, string> = {}; const flag = new Set<string>();
-  const withValue = new Set(['--root', '--project-root', '--home', '--learning-dir', '--likes', '--wall', '--crosswalk', '--state-root', '--holdout-prompts', '--holdout-files', '--freeze-holdout-percent', '--limit']);
+  const withValue = new Set(['--root', '--project-root', '--home', '--learning-dir', '--likes', '--wall', '--state-root', '--holdout-prompts', '--holdout-files', '--freeze-holdout-percent', '--limit']);
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (withValue.has(a)) { const val = argv[++i]; if (val === undefined) throw new Error(`${a} needs a value`); if (a === '--root') roots.push(path.resolve(cwd, val)); else v[a] = val; }
@@ -39,7 +36,6 @@ export function parseDigestArgs(argv: readonly string[], cwd = process.cwd(), en
     dryRun: flag.has('--dry-run'), withModelCalls: flag.has('--with-model-calls'), skipPython: flag.has('--skip-python'), limit: num('--limit') || undefined,
     log: (l: string) => console.error(l) } };
 }
-
 export function formatDigestReport(r: DigestReport): string {
   const out: string[] = [`${r.dryRun ? 'DRY RUN (nothing written)' : 'DIGEST'} ${r.runId}: ${r.pieces} pieces (${r.duplicatesDropped} duplicates dropped), ${r.dateRange.first || '?'} .. ${r.dateRange.last || '?'}`];
   for (const s of r.roots) out.push(`  root ${s.root}: pieces=${s.pieces} code=${s.withCode} render=${s.withRender} score=${s.withScore} accepted=${s.accepted} liked=${s.liked} disliked=${s.disliked} held=${s.held}`);
@@ -49,7 +45,6 @@ export function formatDigestReport(r: DigestReport): string {
   for (const n of r.notes) out.push(`  note: ${n}`);
   return out.join('\n');
 }
-
 export async function runLearnFromExistingArt(argv: readonly string[]): Promise<number> {
   if (argv.includes('--help') || argv.includes('-h') || argv.length === 0) { console.log(LEARN_FROM_EXISTING_ART_USAGE); return argv.length === 0 ? 1 : 0; }
   let parsed; try { parsed = parseDigestArgs(argv); } catch (e) { console.error(`${(e as Error).message}\n${LEARN_FROM_EXISTING_ART_USAGE}`); return 1; }

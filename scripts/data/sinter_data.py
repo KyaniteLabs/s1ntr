@@ -27,7 +27,6 @@ Subcommands:
   selftest   golden vector + unit checks
 """
 import json, os, sys, hashlib, glob, shutil, tarfile, subprocess, datetime, argparse
-
 ROOT = os.getcwd()
 RAW_TREND = os.path.join(ROOT, '.omx/atelier/lessons/trend.jsonl')
 SCORECARDS = os.path.join(ROOT, '.omx/atelier/scorecards')
@@ -39,12 +38,8 @@ ALLOWED_DOMAINS = ('p5', 'glsl', 'hydra', 'three', 'strudel', 'tone', 'dataviz',
 FORBIDDEN_DOMAINS = ('', 'auto', 'audio', 'other', 'none', '?')
 SORTED_WHITELIST = ('artifact', 'axes', 'level', 'model', 'prompt')
 DETECTOR_VERSION = 'domain-detector/2.0.0'
-
-
 def now_iso():
     return datetime.datetime.now(datetime.timezone.utc).strftime('%Y%m%dT%H%M%SZ')
-
-
 def read_jsonl(path):
     out = []
     try:
@@ -59,71 +54,45 @@ def read_jsonl(path):
     except OSError:
         pass
     return out
-
-
 def canonical_json(row):
     subset = {k: row[k] for k in SORTED_WHITELIST if k in row and row[k] not in (None, '')}
     return json.dumps(subset, sort_keys=True, separators=(',', ':'), ensure_ascii=False)
-
-
 def legacy_event_id(row):
     return hashlib.sha256(('sinter-legacy-score-v1\0' + canonical_json(row)).encode()).hexdigest()
-
-
-# --- domain detector v2: runtime evidence from artifact source (DQ-5) -------
 def detect_domain(source):
-    # CLASSIFIER v2.1 (CEO law 2026-08-31: no unknown/unclassified allowed —
-    # widened precedence-ordered patterns; order matters: audio before generic
-    # JS, glsl before web-gl frameworks, specific before general).
     s = (source or '').lower()
     if not s.strip():
-        return 'p5'  # empty source never occurs for scored artifacts; safe floor
-    # strudel: mininotation lives in strings + samples/sound scheduling
+        return 'p5'
     if ('strudel' in s or 'mininotation' in s or 'samples[' in s
             or s.count('$:') >= 1 or s.count('note(') >= 1 or s.count('s("') >= 1):
         return 'strudel'
-    # tone.js
     if 'tone.' in s or 'tonejs' in s or 'new tone' in s or 'synth(' in s:
         return 'tone'
-    # glsl: shader sources (uniforms, main() on gl_ builtins)
     if ('gl_fragcolor' in s or 'gl_position' in s or 'glsl' in s
             or ('void main' in s and ('precision' in s or 'uniform ' in s or 'vec2' in s or 'vec3' in s))):
         return 'glsl'
-    # three.js
     if 'three' in s or 'perspectivecamera' in s or 'webglrenderer' in s or 'scene(' in s and 'mesh' in s:
         return 'three'
-    # hydra: synth function chains
     if ('hydra' in s or 'osc(' in s or '.out0' in s or 's0.init' in s
             or 'voronoi(' in s or 'noise(' in s and '.out(' in s or 'render(' in s and 'solid(' in s):
         return 'hydra'
-    # kinetic: CSS-driven motion typography
     if '@keyframes' in s or 'animation:' in s or 'font-family' in s and 'transform:' in s:
         return 'kinetic'
-    # svg compositions
     if '<svg' in s or '<path' in s or 'viewbox' in s:
         return 'svg'
-    # hyperframes
     if 'hyperframes' in s or 'frame(' in s and 'layer' in s:
         return 'hyperframes'
-    # ascii art: dense character grids
     if 'ascii' in s or (s.count('\\n') > 20 and any(c in s for c in '#@%*+=~-:') and 'function' not in s):
         return 'ascii'
-    # dataviz
     if 'dataviz' in s or 'chart' in s or 'fibonacci' in s or 'waveform' in s:
         return 'dataviz'
-    # textgen: prose without visual runtime
     if 'textgen' in s or ('function' not in s and '<svg' not in s and len(s.split()) > 40 and 'canvas' not in s):
         return 'textgen'
-    # html compositions
     if '<!doctype html' in s or '<div' in s and 'canvas' not in s:
         return 'html'
-    # custom (formerly meta): self-referential system art
     if 'meta' in s and ('trend' in s or 'score' in s or 'fleet' in s):
         return 'custom'
-    # p5: the browser-canvas default floor (never 'unknown' — CEO law)
     return 'p5'
-
-
 def artifact_source(art_id):
     for name in ('source.txt',):
         p = os.path.join(ARTIFACTS, art_id, name)
@@ -133,8 +102,6 @@ def artifact_source(art_id):
             except OSError:
                 pass
     return None
-
-
 def canon_domain_of(row):
     d = (row.get('domain') or '').strip().lower()
     if d in ALLOWED_DOMAINS and d not in FORBIDDEN_DOMAINS:
@@ -152,8 +119,6 @@ def canon_domain_of(row):
         if det != 'unknown':
             return det
     return 'unknown'
-
-
 def load_known_domains():
     """artifact -> evidence domain, computed once per run from local sources."""
     cache = {}
@@ -167,9 +132,6 @@ def load_known_domains():
             if det != 'unknown':
                 cache[art] = det
     return cache
-
-
-# --- subcommands -------------------------------------------------------------
 def cmd_snapshot(args):
     run_dir = os.path.join(DATA, 'raw-snapshots', now_iso())
     os.makedirs(run_dir, exist_ok=True)
@@ -187,8 +149,6 @@ def cmd_snapshot(args):
         m.write(hashlib.sha256(open(out, 'rb').read()).hexdigest() + '  ' + os.path.basename(out) + '\n')
     print('[snapshot]', out)
     return 0
-
-
 def cmd_migrate(args):
     os.makedirs(os.path.join(CANON, 'trend'), exist_ok=True)
     os.makedirs(os.path.join(CANON, 'audit'), exist_ok=True)
@@ -238,14 +198,11 @@ def cmd_migrate(args):
     with open(os.path.join(CANON, 'audit', 'trend-occurrences.json'), 'w') as f:
         json.dump(occurrences, f)
     dupes = len(raw) - bad - len(events)
-    # RECONCILIATION (Critic amendment 2): unique + dropped-dupes == input rows
     assert len(events) + dupes + bad == len(raw), 'reconciliation failed'
     print(f'[migrate] {len(raw)} raw rows -> {len(events)} unique events '
           f'({dupes} replication duplicates collapsed, {bad} unparseable); '
           f'domains resolved from artifact evidence: {len(domain_cache)} artifacts')
     return 0
-
-
 def cmd_domains(args):
     """Patch ONLY rows this tool synthesized with placeholder unknown (backfill
     marker present) — raw loop-written rows are never modified."""
@@ -275,8 +232,6 @@ def cmd_domains(args):
                 r['detector_version'] = DETECTOR_VERSION
                 patched += 1
             else:
-                # ERA FLOOR (CEO law: no unknown): no surviving evidence anywhere —
-                # label the pre-domain-era transport with an explicit marker.
                 r['domain'] = 'p5'
                 r['domain_evidence'] = 'era_floor_no_trace'
                 patched += 1
@@ -288,8 +243,6 @@ def cmd_domains(args):
     print(f'[domains] patched {patched} backfilled rows with evidence domains '
           f'({len(domain_cache)} artifacts sniffed)')
     return 0
-
-
 def cmd_plates(args):
     """Composite domains for LAYERED pieces (CEO 2026-08-31: leave space for
     layered combinations). Plates carry concatenated strings ('threexglsl')
@@ -317,8 +270,6 @@ def cmd_plates(args):
     json.dump(plates, open(tmp, 'w'))
     os.replace(tmp, pp)
     print(f'[plates] {len(plates)} plates now carry domains[] + primary')
-
-
 def cmd_beads(args):
     """Classify bead domains from artifact evidence (CEO law: no unknown
     anywhere in the data — beads feed the dashboard's canon chain)."""
@@ -334,13 +285,12 @@ def cmd_beads(args):
         patched = 0
         for b in beads:
             d = (b.get('domain') or '').strip().lower()
-            # CEO law 2026-08-31: 'unknown' is NOT acceptable on beads either
             if d in ALLOWED_DOMAINS and d not in FORBIDDEN_DOMAINS and d != 'unknown':
                 continue
             art = str(b.get('id') or b.get('artifact') or '').split('/')[-1]
             nd = domain_cache.get(art)
             if not nd and d == 'audio':
-                nd = 'strudel'  # pre-split era audio = strudel-dominant transport; marker below
+                nd = 'strudel'
             b['domain'] = nd or 'p5'
             if not nd:
                 b['domain_evidence'] = 'era_floor_no_trace'
@@ -349,8 +299,6 @@ def cmd_beads(args):
         json.dump(beads, open(tmp, 'w'))
         os.replace(tmp, bp)
         print(f'[beads] patched {patched} of {len(beads)} beads')
-
-
 def cmd_rebuild(args):
     events = read_jsonl(os.path.join(CANON, 'trend', 'events.jsonl'))
     if not events:
@@ -379,8 +327,6 @@ def cmd_rebuild(args):
     os.replace(tmp, out)
     print('[rebuild] best-per-domain v2 from', len(events), 'events, digest', digest[:12])
     return 0
-
-
 def cmd_verify(args):
     events = read_jsonl(os.path.join(CANON, 'trend', 'events.jsonl'))
     fails = []
@@ -393,7 +339,6 @@ def cmd_verify(args):
     tracked = subprocess.run(['git', 'ls-files', '.omx/**'], capture_output=True, text=True, cwd=ROOT).stdout.split()
     if tracked:
         fails.append(f'E3 {len(tracked)} .omx files still git-tracked')
-    # E5 lifecycle with grace window (Critic amendment 4)
     grace_cutoff = datetime.datetime.now(datetime.timezone.utc).timestamp() - args.grace_hours * 3600
     orphans = []
     known = set(e['artifact_id'] for e in events if e)
@@ -418,8 +363,6 @@ def cmd_verify(args):
     if not fails:
         print(f'[verify] all invariants green ({len(events)} events)')
     return 1 if fails else 0
-
-
 def cmd_retention(args):
     plan = os.path.join(DATA, 'derived', 'retention-plan.jsonl')
     os.makedirs(os.path.dirname(plan), exist_ok=True)
@@ -437,33 +380,24 @@ def cmd_retention(args):
                 n += 1
     print(f'[retention] DRY-RUN plan: {n} candidates -> {plan} (nothing deleted)')
     return 0
-
-
 def cmd_selftest(args):
     row = {'artifact': '/x/abc', 'axes': 'D=1.00 A=1.00 R=1.00 R=1.00', 'level': 'below-S',
            'model': 'm', 'prompt': 'p', 'host': 'h', 'domain': 'audio'}
     eid = legacy_event_id(row)
-    row2 = dict(row, domain='strudel', host='other')  # derived fields must not change id
+    row2 = dict(row, domain='strudel', host='other')
     assert eid == legacy_event_id(row2), 'derived fields leaked into event id'
     assert detect_domain('const s = stack("bd"); // strudel') == 'strudel'
     assert detect_domain('gl_FragColor = vec4(1.0);') == 'glsl'
     assert detect_domain('function setup() { createCanvas(400,400); }') == 'p5'
     # license precedence (kino envelope v0.1): domain runtime base + scan
-    # can only RAISE; most-restrictive-wins
     assert license_of("import * as THREE from 'three';", domain='p5') == 'LGPL-2.1'
     assert license_of('const h = await synth({width:640});', domain='p5') == 'AGPL-3.0'
     assert license_of('plain canvas, no libs', domain='strudel') == 'AGPL-3.0'
     assert license_of('plain canvas, no libs', domain='kinetic') == 'house'
     print('[selftest] golden vector:', eid[:16], '— derived-field exclusion + detector + license OK')
     return 0
-
-
 # lib -> license (deterministic: same source, same license forever).
-# Precedence: most-restrictive-wins (AGPL dominates LGPL dominates MIT/ISC).
-# The runtime lib is guaranteed by the domain validators (the harness embeds
-# it — generated code often never names it), so the DOMAIN implies a base
 # license; the source scan can only RAISE restrictiveness when a piece
-# pulls in a cross-domain lib (e.g. a p5 piece loading hydra-synth).
 _DOMAIN_RUNTIME_LICENSE = {
     'strudel': 'AGPL-3.0', 'hydra': 'AGPL-3.0',
     'p5': 'LGPL-2.1',
@@ -476,23 +410,19 @@ _LIB_MARKERS = [
     ('ISC', ('d3.',)),
 ]
 _LICENSE_ORDER = {'house': 0, 'ISC': 1, 'MIT': 1, 'LGPL-2.1': 2, 'AGPL-3.0': 3}
-
-
 def license_of(source_text, domain=None):
     """Per-artifact license (kino envelope v0.1): domain runtime license as
     base, source scan can only raise restrictiveness. Deterministic."""
     import re as _re
     current = _DOMAIN_RUNTIME_LICENSE.get((domain or '').lower(), 'house')
     low = (source_text or '').lower()
-    for license_id, markers in _LIB_MARKERS:  # most-restrictive first
+    for license_id, markers in _LIB_MARKERS:
         if _LICENSE_ORDER.get(license_id, 0) <= _LICENSE_ORDER.get(current, 0):
-            continue  # cannot raise — skip
+            continue
         for marker in markers:
             if _re.search(r'(?<![a-z0-9_])' + _re.escape(marker) + r'(?![a-z0-9_])', low) if marker[-1] != '.' else marker in low:
                 return license_id
     return current
-
-
 def cmd_licenses(args):
     """Per-artifact license map for the winners manifest (kino pulls; we never
     push). Domain runtime license + deterministic source scan per scored
@@ -536,8 +466,6 @@ def cmd_licenses(args):
            'artifacts': sorted(seen.values(), key=lambda x: x['artifact'])}
     print(json.dumps(out, indent=1))
     return 0
-
-
 def main():
     p = argparse.ArgumentParser(prog='sinter_data')
     sub = p.add_subparsers(dest='cmd', required=True)
@@ -549,7 +477,5 @@ def main():
     return {'snapshot': cmd_snapshot, 'migrate': cmd_migrate, 'domains': cmd_domains, 'beads': cmd_beads, 'plates': cmd_plates,
             'rebuild': cmd_rebuild, 'verify': cmd_verify, 'retention': cmd_retention,
             'selftest': cmd_selftest, 'licenses': cmd_licenses}[args.cmd](args)
-
-
 if __name__ == '__main__':
     sys.exit(main())

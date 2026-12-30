@@ -46,24 +46,40 @@ describe('governed CLI generation', () => {
       expect(await loadPieceExemplars('svg', project)).toEqual([]);
     } finally { rmSync(project, { recursive: true, force: true }); }
   });
-  it('fails incompatible legacy flags closed', () => {
+  it('fails incompatible legacy flags closed while allowing --max-iterations 1..5 and --learn', () => {
     expect(() => assertGovernedCliCompatibility({ useSwarm: true }))
       .toThrow('GOVERNED_GENERATE_FLAGS_UNSUPPORTED:--use-swarm');
     expect(() => assertGovernedCliCompatibility({ stages: 'generate' }))
       .toThrow('GOVERNED_GENERATE_FLAGS_UNSUPPORTED:--stages');
+    expect(() => assertGovernedCliCompatibility({ explicitMaxIterations: 0 }))
+      .toThrow('GOVERNED_GENERATE_FLAGS_UNSUPPORTED:--max-iterations must be an integer between 1 and 5');
+    expect(() => assertGovernedCliCompatibility({ explicitMaxIterations: 6 }))
+      .toThrow('GOVERNED_GENERATE_FLAGS_UNSUPPORTED:--max-iterations must be an integer between 1 and 5');
+    expect(() => assertGovernedCliCompatibility({ explicitMaxIterations: 1.5 }))
+      .toThrow('GOVERNED_GENERATE_FLAGS_UNSUPPORTED:--max-iterations must be an integer between 1 and 5');
     expect(() => assertGovernedCliCompatibility({ explicitMaxIterations: 1 }))
+      .not.toThrow();
+    expect(() => assertGovernedCliCompatibility({ explicitMaxIterations: 5 }))
+      .not.toThrow();
+    expect(() => assertGovernedCliCompatibility({ learn: true }))
       .not.toThrow();
   });
 
   it('help never advertises a flag that governed generate rejects as usable with it', () => {
-    const help = readFileSync(path.resolve(__dirname, '../../../bin/sinter'), 'utf8');
+    const help = [
+      readFileSync(path.resolve(__dirname, '../../../bin/sinter'), 'utf8'),
+      readFileSync(path.resolve(__dirname, '../../../bin/lib/helpText.mjs'), 'utf8'),
+    ].join('\n');
     const line = (flag: string) => help.split('\n').find((l) => l.includes(`'  ${flag} `) || l.includes(`'  ${flag},`)) ?? '';
-    expect(line('--max-iterations')).toContain('generate accepts only 1');
-    // --voice-file is wired into generate (src/audio/VoiceBrief.ts); help must not call it unsupported.
+    expect(line('--max-iterations')).toContain('generate accepts 1-5');
+    // --voice-file and --learn are wired into generate; help must not call them unsupported.
     expect(line('--voice-file')).not.toContain('[not with generate]');
-    for (const flag of ['--stages', '--use-swarm', '--learn', '--intuition', '--aesthetic', '--aesthetic-config', '--voice', '--model']) {
-      expect([flag, line(flag).includes('[not with generate]')]).toEqual([flag, true]);
+    expect(line('--learn')).not.toContain('[not with generate]');
+    // Dead rejected flags were removed from help completely; --model remains for --configure only.
+    for (const flag of ['--stages', '--use-swarm', '--intuition', '--aesthetic', '--aesthetic-config', '--voice']) {
+      expect([flag, line(flag)]).toEqual([flag, '']);
     }
+    expect(line('--model')).toContain('[not with generate]');
   });
 
   it.each([false, true])('submits Create with worker-scoped state=%s and returns artifact paths', async workerScoped => {
@@ -329,6 +345,193 @@ describe('governed CLI generation', () => {
     const generated = await runProductionCliGenerate({ prompt: 'a scene', domain: 'blender',
       outputRoot: root, blenderReadiness: () => undefined }, factory);
     expect(generated.previewPath).toBeUndefined();
+  });
+
+  it('--max-iterations 2 runs a governed revision pass when iteration 1 scores low and keeps the better candidate (#1909)', async () => {
+    const out = mkdtempSync(path.join(tmpdir(), 'liminal-revise-pass-'));
+    try {
+      const writeArtifact = (operationId: string, source: string) => {
+        const dir = path.join(out, 'artifacts', createHash('sha256').update(operationId).digest('hex'));
+        mkdirSync(dir, { recursive: true });
+        writeFileSync(path.join(dir, 'source.txt'), source);
+      };
+      const createCommand = vi.fn((args: Record<string, unknown>) => ({ idempotencyKey: 'iter-1', ...args }) as never);
+      const reviseCommand = vi.fn((args: Record<string, unknown>) => ({ idempotencyKey: 'iter-2', ...args }) as never);
+      const submitCreate = vi.fn(async (_surface: string, cmd: { idempotencyKey: string }) => {
+        if (cmd.idempotencyKey === 'iter-1') {
+          writeArtifact('operation:iter-1', 'osc(4).color(0.3, 0.35, 0.3).out(o0); render(o0);');
+          return {
+            kind: 'create' as const,
+            result: {
+              operationId: 'operation:iter-1',
+              attempts: { consumed: 2, maximum: 2 },
+              evidence: { status: 'rendered', runtimeErrors: [] },
+              evaluation: {
+                score: 0.54,
+                admissionEligible: true,
+                degraded: false,
+                identityValid: true,
+                reasoning: 'Muddy olive midtones and underexposed dark frame.',
+                rejectionReasons: ['low-exposure'],
+              },
+            },
+          };
+        }
+        writeArtifact('operation:iter-2', 'solid(0.05, 0.08, 0.16).layer(osc(8, 0.05, 1.2).color(0.95, 0.45, 0.15).mask(shape(4, 0.5))).contrast(1.5).out(o0); render(o0);');
+        return {
+          kind: 'create' as const,
+          result: {
+            operationId: 'operation:iter-2',
+            attempts: { consumed: 2, maximum: 2 },
+            evidence: { status: 'rendered', runtimeErrors: [] },
+            evaluation: {
+              score: 0.84,
+              admissionEligible: true,
+              degraded: false,
+              identityValid: true,
+              reasoning: 'Crisp exposure and clean amber-indigo separation.',
+              rejectionReasons: [],
+            },
+          },
+        };
+      });
+      const factory = vi.fn(async () => ({
+        root: out,
+        createCommand,
+        reviseCommand,
+        port: { submitCreate },
+        close: vi.fn(async () => undefined),
+      }) as never);
+
+      const generated = await runProductionCliGenerate({
+        prompt: 'warm lantern prism',
+        domain: 'hydra',
+        outputRoot: out,
+        maxIterations: 2,
+      }, factory);
+
+      expect(createCommand).toHaveBeenCalledTimes(1);
+      expect(reviseCommand).toHaveBeenCalledTimes(1);
+      expect(reviseCommand).toHaveBeenCalledWith(expect.objectContaining({
+        iteration: 2,
+        maxIterations: 2,
+        priorScore: 0.54,
+        reasoning: 'Muddy olive midtones and underexposed dark frame.',
+      }));
+      expect(submitCreate).toHaveBeenCalledTimes(2);
+      expect(generated.result.operationId).toBe('operation:iter-2');
+      expect(generated.revisionSummary).toMatchObject({
+        maxIterations: 2,
+        iterationsRun: 2,
+        selectedIteration: 2,
+        stoppedReason: 'target-met',
+        totalAttemptsConsumed: 4,
+      });
+    } finally {
+      rmSync(out, { recursive: true, force: true });
+    }
+  });
+
+  it('--max-iterations 2 stops early after iteration 1 when quality and render gates already pass cleanly (#1909)', async () => {
+    const out = mkdtempSync(path.join(tmpdir(), 'liminal-revise-early-'));
+    try {
+      const opId = 'operation:clean-1';
+      const dir = path.join(out, 'artifacts', createHash('sha256').update(opId).digest('hex'));
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(path.join(dir, 'source.txt'), 'function setup(){ createCanvas(800, 800); } function draw(){ background(245); }');
+
+      const createCommand = vi.fn(() => ({ idempotencyKey: 'clean-1' }) as never);
+      const reviseCommand = vi.fn();
+      const submitCreate = vi.fn(async () => ({
+        kind: 'create' as const,
+        result: {
+          operationId: opId,
+          attempts: { consumed: 2, maximum: 2 },
+          evidence: { status: 'rendered', runtimeErrors: [] },
+          evaluation: {
+            score: 0.86,
+            admissionEligible: true,
+            degraded: false,
+            identityValid: true,
+            reasoning: 'Balanced exposure, crisp contrast, subject fully in frame.',
+            rejectionReasons: [],
+          },
+        },
+      }));
+      const factory = vi.fn(async () => ({
+        root: out,
+        createCommand,
+        reviseCommand,
+        port: { submitCreate },
+        close: vi.fn(async () => undefined),
+      }) as never);
+
+      const generated = await runProductionCliGenerate({
+        prompt: 'clean architectural ink study',
+        domain: 'p5',
+        outputRoot: out,
+        maxIterations: 2,
+      }, factory);
+
+      expect(createCommand).toHaveBeenCalledTimes(1);
+      expect(reviseCommand).toHaveBeenCalledTimes(0);
+      expect(submitCreate).toHaveBeenCalledTimes(1);
+      expect(generated.result.operationId).toBe(opId);
+      expect(generated.revisionSummary).toMatchObject({
+        maxIterations: 2,
+        iterationsRun: 1,
+        selectedIteration: 1,
+        stoppedReason: 'target-met',
+      });
+    } finally {
+      rmSync(out, { recursive: true, force: true });
+    }
+  });
+
+  it('--learn compiles domain teaching lessons through GovernedCreativeTeachingCompiler and passes teaching to createCommand (#1779)', async () => {
+    const out = mkdtempSync(path.join(tmpdir(), 'liminal-learn-teach-'));
+    try {
+      writeFileSync(
+        path.join(out, 'teaching-lessons.json'),
+        JSON.stringify({
+          hydra: {
+            principles: ['Separate Hydra hues with .mask() and .layer() to avoid olive mud camo.'],
+            promptContracts: ['Maintain crisp exposure with deep anchors and bright highlights.'],
+            vocabulary: ['hydra', 'anti-mud', 'exposure'],
+          },
+        }),
+      );
+      const createCommand = vi.fn((args: Record<string, unknown>) => ({ idempotencyKey: 'learn-1', ...args }) as never);
+      const submitCreate = vi.fn(async () => ({
+        kind: 'create' as const,
+        result: { operationId: 'operation:learn-1' },
+      }));
+      const factory = vi.fn(async () => ({
+        root: out,
+        createCommand,
+        port: { submitCreate },
+        close: vi.fn(async () => undefined),
+      }) as never);
+
+      const generated = await runProductionCliGenerate({
+        prompt: 'prismatic reef wave',
+        domain: 'hydra',
+        outputRoot: out,
+        maxTransportAttempts: 2,
+        learn: true,
+      }, factory);
+
+      expect(createCommand).toHaveBeenCalledTimes(1);
+      const callArg = createCommand.mock.calls[0]?.[0] as {
+        teaching?: { targetScope?: string; doctrineDigest?: string };
+      };
+      expect(callArg.teaching?.targetScope).toBe('visual');
+      expect(callArg.teaching?.doctrineDigest).toMatch(/^[a-f0-9]{64}$/);
+      expect(generated.teachingReceipt?.doctrine?.doctrineDigest).toBe(callArg.teaching?.doctrineDigest);
+      expect(generated.teachingReceipt?.compilationDigest).toMatch(/^[a-f0-9]{64}$/);
+    } finally {
+      rmSync(out, { recursive: true, force: true });
+    }
   });
 });
 

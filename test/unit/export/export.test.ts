@@ -10,7 +10,7 @@ describe('VideoExporter', () => {
     it('builds mp4 conversion args with h264', () => {
       const exporter = new VideoExporter();
       const args = exporter.buildConvertArgs('input.mov', 'output.mp4', 'mp4');
-      expect(args).toEqual(['-i', 'input.mov', '-y', '-c:v', 'libx264', '-crf', '23', '-preset', 'medium', 'output.mp4']);
+      expect(args).toEqual(['-i', 'input.mov', '-y', '-c:v', 'libx264', '-crf', '23', '-preset', 'medium', '-pix_fmt', 'yuv420p', 'output.mp4']);
     });
 
     it('builds webm conversion args with vp9', () => {

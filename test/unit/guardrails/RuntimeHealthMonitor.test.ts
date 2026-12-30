@@ -2,7 +2,7 @@ import { createContext, runInContext } from 'node:vm';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 const { mockLaunch } = vi.hoisted(() => ({ mockLaunch: vi.fn() }));
-vi.mock('puppeteer', () => ({ default: { launch: (...args: unknown[]) => mockLaunch(...args) } }));
+vi.mock('playwright', () => ({ chromium: { launch: (...args: unknown[]) => mockLaunch(...args) } }));
 vi.mock('../../../src/security/SandboxConfig.js', () => ({ getChromeArgs: () => [] }));
 const mockResolve = vi.hoisted(() => vi.fn(() => '/opt/chromium' as string | null));
 vi.mock('../../../src/utils/browserAssetFallbacks.js', async (importOriginal) => ({
@@ -43,7 +43,14 @@ function setContentPage(globals: Record<string, unknown> = {}, events: PageEvent
     setContent: vi.fn(async () => { for (const [event, value] of events) handlers[event]?.(value); }),
     // No <canvas>: a sketch that throws before createCanvas never makes one.
     waitForSelector: vi.fn().mockRejectedValue(new Error('Waiting for selector `canvas` failed')),
-    metrics: vi.fn().mockResolvedValue({ JSHeapUsedSize: 8 * 1024 * 1024 }),
+    context: () => ({
+      newCDPSession: async () => ({
+        send: async (method: string) => (method === 'Performance.getMetrics'
+          ? { metrics: [{ name: 'JSHeapUsedSize', value: 8 * 1024 * 1024 }] }
+          : {}),
+        detach: async () => undefined,
+      }),
+    }),
     evaluate: vi.fn(async (script: string | (() => unknown)) =>
       typeof script === 'string' ? runInContext(script, win) : script()),
   };

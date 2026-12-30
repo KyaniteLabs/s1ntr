@@ -1,16 +1,9 @@
 import { SinterError } from './base.js';
-
-/**
- * Error for export operation failures.
- * Used when HTML, JS, ZIP, or video export fails.
- */
 export class ExportError extends SinterError {
   public readonly path?: string;
   public readonly format?: string;
-
   constructor(
-    message: string,
-    options?: ErrorOptions & { path?: string; format?: string }
+    message: string, options?: ErrorOptions & { path?: string; format?: string }
   ) {
     super(
       message,
@@ -26,7 +19,6 @@ export class ExportError extends SinterError {
     this.format = options?.format;
   }
 }
-
 /**
  * Error for security-related failures during export.
  * Used for path traversal detection and validation failures.
@@ -34,10 +26,8 @@ export class ExportError extends SinterError {
 export class SecurityError extends SinterError {
   public readonly path?: string;
   public readonly reason?: string;
-
   constructor(
-    message: string,
-    options?: ErrorOptions & { path?: string; reason?: string }
+    message: string, options?: ErrorOptions & { path?: string; reason?: string }
   ) {
     super(
       message,

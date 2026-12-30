@@ -76,7 +76,7 @@ describe('E2E: seed and quality gate', () => {
       throw err;
     }
 
-    expect(result).not.toBeNull();
+    expect(typeof result).toBe('object');
 
     expect(typeof result.code).toBe('string');
     expect(result.code?.length).toBeGreaterThan(0);
@@ -111,8 +111,8 @@ describe('E2E: seed and quality gate', () => {
       throw err;
     }
 
-    expect(result).not.toBeNull();
-    expect(result.reason).not.toBeNull();
+    expect(typeof result).toBe('object');
+    expect(typeof result.reason).toBe('string');
     expect(result.reason.toLowerCase()).toContain('quality');
     expect(result.iterations).toBeLessThan(maxIterations);
   }, LLM_REQUEST_TIMEOUT_MS + 5000);

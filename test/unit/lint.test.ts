@@ -12,10 +12,10 @@ const repoRoot = path.resolve(__dirname, '../..');
 
 describe('Lint', () => {
   it('runs without errors on src/', { timeout: 120_000 }, () => {
-    execSync('npm run lint', {
+    expect(() => execSync('npm run lint', {
       cwd: repoRoot,
       encoding: 'utf-8',
       stdio: 'pipe',
-    });
+    })).not.toThrow();
   });
 });

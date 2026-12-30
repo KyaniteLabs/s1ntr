@@ -1,16 +1,8 @@
-import type {
-  ArtistReviewActionResult, ArtistReviewState,
-} from '../creative-run/ArtistReviewExperience.js';
-
-export interface ArtistReviewSurface {
-  state(): ArtistReviewState;
-  executeAction(token: string): ArtistReviewActionResult;
-}
-
+import type { ArtistReviewActionResult, ArtistReviewState, } from '../creative-run/ArtistReviewExperience.js';
+export interface ArtistReviewSurface { state(): ArtistReviewState; executeAction(token: string): ArtistReviewActionResult; }
 function lines(values: readonly string[], empty: string): string {
   return values.length > 0 ? values.map((value) => `- ${value}`).join('\n') : `- ${empty}`;
 }
-
 export function formatArtistReviewState(state: ArtistReviewState): string {
   const candidateLines = state.candidates.flatMap((candidate) => [
     `${candidate.label} (${candidate.blindId}) — ${candidate.hypothesis}`,
@@ -59,7 +51,6 @@ export function formatArtistReviewState(state: ArtistReviewState): string {
     `State: v${state.decisionVersion} ${state.stateDigest}`,
   ].join('\n');
 }
-
 export function runArtistReviewCli(surface: ArtistReviewSurface, token?: string): string {
   if (!token) return formatArtistReviewState(surface.state());
   const result = surface.executeAction(token);

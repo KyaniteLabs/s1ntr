@@ -1,96 +1,29 @@
-/**
- * TestFailureDetector - Parses test output to identify failing test files
- * and map them back to source files for automatic fixing.
- */
-
-import { execSync } from 'child_process';
+import { execFileSync } from 'child_process';
 import { existsSync } from 'node:fs';
 import { Logger } from '../utils/Logger.js';
-
-/**
- * Represents a single test failure with file and error information.
- */
-export interface TestFailure {
-  /** Path to the test file */
-  testFile: string;
-  /** Number of failed tests in this file */
-  failedCount: number;
-  /** Total number of tests in this file */
-  totalCount: number;
-  /** Individual test failure messages */
-  failureMessages: string[];
-  /** Inferred source file path (if determinable) */
-  sourceFile?: string;
-}
-
-/**
- * Result of detecting test failures.
- */
-export interface DetectionResult {
-  /** Whether detection succeeded */
-  success: boolean;
-  /** List of test failures found */
-  failures: TestFailure[];
-  /** Total number of failing test files */
-  failingFileCount: number;
-  /** Total number of failed tests across all files */
-  totalFailedTests: number;
-  /** Error message if detection failed */
-  error?: string;
-  /** Raw test output (for debugging) */
-  rawOutput?: string;
-}
-
-/**
- * Configuration for test failure detection.
- */
+export interface TestFailure { testFile: string; failedCount: number; totalCount: number; failureMessages: string[]; sourceFile?: string; }
+export interface DetectionResult { success: boolean; failures: TestFailure[]; failingFileCount: number; totalFailedTests: number; error?: string; rawOutput?: string; }
 export interface DetectorConfig {
-  /** Test command to run (default: 'pnpm test') */
   testCommand?: string;
-  /** Timeout in milliseconds (default: 300000) */
   timeout?: number;
-  /** Whether to include raw output in result */
   includeRawOutput?: boolean;
-  /** Pattern to identify test files (default: /\.(test|spec)\.(ts|js|tsx|jsx)$/) */
   testFilePattern?: RegExp;
-  /** Mapping function from test file to source file */
   sourceMapper?: (testFile: string) => string | undefined;
 }
-
-/**
- * Detects test failures by running tests and parsing output.
- */
 export class TestFailureDetector {
   private _config: Required<DetectorConfig>;
-
-  /**
-   * Default source mapper: converts test file paths to source file paths.
-   * Handles common conventions like:
-   * - src/foo.ts → test/unit/foo.test.ts
-   * - src/foo.ts → test/foo.test.ts
-   * - lib/foo.js → test/foo.test.js
-   */
   private static defaultSourceMapper(testFile: string): string | undefined {
-    // Remove test/unit/ or test/ prefix and .test.ts/.spec.ts suffix
     const patterns = [
-      // test/unit/foo.test.ts → src/foo.ts
       { testPattern: /^test\/unit\//, suffixPattern: /\.test\.(ts|js|tsx|jsx)$/ },
-      // test/integration/foo.test.ts → src/foo.ts
       { testPattern: /^test\/integration\//, suffixPattern: /\.test\.(ts|js|tsx|jsx)$/ },
-      // test/e2e/foo.test.ts → src/foo.ts
       { testPattern: /^test\/e2e\//, suffixPattern: /\.test\.(ts|js|tsx|jsx)$/ },
-      // test/foo.test.ts → src/foo.ts
       { testPattern: /^test\//, suffixPattern: /\.test\.(ts|js|tsx|jsx)$/ },
-      // foo.test.ts → foo.ts
       { testPattern: /^(\.\/)?/, suffixPattern: /\.test\.(ts|js|tsx|jsx)$/ },
-      // foo.spec.ts → foo.ts
       { testPattern: /^(\.\/)?/, suffixPattern: /\.spec\.(ts|js|tsx|jsx)$/ },
     ];
-
     for (const { testPattern, suffixPattern } of patterns) {
       if (testPattern.test(testFile)) {
         const basePath = testFile.replace(testPattern, '').replace(suffixPattern, '');
-        // Try src/ first, then lib/, then root
         const candidates = [
           `src/${basePath}.ts`,
           `src/${basePath}.js`,
@@ -106,13 +39,8 @@ export class TestFailureDetector {
         return candidates.find((c) => this.fileExists(c));
       }
     }
-
     return undefined;
   }
-
-  /**
-   * Check if a file exists (synchronous, used by mapper)
-   */
   private static fileExists(filePath: string): boolean {
     try {
       return existsSync(filePath);
@@ -121,7 +49,6 @@ export class TestFailureDetector {
       return false;
     }
   }
-
   constructor(config: DetectorConfig = {}) {
     this._config = {
       testCommand: config.testCommand ?? 'pnpm test --run',
@@ -131,43 +58,80 @@ export class TestFailureDetector {
       sourceMapper: config.sourceMapper ?? TestFailureDetector.defaultSourceMapper,
     };
   }
-
-  /**
-   * Run tests and detect failures.
-   *
-   * @returns DetectionResult with failures and metadata
-   */
+  private static readonly SAFE_COMMAND_METACHARS = /[;&|`$<>()\n\r\\]/;
+  private static readonly ALLOWED_RUNNER_PREFIX = /^(?:pnpm|npm|npx|yarn|vitest|jest|mocha|node)(?:\s|$)/;
+  private static readonly FAILURE_LINE_INDICATOR = /(?<![-/\\])\b(?:FAIL(?:ED|URE)?|ERR(?:OR)?|AssertionError|TypeError|ReferenceError|SyntaxError|Exception|Cannot find|thrown)\b(?![-/\\]|\.(?:test|spec)\.)|[✕×✖]/i;
+  private static readonly PASS_LINE_PREFIX = /^\s*(?:PASS\b|✓|✔|SKIP(?:PED)?\b)/i;
+  private static tokenizeCommand(command: string): string[] {
+    const tokens: string[] = [];
+    let current = '';
+    let inQuote: '"' | "'" | null = null;
+    let hasToken = false;
+    for (let i = 0; i < command.length; i += 1) {
+      const ch = command[i];
+      if (inQuote !== null) {
+        if (ch === inQuote) {
+          inQuote = null;
+        } else {
+          current += ch;
+        }
+        continue;
+      }
+      if (ch === '"' || ch === "'") {
+        inQuote = ch;
+        hasToken = true;
+        continue;
+      }
+      if (/\s/.test(ch)) {
+        if (hasToken) {
+          tokens.push(current);
+          current = '';
+          hasToken = false;
+        }
+        continue;
+      }
+      current += ch;
+      hasToken = true;
+    }
+    if (inQuote !== null) return [];
+    if (hasToken) tokens.push(current);
+    return tokens;
+  }
   detect(commandOverride?: string): DetectionResult {
-    const command = commandOverride ?? this._config.testCommand;
-    Logger.info('TestFailureDetector', 'Running tests to detect failures...', {
-      command,
-      timeout: this._config.timeout,
-    });
-
+    if (commandOverride !== undefined) {
+      const trimmed = commandOverride.trim();
+      if (!trimmed || TestFailureDetector.SAFE_COMMAND_METACHARS.test(trimmed) || !TestFailureDetector.ALLOWED_RUNNER_PREFIX.test(trimmed)) {
+        return {
+          success: false,
+          failures: [],
+          failingFileCount: 0,
+          totalFailedTests: 0,
+          error: `Invalid test command override: ${commandOverride}`,
+        };
+      }
+      return this.runCommand(trimmed);
+    }
+    return this.runCommand(this._config.testCommand);
+  }
+  private runCommand(command: string): DetectionResult {
+    Logger.info('TestFailureDetector', 'Running tests to detect failures...', { command, timeout: this._config.timeout, });
+    const tokens = TestFailureDetector.tokenizeCommand(command);
+    if (tokens.length === 0) {
+      return { success: false, failures: [], failingFileCount: 0, totalFailedTests: 0, error: `Invalid empty test command: ${command}` };
+    }
+    const [bin, ...args] = tokens;
     try {
-      // Run tests, capturing output. Tests may "fail" (exit non-zero) which is expected.
-      const output = execSync(command, {
+      const output = execFileSync(bin, args, {
         encoding: 'utf-8',
         timeout: this._config.timeout,
         stdio: ['pipe', 'pipe', 'pipe'],
         env: { ...process.env, CI: 'true', NO_COLOR: '1' },
-        // Don't throw on non-zero exit - test failures are expected
         maxBuffer: 50 * 1024 * 1024, // 50MB buffer for large test output
       });
-
-      // If we get here, all tests passed
       Logger.info('TestFailureDetector', 'All tests passed - no failures detected');
-      return {
-        success: true,
-        failures: [],
-        failingFileCount: 0,
-        totalFailedTests: 0,
-        rawOutput: this._config.includeRawOutput ? output : undefined,
-      };
+      return { success: true, failures: [], failingFileCount: 0, totalFailedTests: 0, rawOutput: this._config.includeRawOutput ? output : undefined, };
     } catch (error) {
-      // Tests failed - this is the expected path when there are failures
       const output = this.extractOutputFromError(error);
-
       if (!output) {
         const msg = error instanceof Error ? error.message : String(error);
         Logger.error('TestFailureDetector', `Failed to run tests: ${msg}`);
@@ -179,11 +143,8 @@ export class TestFailureDetector {
           error: `Test execution failed: ${msg}`,
         };
       }
-
-      // Strip ANSI escapes before parsing so colorized CI output matches reliably
       // eslint-disable-next-line no-control-regex
       const cleanOutput = output.replace(/\x1b\[[0-9;]*m/g, '');
-      // Parse the test output for failures
       const failures = this.parseTestOutput(cleanOutput);
       if (failures.length === 0) {
         const msg = error instanceof Error ? error.message : String(error);
@@ -197,11 +158,7 @@ export class TestFailureDetector {
           rawOutput: this._config.includeRawOutput ? output : undefined,
         };
       }
-
-      Logger.info('TestFailureDetector', `Detected ${failures.length} failing test files`, {
-        totalFailedTests: failures.reduce((sum, f) => sum + f.failedCount, 0),
-      });
-
+      Logger.info('TestFailureDetector', `Detected ${failures.length} failing test files`, { totalFailedTests: failures.reduce((sum, f) => sum + f.failedCount, 0), });
       return {
         success: true,
         failures,
@@ -211,15 +168,13 @@ export class TestFailureDetector {
       };
     }
   }
-
-  /**
-   * Detect failures from a specific test file or pattern.
-   *
-   * @param testPattern - Test file pattern to run (e.g., "test/unit/foo.test.ts")
-   * @returns DetectionResult with failures
-   */
   detectPattern(testPattern: string): DetectionResult {
-    if (!/^[A-Za-z0-9_./*@-]+$/.test(testPattern)) {
+    if (
+      !/^[A-Za-z0-9_./*@-]+$/.test(testPattern)
+      || testPattern.startsWith('-')
+      || testPattern.startsWith('/')
+      || testPattern.includes('..')
+    ) {
       return {
         success: false,
         failures: [],
@@ -228,40 +183,23 @@ export class TestFailureDetector {
         error: `Invalid test pattern: ${testPattern}`,
       };
     }
-    return this.detect(`${this._config.testCommand} ${testPattern}`);
+    return this.runCommand(`${this._config.testCommand} ${testPattern}`);
   }
-
-  /**
-   * Get source files that correspond to failing tests.
-   *
-   * @param detectionResult - Result from detect()
-   * @returns Array of source file paths
-   */
   getSourceFiles(detectionResult: DetectionResult): string[] {
     const sourceFiles: string[] = [];
-
     for (const failure of detectionResult.failures) {
-      // If we have a source file mapping, use it
       if (failure.sourceFile) {
         sourceFiles.push(failure.sourceFile);
         continue;
       }
-
-      // Try to infer from the test file name
       const inferred = this._config.sourceMapper(failure.testFile);
       if (inferred) {
         failure.sourceFile = inferred;
         sourceFiles.push(inferred);
       }
     }
-
-    // Remove duplicates
     return [...new Set(sourceFiles)];
   }
-
-  /**
-   * Extract stdout/stderr from an exec error.
-   */
   private extractOutputFromError(error: unknown): string | undefined {
     if (typeof error === 'object' && error !== null) {
       const execError = error as { stdout?: string | Buffer; stderr?: string | Buffer };
@@ -272,16 +210,11 @@ export class TestFailureDetector {
     }
     return undefined;
   }
-
-  /**
-   * Convert Buffer or string to string.
-   */
   private bufferToString(data: string | Buffer | undefined | null): string {
     if (!data) return '';
     if (Buffer.isBuffer(data)) return data.toString('utf-8');
     return String(data);
   }
-
   /**
    * Parse test output to extract failing test files.
    * Supports Vitest, Jest, and Mocha formats.
@@ -289,25 +222,16 @@ export class TestFailureDetector {
   private parseTestOutput(output: string): TestFailure[] {
     const failures: TestFailure[] = [];
     const lines = output.split('\n');
-
     // Try Vitest format first: "❯ test/file.test.ts (5 tests | 2 failed)"
     const vitestPattern = /❯\s+(\S+)\s+\((\d+)\s+tests?\s*\|\s*(\d+)\s+failed[^)]*\)/;
-
-    // Alternative format: "FAIL test/file.test.ts" or "✕ test/file.test.ts"
     const failPattern = /(?:FAIL|✕)\s+(test\/\S+|\S+\.test\.\S+|\S+\.spec\.\S+)/;
-
-    // Pattern to capture failure details (test name after ✕ or ×)
     const testFailPattern = /[✕×]\s+(.+?)\s+\d+ms/;
-
     let currentFailure: TestFailure | null = null;
-
     for (const line of lines) {
       // Check for Vitest file summary line
       const vitestMatch = line.match(vitestPattern);
       if (vitestMatch) {
-        if (currentFailure) {
-          failures.push(currentFailure);
-        }
+        if (currentFailure) { failures.push(currentFailure); }
         currentFailure = {
           testFile: vitestMatch[1],
           totalCount: parseInt(vitestMatch[2], 10),
@@ -317,73 +241,43 @@ export class TestFailureDetector {
         };
         continue;
       }
-
-      // Check for FAIL line (Jest style)
       const failMatch = line.match(failPattern);
       if (failMatch && (!currentFailure || currentFailure.testFile !== failMatch[1])) {
-        if (currentFailure) {
-          failures.push(currentFailure);
-        }
-        currentFailure = {
-          testFile: failMatch[1],
-          totalCount: 0,
-          failedCount: 0,
-          failureMessages: [],
-          sourceFile: this._config.sourceMapper(failMatch[1]),
-        };
+        if (currentFailure) { failures.push(currentFailure); }
+        currentFailure = { testFile: failMatch[1], totalCount: 0, failedCount: 0, failureMessages: [], sourceFile: this._config.sourceMapper(failMatch[1]), };
         continue;
       }
-
-      // Capture individual test failure messages
       if (currentFailure) {
         const testFailMatch = line.match(testFailPattern);
-        if (testFailMatch) {
-          currentFailure.failureMessages.push(testFailMatch[1].trim());
-        }
-
-        // Capture assertion errors (lines with AssertionError or expect())
-        if (line.includes('AssertionError') || line.includes('expect(') || line.includes('Error:')) {
-          currentFailure.failureMessages.push(line.trim());
-        }
+        if (testFailMatch) { currentFailure.failureMessages.push(testFailMatch[1].trim()); }
+        if (line.includes('AssertionError') || line.includes('expect(') || line.includes('Error:')) { currentFailure.failureMessages.push(line.trim()); }
       }
     }
-
-    // Don't forget the last failure
-    if (currentFailure) {
-      failures.push(currentFailure);
-    }
-
-    // If no failures found with patterns, try to extract from summary
-    if (failures.length === 0) {
-      return this.parseFallback(output);
-    }
-
+    if (currentFailure) { failures.push(currentFailure); }
+    if (failures.length === 0) { return this.parseFallback(output); }
     return failures;
   }
-
-  /**
-   * Fallback parser for non-standard test output formats.
-   */
   private parseFallback(output: string): TestFailure[] {
     const failures: TestFailure[] = [];
-
-    // Look for any file paths that look like test files
     const testFilePattern = /(test\/\S+\.test\.(ts|js|tsx|jsx)|src\/\S+\.test\.(ts|js|tsx|jsx))/g;
-    const matches = output.match(testFilePattern);
-
-    if (matches) {
-      const uniqueFiles = [...new Set(matches)];
-      for (const testFile of uniqueFiles) {
+    const seen = new Set<string>();
+    for (const line of output.split('\n')) {
+      if (TestFailureDetector.PASS_LINE_PREFIX.test(line)) continue;
+      if (!TestFailureDetector.FAILURE_LINE_INDICATOR.test(line)) continue;
+      const matches = line.match(testFilePattern);
+      if (!matches) continue;
+      for (const testFile of matches) {
+        if (seen.has(testFile)) continue;
+        seen.add(testFile);
         failures.push({
           testFile,
           totalCount: 0,
-          failedCount: 1, // Assume at least one failure
-          failureMessages: ['Test failure detected in output'],
+          failedCount: 1, // Assume at least one failure on failure-bearing line
+          failureMessages: [line.trim() || 'Test failure detected in output'],
           sourceFile: this._config.sourceMapper(testFile),
         });
       }
     }
-
     return failures;
   }
 }

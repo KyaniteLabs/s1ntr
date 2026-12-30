@@ -376,7 +376,7 @@ describe('Generator-Renderer Integration Tests', () => {
           }
         } catch (error) {
           // Should handle errors gracefully without crashing
-          expect(error).not.toBeNull();
+          expect(error).toBeInstanceOf(Error);
         } finally {
           await previewServer.stop();
         }

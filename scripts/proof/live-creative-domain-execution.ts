@@ -1,11 +1,4 @@
 #!/usr/bin/env tsx
-/**
- * Live creative-domain execution receipt.
- *
- * This is intentionally not the source-contract gauntlet: it calls the real
- * domain generators, writes real artifacts, and records per-domain results.
- */
-
 import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { getProviderConfig, listConfiguredProviders, type ProviderType } from '../../src/harness/MultiProviderConfig.js';
@@ -24,14 +17,10 @@ import { TextGenerativeGenerator } from '../../src/generators/textgen/TextGenera
 import { KineticGenerator } from '../../src/generators/kinetic/KineticGenerator.js';
 import { HTMLWebGenerator } from '../../src/generators/html/HTMLWebGenerator.js';
 import { DataVizGenerator } from '../../src/generators/dataviz/DataVizGenerator.js';
-
 const LAUNCH_CREATIVE_DOMAINS = ['p5', 'svg', 'glsl', 'three', 'hydra', 'strudel', 'tone', 'ascii', 'kinetic', 'textgen', 'html', 'dataviz'] as const;
 type Domain = typeof LAUNCH_CREATIVE_DOMAINS[number];
-
 type GeneratorLike = { generate(prompt: string, options?: { signal?: AbortSignal; maxTokens?: number; useGeneratorTools?: boolean }): Promise<string> | string };
-
 const RUN_STAMP = new Date().toISOString();
-
 const PROMPTS: Record<Domain, string> = {
   p5: 'create a concise p5 generative sketch with blue green particles and visible motion',
   svg: 'create an SVG vector logo for Sinter with a transparent background',
@@ -46,19 +35,8 @@ const PROMPTS: Record<Domain, string> = {
   html: 'create an interactive HTML landing page with a saturated color field and a control that updates a visible stage',
   dataviz: 'create a D3.js v7 bar chart of monthly rainfall with inline sample data, labeled axes, and an svg mount',
 };
-
-const EXTENSIONS: Record<Domain, string> = {
-  p5: 'js', svg: 'svg', strudel: 'js', tone: 'html', glsl: 'frag', three: 'js', hydra: 'js', ascii: 'txt', kinetic: 'html', textgen: 'txt', html: 'html', dataviz: 'html',
-};
-
-const DOMAIN_TIMEOUT_FLOORS_MS: Partial<Record<Domain, number>> = {
-  // These domains ask for larger structured artifacts and can be slow on live
-  // coding providers; keep the launch proof bounded without misclassifying
-  // valid slow generations as failures.
-  ascii: 180_000,
-  tone: 180_000,
-};
-
+const EXTENSIONS: Record<Domain, string> = { p5: 'js', svg: 'svg', strudel: 'js', tone: 'html', glsl: 'frag', three: 'js', hydra: 'js', ascii: 'txt', kinetic: 'html', textgen: 'txt', html: 'html', dataviz: 'html', };
+const DOMAIN_TIMEOUT_FLOORS_MS: Partial<Record<Domain, number>> = { ascii: 180_000, tone: 180_000, };
 interface DomainResult {
   domain: Domain;
   prompt: string;
@@ -71,7 +49,6 @@ interface DomainResult {
   artifactValidation?: { status: 'pass' | 'fail'; checks: Array<{ name: string; passed: boolean; message?: string }>; errors: string[] };
   error?: string;
 }
-
 interface LiveCreativeDomainReceipt {
   contract: 'sinter-live-creative-domain-execution-v1';
   generatedAt: string;
@@ -82,7 +59,6 @@ interface LiveCreativeDomainReceipt {
   sourceFingerprint: string | null;
   provider: string;
   model: string;
-  /** sha256 of each domain artifact's bytes at receipt time. */
   artifactDigests: Record<string, string>;
   launchDomains: Domain[];
   domains: DomainResult[];
@@ -91,7 +67,6 @@ interface LiveCreativeDomainReceipt {
   missingDomains: Domain[];
   blockers: string[];
 }
-
 function parseArgs(argv: string[]): { outDir: string; domains: Domain[]; timeoutMs: number; provider?: ProviderType } {
   let outDir = path.join(process.cwd(), '.omx', 'proof', 'live-creative-domains');
   let domains: Domain[] = [...LAUNCH_CREATIVE_DOMAINS];
@@ -112,23 +87,9 @@ function parseArgs(argv: string[]): { outDir: string; domains: Domain[]; timeout
   }
   return { outDir, domains, timeoutMs, provider };
 }
-
-function parseDomains(value: string): Domain[] {
-  return value.split(',').map(item => item.trim()).filter(Boolean) as Domain[];
-}
-
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
-}
-
-function normalizeArtifactCode(raw: string): string {
-  return raw
-    .split('\n')
-    .map(line => line.trimEnd())
-    .join('\n')
-    .trim();
-}
-
+function parseDomains(value: string): Domain[] { return value.split(',').map(item => item.trim()).filter(Boolean) as Domain[]; }
+function errorMessage(error: unknown): string { return error instanceof Error ? error.message : String(error); }
+function normalizeArtifactCode(raw: string): string { return raw .split('\n') .map(line => line.trimEnd()) .join('\n') .trim(); }
 function createGenerator(domain: Domain, config: { baseUrl?: string; model?: string; apiKey?: string; apiStyle?: 'openai' | 'anthropic' | 'ollama' }): GeneratorLike {
   switch (domain) {
     case 'p5': return new P5GeneratorV2(config);
@@ -145,28 +106,15 @@ function createGenerator(domain: Domain, config: { baseUrl?: string; model?: str
     case 'dataviz': return new DataVizGenerator(config);
   }
 }
-
 async function runDomain(domain: Domain, rootOutDir: string, timeoutMs: number, provider: string, model: string, config: Parameters<typeof createGenerator>[1]): Promise<DomainResult> {
-  // Per-run nonce keeps every proof prompt NOVEL (a reused prompt can hit the
-  // provider cache and return a stale artifact, masking real regressions)
-  // while the stable theme keeps runs comparable.
   const prompt = `${PROMPTS[domain]} — proof ${RUN_STAMP}`;
   const started = Date.now();
   const domainTimeoutMs = Math.max(timeoutMs, DOMAIN_TIMEOUT_FLOORS_MS[domain] ?? timeoutMs);
-  // NOTE: these per-domain floors only bound the proof's AbortController below.
-  // The generator's LLM request timeout comes from RoleConfig (generator role,
-  // DEFAULT_TIMEOUT 120s, file-overridable, no env lever), so floors > 120s are
-  // currently unreachable — a slow domain is aborted by the client at 120s before
-  // its floor applies. Honoring the floors needs a generator-timeout override
-  // (RoleConfig env var or a temp SINTER_CONFIG_PATH). Tracked as launch backlog.
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), domainTimeoutMs);
   try {
     const generator = createGenerator(domain, config);
-    const generateOptions = {
-      signal: controller.signal,
-      maxTokens: 4096,
-    };
+    const generateOptions = { signal: controller.signal, maxTokens: 4096, };
     const code = normalizeArtifactCode(String(await generator.generate(prompt, generateOptions)));
     const codeBytes = Buffer.byteLength(code, 'utf8');
     const artifactPath = path.join(rootOutDir, `${domain}.${EXTENSIONS[domain]}`);
@@ -186,22 +134,10 @@ async function runDomain(domain: Domain, rootOutDir: string, timeoutMs: number, 
       artifactValidation,
       error: status === 'pass' ? undefined : codeBytes > 0 ? `Artifact validation failed: ${artifactValidation.errors.join('; ')}` : 'Generated code was empty',
     };
-  } catch (error) {
-    return {
-      domain,
-      prompt,
-      status: 'fail',
-      durationMs: Date.now() - started,
-      codeBytes: 0,
-      provider,
-      model,
-      error: errorMessage(error),
-    };
-  } finally {
+  } catch (error) { return { domain, prompt, status: 'fail', durationMs: Date.now() - started, codeBytes: 0, provider, model, error: errorMessage(error), }; } finally {
     clearTimeout(timeout);
   }
 }
-
 async function main(): Promise<void> {
   const { outDir, domains, timeoutMs, provider: explicitProvider } = parseArgs(process.argv.slice(2));
   const provider = selectLiveSmokeProvider(listConfiguredProviders(), explicitProvider);
@@ -226,10 +162,7 @@ async function main(): Promise<void> {
     sourceFingerprint: computeProofSourceFingerprint(process.cwd()),
     provider,
     model: config.model,
-    artifactDigests: computeArtifactDigests(
-      process.cwd(),
-      results.flatMap(result => (result.artifactPath ? [result.artifactPath] : [])),
-    ),
+    artifactDigests: computeArtifactDigests(process.cwd(), results.flatMap(result => (result.artifactPath ? [result.artifactPath] : [])),),
     launchDomains: [...LAUNCH_CREATIVE_DOMAINS],
     domains: results,
     passed: results.length - failed.length,
@@ -246,14 +179,8 @@ async function main(): Promise<void> {
   await writeFile(path.join(outDir, 'receipt.json'), `${JSON.stringify(receipt, null, 2)}\n`, 'utf8');
   console.log(`live creative-domain receipt: ${receiptPath}`);
   if (failed.length === 0 && missingDomains.length > 0) {
-    // Partial reruns (--domains x) exit 1 by contract — the receipt guards the
-    // FULL launch set — but say so plainly instead of looking like a gen failure.
     console.log(`note: all ${results.length} requested domain(s) passed; receipt status is 'fail' only because this partial run does not cover the launch set (${missingDomains.length} domain(s) not attempted).`);
   }
   process.exit(receipt.status === 'pass' ? 0 : 1);
 }
-
-main().catch((error) => {
-  console.error(errorMessage(error));
-  process.exit(1);
-});
+main().catch((error) => { console.error(errorMessage(error)); process.exit(1); });

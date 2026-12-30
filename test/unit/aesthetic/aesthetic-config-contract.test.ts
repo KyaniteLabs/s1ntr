@@ -1,15 +1,18 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { AestheticCritic } from '../../../src/aesthetic/AestheticCritic.js';
+import { assertGovernedCliCompatibility } from '../../../src/cli/LiminalProductionGenerate.js';
 
 describe('aesthetic config contract', () => {
-  it('documents aesthetic flags but fails them closed on governed generation', () => {
-    const cli = readFileSync('bin/sinter', 'utf8');
+  it('retires dead aesthetic CLI flags and fails them closed on governed generation', () => {
+    const cli = [readFileSync('bin/sinter', 'utf8'), readFileSync('bin/lib/helpText.mjs', 'utf8')].join('\n');
 
-    expect(cli).toContain('--aesthetic <preset>        Creative preference preset (minimalist|vibrant|cinematic|playful|free)');
-    expect(cli).toContain('--aesthetic-config <path>  Path to aesthetic/perception config JSON');
-    expect(cli).toContain('aesthetic: !!(flags.aesthetic || flags.aestheticConfig)');
+    expect(cli).not.toContain('--aesthetic <preset>');
+    expect(cli).not.toContain('--aesthetic-config <path>');
     expect(cli).not.toContain('Aesthetic guardrail preset (lenient|moderate|strict)');
+    expect(cli).toContain('Unknown option: ${arg}');
+    expect(() => assertGovernedCliCompatibility({ aesthetic: true }))
+      .toThrow('GOVERNED_GENERATE_FLAGS_UNSUPPORTED:--aesthetic/--aesthetic-config');
   });
 
   it('applies named presets before caller constraint overrides', () => {

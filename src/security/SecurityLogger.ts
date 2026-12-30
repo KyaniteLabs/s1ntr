@@ -1,9 +1,7 @@
 /**
  * Security event logging for monitoring and alerting
  */
-
 import { Logger } from '../utils/Logger.js';
-
 export type SecurityEventType = 
   | 'ssrf_blocked'
   | 'ssrf_resolution_degraded'
@@ -14,58 +12,34 @@ export type SecurityEventType =
   | 'invalid_auth'
   | 'sandbox_escape_attempt'
   | 'gallery_write';
-
 export interface SecurityEvent {
   type: SecurityEventType;
   severity: 'low' | 'medium' | 'high' | 'critical';
   message: string;
   timestamp: string;
-  context?: {
-    ip?: string;
-    endpoint?: string;
-    userAgent?: string;
-    details?: Record<string, unknown>;
-  };
+  context?: { ip?: string; endpoint?: string; userAgent?: string; details?: Record<string, unknown>; };
 }
-
 /**
  * Configuration options for SecurityLogger SIEM integration
  */
-export interface SecurityLoggerConfig {
-  enableSIEM?: boolean;
-  siemEndpoint?: string;
-  siemApiKey?: string;
-}
-
+export interface SecurityLoggerConfig { enableSIEM?: boolean; siemEndpoint?: string; siemApiKey?: string; }
 /**
  * SecurityLogger class with SIEM integration support
  */
 export class SecurityLogger {
   private config: SecurityLoggerConfig;
-  // Sends settle out of order, so the streak counts only failures of sends
-  // started after the newest successful one.
   private siemSendSeq = 0;
   private siemLastSuccessSeq = 0;
   private readonly siemFailedSeqs = new Set<number>();
-
-  constructor(config?: SecurityLoggerConfig) {
-    this.config = config ?? {};
-  }
-
+  constructor(config?: SecurityLoggerConfig) { this.config = config ?? {}; }
   /**
    * Log a security event with optional SIEM forwarding
    */
   logSecurityEvent(event: Omit<SecurityEvent, 'timestamp'>): void {
-    const fullEvent: SecurityEvent = {
-      ...event,
-      timestamp: new Date().toISOString(),
-    };
-
+    const fullEvent: SecurityEvent = { ...event, timestamp: new Date().toISOString(), };
     // Log to standard logger with security prefix
     const logMessage = `[SECURITY:${event.type}] ${event.message}`;
-    const logContext = { ...fullEvent.context, type: fullEvent.type,
-      severity: fullEvent.severity, timestamp: fullEvent.timestamp };
-    
+    const logContext = { ...fullEvent.context, type: fullEvent.type, severity: fullEvent.severity, timestamp: fullEvent.timestamp };
     switch (event.severity) {
       case 'critical':
         Logger.error('Security', logMessage, fullEvent);
@@ -80,8 +54,6 @@ export class SecurityLogger {
         Logger.info('Security', logMessage, logContext);
         break;
     }
-
-    // Send to SIEM if enabled
     if (this.config.enableSIEM && this.config.siemEndpoint) {
       const seq = ++this.siemSendSeq;
       this.sendToSIEM(fullEvent).then(() => {
@@ -101,13 +73,11 @@ export class SecurityLogger {
       });
     }
   }
-
   /**
    * Send security event to external SIEM service
    */
   private async sendToSIEM(event: SecurityEvent): Promise<void> {
     if (!this.config.siemEndpoint) return;
-
     const response = await fetch(this.config.siemEndpoint, {
       method: 'POST',
       headers: {
@@ -117,15 +87,12 @@ export class SecurityLogger {
       body: JSON.stringify(event),
       signal: AbortSignal.timeout(5000),
     });
-    
     if (!response.ok) {
+      await response.body?.cancel?.().catch(() => undefined);
       throw new Error(`SIEM returned ${response.status}`);
     }
+    await response.body?.cancel?.().catch(() => undefined);
   }
-
-  /**
-   * Log SSRF attempt
-   */
   logSSRFAttempt(url: string, context?: SecurityEvent['context']): void {
     this.logSecurityEvent({
       type: 'ssrf_blocked',
@@ -134,11 +101,6 @@ export class SecurityLogger {
       context,
     });
   }
-
-  /**
-   * Log degraded SSRF protection when DNS resolution fails and validation
-   * must continue using hostname-only checks.
-   */
   logSSRFResolutionDegraded(url: string, context?: SecurityEvent['context']): void {
     this.logSecurityEvent({
       type: 'ssrf_resolution_degraded',
@@ -147,10 +109,6 @@ export class SecurityLogger {
       context,
     });
   }
-
-  /**
-   * Log path traversal attempt
-   */
   logPathTraversalAttempt(path: string, context?: SecurityEvent['context']): void {
     this.logSecurityEvent({
       type: 'path_traversal_blocked',
@@ -159,10 +117,6 @@ export class SecurityLogger {
       context,
     });
   }
-
-  /**
-   * Log rate limit violation
-   */
   logRateLimitViolation(endpoint: string, context?: SecurityEvent['context']): void {
     this.logSecurityEvent({
       type: 'rate_limit_violation',
@@ -171,10 +125,6 @@ export class SecurityLogger {
       context,
     });
   }
-
-  /**
-   * Log CSRF failure
-   */
   logCSRFFailure(endpoint: string, context?: SecurityEvent['context']): void {
     this.logSecurityEvent({
       type: 'csrf_failure',
@@ -184,62 +134,33 @@ export class SecurityLogger {
     });
   }
 }
-
-// Default instance for backward compatibility
 let defaultLogger: SecurityLogger | null = null;
-
+/**
+ * SIEM forwarding is configured only through the environment, read on first use so no
+ * composition root has to call initializeSecurityLogger:
+ *   SINTER_SIEM_ENDPOINT — events are POSTed here when set (blank disables forwarding)
+ *   SINTER_SIEM_API_KEY   — optional bearer token for that endpoint
+ */
+function configFromEnv(env: NodeJS.ProcessEnv = process.env): SecurityLoggerConfig {
+  const siemEndpoint = env.SINTER_SIEM_ENDPOINT?.trim();
+  if (!siemEndpoint) return {};
+  const siemApiKey = env.SINTER_SIEM_API_KEY?.trim();
+  return { enableSIEM: true, siemEndpoint, ...(siemApiKey ? { siemApiKey } : {}) };
+}
 function getDefaultLogger(): SecurityLogger {
-  if (!defaultLogger) {
-    defaultLogger = new SecurityLogger();
-  }
+  if (!defaultLogger) { defaultLogger = new SecurityLogger(configFromEnv()); }
   return defaultLogger;
 }
-
 /**
  * Initialize the security logger with configuration
  */
-export function initializeSecurityLogger(config?: SecurityLoggerConfig): void {
-  defaultLogger = new SecurityLogger(config);
-}
-
+export function initializeSecurityLogger(config?: SecurityLoggerConfig): void { defaultLogger = new SecurityLogger(config); }
 /**
  * Log a security event (uses default instance)
  */
-export function logSecurityEvent(event: Omit<SecurityEvent, 'timestamp'>): void {
-  getDefaultLogger().logSecurityEvent(event);
-}
-
-/**
- * Log SSRF attempt (uses default instance)
- */
-export function logSSRFAttempt(url: string, context?: SecurityEvent['context']): void {
-  getDefaultLogger().logSSRFAttempt(url, context);
-}
-
-/**
- * Log degraded SSRF validation when DNS lookup fails
- */
-export function logSSRFResolutionDegraded(url: string, context?: SecurityEvent['context']): void {
-  getDefaultLogger().logSSRFResolutionDegraded(url, context);
-}
-
-/**
- * Log path traversal attempt (uses default instance)
- */
-export function logPathTraversalAttempt(path: string, context?: SecurityEvent['context']): void {
-  getDefaultLogger().logPathTraversalAttempt(path, context);
-}
-
-/**
- * Log rate limit violation (uses default instance)
- */
-export function logRateLimitViolation(endpoint: string, context?: SecurityEvent['context']): void {
-  getDefaultLogger().logRateLimitViolation(endpoint, context);
-}
-
-/**
- * Log CSRF failure (uses default instance)
- */
-export function logCSRFFailure(endpoint: string, context?: SecurityEvent['context']): void {
-  getDefaultLogger().logCSRFFailure(endpoint, context);
-}
+export function logSecurityEvent(event: Omit<SecurityEvent, 'timestamp'>): void { getDefaultLogger().logSecurityEvent(event); }
+export function logSSRFAttempt(url: string, context?: SecurityEvent['context']): void { getDefaultLogger().logSSRFAttempt(url, context); }
+export function logSSRFResolutionDegraded(url: string, context?: SecurityEvent['context']): void { getDefaultLogger().logSSRFResolutionDegraded(url, context); }
+export function logPathTraversalAttempt(path: string, context?: SecurityEvent['context']): void { getDefaultLogger().logPathTraversalAttempt(path, context); }
+export function logRateLimitViolation(endpoint: string, context?: SecurityEvent['context']): void { getDefaultLogger().logRateLimitViolation(endpoint, context); }
+export function logCSRFFailure(endpoint: string, context?: SecurityEvent['context']): void { getDefaultLogger().logCSRFFailure(endpoint, context); }

@@ -5,9 +5,14 @@ import {
   SPARSE_DIM_MAX_MEAN_LUMINANCE,
   SPARSE_DIM_MIN_DARK_FRACTION,
   SPARSE_DIM_MAX_BRIGHT_FRACTION,
+  GLOOM_MAX_MEAN_LUMINANCE,
+  GLOOM_MIN_DARK_FRACTION,
+  GLOOM_MAX_BRIGHT_FRACTION,
   luminanceFromRgb8,
   verdictFromMeasure,
 } from '../../../src/render/LuminanceVerdict.js';
+// @ts-expect-error — plain .mjs helper shared with scripts/quality/measure-domain-luminance.mjs
+import { summarizeDomainAndSeatLuminance } from '../../../scripts/quality/measure-domain-luminance.mjs';
 
 const measure = (
   meanLuminance: number,
@@ -91,8 +96,8 @@ describe('LuminanceVerdict', () => {
     expect(verdictFromMeasure(measure(0.483, 9.1, 0.006, 0.0))).toBe('ok');
     // Kinetic borderline (kin_c00f7cca, std 14.8): above MUD_MAX_STD, stays ok.
     expect(verdictFromMeasure(measure(0.424, 14.8, 0.022, 0.0), { lowContrast: true })).toBe('ok');
-    // Good dark abyss (p5_62dfe69d): low std but real dark anchors — never mud.
-    expect(verdictFromMeasure(measure(0.06, 13.4, 0.001, 0.85), { lowContrast: true })).toBe('ok');
+    // Deep dark gloom (p5_62dfe69d): caught by #1852 gloom floor, never mud.
+    expect(verdictFromMeasure(measure(0.06, 13.4, 0.001, 0.85), { lowContrast: true })).toBe('too-dark');
     // Hydra fog keeps its washout verdict — fog precedence over mud.
     expect(verdictFromMeasure(measure(0.7, 7.9, 1.0, 0.0), { lowContrast: true })).toBe('washout');
     // Known blind band stays blind: full-bright with std between FOG_MAX_STD
@@ -120,20 +125,90 @@ describe('LuminanceVerdict', () => {
       darkFraction: 0.9919,
       brightnessStd: 5.45,
     })).toBe('too-dark');
-    // Campaign run2 luminous bokeh: higher mean, lower darkF — must still pass
+    // Campaign run2 luminous bokeh: <=0.085 mean, >=0.85 dark, <0.005 bright — now caught by #1852 gloom rule.
     expect(verdictFromMeasure({
       meanLuminance: 0.0444,
       brightFraction: 0.0035,
       darkFraction: 0.9753,
       brightnessStd: 13.56,
-    })).toBe('ok');
-    // Intentional dark art with structure (dark anchors but not near-empty)
+    })).toBe('too-dark');
+    // Dim frame without real bright accents (>=85% dark, <0.5% bright) — caught by #1852 gloom rule.
     expect(verdictFromMeasure({
       meanLuminance: 0.06,
       brightFraction: 0.001,
       darkFraction: 0.85,
       brightnessStd: 13.4,
+    })).toBe('too-dark');
+  });
+
+  it('closes the std >= 5 dark-gloom gap while preserving dark-lit neon accents (#1852)', () => {
+    expect(GLOOM_MAX_MEAN_LUMINANCE).toBe(0.085);
+    expect(GLOOM_MIN_DARK_FRACTION).toBe(0.85);
+    expect(GLOOM_MAX_BRIGHT_FRACTION).toBe(0.005);
+
+    // Dim SDF pillars: high std from faint silhouettes, almost no bright pixels.
+    expect(verdictFromMeasure({
+      meanLuminance: 0.07,
+      darkFraction: 0.90,
+      brightFraction: 0.002,
+      brightnessStd: 13.5,
+    })).toBe('too-dark');
+
+    // Dark-lit neon traces: same mean/dark range, but real bright accents (>= 0.005).
+    expect(verdictFromMeasure({
+      meanLuminance: 0.07,
+      darkFraction: 0.88,
+      brightFraction: 0.015,
+      brightnessStd: 22,
     })).toBe('ok');
+  });
+
+  it('groups luminance entries by domain and seat and ignores empty/invalid inputs', () => {
+    expect(summarizeDomainAndSeatLuminance(null)).toEqual({ total: 0, byDomain: {}, bySeat: {} });
+    expect(summarizeDomainAndSeatLuminance([])).toEqual({ total: 0, byDomain: {}, bySeat: {} });
+
+    const summary = summarizeDomainAndSeatLuminance([
+      { domain: 'glsl', seat: 'kimi-k3', meanLuminance: 0.07, darkFraction: 0.90, brightFraction: 0.002, verdict: 'too-dark' },
+      { domain: 'glsl', seat: 'gemini-3.6', meanLuminance: 0.35, darkFraction: 0.20, brightFraction: 0.12, verdict: 'ok' },
+      { domain: 'p5', seat: 'kimi-k3', meanLuminance: 0.50, darkFraction: 0.10, brightFraction: 0.40, verdict: 'ok' },
+      { domain: 'glsl', seat: 'kimi-k3', meanLuminance: Number.NaN, darkFraction: 0.5, brightFraction: 0.1, verdict: 'ok' },
+      null,
+      { domain: 'broken', meanLuminance: 'bad', darkFraction: 0.2, brightFraction: 0.1 },
+    ]);
+
+    expect(summary.total).toBe(3);
+    expect(summary.byDomain.glsl).toEqual({
+      count: 2,
+      tooDarkCount: 1,
+      tooDarkRate: 0.5,
+      avgMeanLuminance: 0.21,
+      avgDarkFraction: 0.55,
+      avgBrightFraction: 0.061,
+    });
+    expect(summary.byDomain.p5).toEqual({
+      count: 1,
+      tooDarkCount: 0,
+      tooDarkRate: 0,
+      avgMeanLuminance: 0.5,
+      avgDarkFraction: 0.1,
+      avgBrightFraction: 0.4,
+    });
+    expect(summary.bySeat['kimi-k3']).toEqual({
+      count: 2,
+      tooDarkCount: 1,
+      tooDarkRate: 0.5,
+      avgMeanLuminance: expect.closeTo(0.285, 6),
+      avgDarkFraction: 0.5,
+      avgBrightFraction: expect.closeTo(0.201, 6),
+    });
+    expect(summary.bySeat['gemini-3.6']).toEqual({
+      count: 1,
+      tooDarkCount: 0,
+      tooDarkRate: 0,
+      avgMeanLuminance: 0.35,
+      avgDarkFraction: 0.2,
+      avgBrightFraction: 0.12,
+    });
   });
 
   it('keeps sparse-dim thresholds stable for callers', () => {

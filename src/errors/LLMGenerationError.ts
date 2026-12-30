@@ -1,10 +1,4 @@
 import { SinterError } from './base.js';
-
-/**
- * Error for LLM generation failures.
- * Includes context about the model, provider, upstream endpoint/status, and
- * request duration for debugging.
- */
 export class LLMGenerationError extends SinterError {
   public readonly model?: string;
   public readonly provider?: string;
@@ -19,7 +13,6 @@ export class LLMGenerationError extends SinterError {
   public readonly responseBody?: string;
   public readonly duration?: number;
   public readonly cause?: Error;
-
   constructor(
     message: string,
     options?: ErrorOptions & {
@@ -55,10 +48,7 @@ export class LLMGenerationError extends SinterError {
         ...(options?.duration && { duration: options.duration }),
         ...(options?.cause instanceof Error && { causeMessage: options.cause.message }),
       },
-      {
-        cause: options?.cause instanceof Error ? options.cause : undefined,
-        retryable: options?.retryable,
-      }
+      { cause: options?.cause instanceof Error ? options.cause : undefined, retryable: options?.retryable, }
     );
     this.model = options?.model;
     this.provider = options?.provider;

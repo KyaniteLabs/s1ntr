@@ -1,85 +1,49 @@
-/**
- * AudioScorer - Analyze audio output for quality
- *
- * Provides metrics for:
- * - Frequency variety (spectral entropy)
- * - Amplitude dynamics (dynamic range)
- * - Rhythm patterns (onset detection)
- * - Harmonic content
- */
-
+import { audioFloorFailure, measureAudio } from './AudioFloor.js';
 export interface AudioScoreResult {
-  /** Overall audio quality score (0-1) */
   score: number;
-  /** Frequency variety score (0-1) */
   frequencyVariety: number;
-  /** Amplitude dynamics score (0-1) */
   dynamics: number;
-  /** Rhythm clarity score (0-1) */
   rhythm: number;
-  /** Harmonic content score (0-1) */
   harmonic: number;
-  /** Detailed metrics */
-  metrics: {
-    spectralEntropy: number;
-    dynamicRange: number;
-    onsetCount: number;
-    zeroCrossingRate: number;
-  };
-  /** Non-fatal warnings explaining degraded or skipped audio scoring */
+  metrics: { spectralEntropy: number; dynamicRange: number; onsetCount: number; zeroCrossingRate: number; };
   warnings?: string[];
+  failed?: boolean;
 }
-
-export interface AudioScorerOptions {
-  /** Weight for frequency variety in final score */
-  frequencyWeight?: number;
-  /** Weight for dynamics in final score */
-  dynamicsWeight?: number;
-  /** Weight for rhythm in final score */
-  rhythmWeight?: number;
-  /** Weight for harmonic content in final score */
-  harmonicWeight?: number;
-}
-
-const DEFAULT_OPTIONS: Required<AudioScorerOptions> = {
-  frequencyWeight: 0.25,
-  dynamicsWeight: 0.25,
-  rhythmWeight: 0.25,
-  harmonicWeight: 0.25,
-};
-
-/**
- * Audio quality scorer for rendered outputs
- */
+export interface AudioScorerOptions { frequencyWeight?: number; dynamicsWeight?: number; rhythmWeight?: number; harmonicWeight?: number; }
+const DEFAULT_OPTIONS: Required<AudioScorerOptions> = { frequencyWeight: 0.25, dynamicsWeight: 0.25, rhythmWeight: 0.25, harmonicWeight: 0.25, };
 export class AudioScorer {
   private options: Required<AudioScorerOptions>;
-
-  constructor(options: AudioScorerOptions = {}) {
-    this.options = { ...DEFAULT_OPTIONS, ...options };
-  }
-
-  /**
-   * Score audio samples for quality
-   */
+  constructor(options: AudioScorerOptions = {}) { this.options = { ...DEFAULT_OPTIONS, ...options }; }
   score(samples: Float32Array, sampleRate: number = 44100): AudioScoreResult {
     try {
-      if (samples.length === 0) {
-        return this.getEmptyResult('Audio scoring skipped: no samples provided');
+      if (samples.length === 0) { return this.getEmptyResult('Audio scoring skipped: no samples provided'); }
+      let peak = 0;
+      for (let i = 0; i < samples.length; i++) {
+        const a = Math.abs(samples[i]);
+        if (Number.isFinite(a) && a > peak) peak = a;
       }
-
-      // Calculate metrics
-      const frequencyVariety = this.calculateFrequencyVariety(samples, sampleRate);
-      const dynamics = this.calculateDynamics(samples);
-      const rhythm = this.calculateRhythm(samples, sampleRate);
-      const harmonic = this.calculateHarmonicContent(samples, sampleRate);
-
-      // Calculate weighted final score
-      const score = 
-        this.options.frequencyWeight * frequencyVariety +
-        this.options.dynamicsWeight * dynamics +
-        this.options.rhythmWeight * rhythm +
+      const normalized = peak > 1e-4 ? new Float32Array(samples.length) : samples;
+      if (peak > 1e-4) {
+        const scale = 1 / peak;
+        for (let i = 0; i < samples.length; i++) {
+          const v = samples[i];
+          normalized[i] = Number.isFinite(v) ? v * scale : 0;
+        }
+      }
+      const frequencyVariety = this.calculateFrequencyVariety(normalized, sampleRate);
+      const dynamics = this.calculateDynamics(normalized);
+      const rhythm = this.calculateRhythm(normalized, sampleRate);
+      const harmonic = this.calculateHarmonicContent(normalized, sampleRate);
+      let score =
+        this.options.frequencyWeight * frequencyVariety + this.options.dynamicsWeight * dynamics + this.options.rhythmWeight * rhythm +
         this.options.harmonicWeight * harmonic;
-
+      const warnings: string[] = [];
+      const measured = measureAudio(samples, sampleRate);
+      const floorFailure = audioFloorFailure(measured);
+      if (floorFailure) {
+        score = Math.min(score * 0.35, 0.35);
+        warnings.push(`Audio floor penalty: ${floorFailure}`);
+      }
       return {
         score: Math.max(0, Math.min(1, score)),
         frequencyVariety,
@@ -88,19 +52,16 @@ export class AudioScorer {
         harmonic,
         metrics: {
           spectralEntropy: frequencyVariety,
-          dynamicRange: this.calculateDynamicRange(samples),
-          onsetCount: this.detectOnsets(samples, sampleRate).length,
-          zeroCrossingRate: this.calculateZeroCrossingRate(samples),
+          dynamicRange: this.calculateDynamicRange(normalized),
+          onsetCount: this.detectOnsets(normalized, sampleRate).length,
+          zeroCrossingRate: this.calculateZeroCrossingRate(normalized),
         },
+        ...(warnings.length ? { warnings } : {}),
       };
     } catch (error) {
-      return this.getEmptyResult(`Audio scoring failed: ${error instanceof Error ? error.message : 'unknown error'}`);
+      return { ...this.getEmptyResult(`Audio scoring failed: ${error instanceof Error ? error.message : 'unknown error'}`), failed: true };
     }
   }
-
-  /**
-   * Get empty result (for silent or invalid audio)
-   */
   private getEmptyResult(warning?: string): AudioScoreResult {
     return {
       score: 0,
@@ -108,74 +69,76 @@ export class AudioScorer {
       dynamics: 0,
       rhythm: 0,
       harmonic: 0,
-      metrics: {
-        spectralEntropy: 0,
-        dynamicRange: 0,
-        onsetCount: 0,
-        zeroCrossingRate: 0,
-      },
+      metrics: { spectralEntropy: 0, dynamicRange: 0, onsetCount: 0, zeroCrossingRate: 0, },
       warnings: warning ? [warning] : undefined,
     };
   }
-
-  /**
-   * Calculate frequency variety using spectral entropy
-   * Higher entropy = more frequency variety = better
-   */
   private calculateFrequencyVariety(samples: Float32Array, _sampleRate: number): number {
-    // Perform a simplified FFT using DFT
-    const fftSize = Math.min(2048, samples.length);
-    const magnitudes = this.performDFT(samples, fftSize);
-    
-    // Calculate spectral entropy
-    const totalEnergy = magnitudes.reduce((sum, m) => sum + m, 0);
-    
+    const rawSize = Math.min(2048, samples.length);
+    let fftSize = 1;
+    while (fftSize * 2 <= rawSize) fftSize *= 2;
+    if (fftSize < 16) return 0;
+    const maxWindows = 8;
+    const maxStart = Math.max(0, samples.length - fftSize);
+    const windowCount = maxStart === 0 ? 1 : maxWindows;
+    const avgMag = new Float32Array(fftSize / 2);
+    for (let w = 0; w < windowCount; w++) {
+      const start = windowCount === 1 ? 0 : Math.floor((w * maxStart) / (windowCount - 1));
+      const mags = this.performFFT(samples.subarray(start, start + fftSize), fftSize);
+      for (let k = 0; k < avgMag.length; k++) avgMag[k] += mags[k];
+    }
+    const totalEnergy = avgMag.reduce((sum, m) => sum + m, 0);
     if (totalEnergy === 0) return 0;
-    
     let entropy = 0;
-    for (const mag of magnitudes) {
+    for (const mag of avgMag) {
       const prob = mag / totalEnergy;
-      if (prob > 0) {
-        entropy -= prob * Math.log2(prob);
-      }
+      if (prob > 0) entropy -= prob * Math.log2(prob);
     }
-    
-    // Normalize entropy (max entropy is log2(fftSize/2))
     const maxEntropy = Math.log2(fftSize / 2);
-    const normalizedEntropy = entropy / maxEntropy;
-    
-    return Math.max(0, Math.min(1, normalizedEntropy));
+    return Math.max(0, Math.min(1, entropy / maxEntropy));
   }
-
-  /**
-   * Perform simplified Discrete Fourier Transform
-   */
-  private performDFT(samples: Float32Array, size: number): Float32Array {
-    const magnitudes = new Float32Array(size / 2);
-    
-    // Use a window function to reduce spectral leakage
-    const windowed = this.applyHannWindow(samples.slice(0, size));
-    
-    // Calculate DFT for each frequency bin
-    for (let k = 0; k < size / 2; k++) {
-      let real = 0;
-      let imag = 0;
-      
-      for (let n = 0; n < size; n++) {
-        const angle = -2 * Math.PI * k * n / size;
-        real += windowed[n] * Math.cos(angle);
-        imag += windowed[n] * Math.sin(angle);
+  private performFFT(samples: Float32Array, size: number): Float32Array {
+    const windowed = this.applyHannWindow(samples);
+    const re = new Float32Array(size);
+    const im = new Float32Array(size);
+    for (let i = 0; i < size; i++) re[i] = windowed[i];
+    for (let i = 1, j = 0; i < size; i++) {
+      let bit = size >> 1;
+      for (; j & bit; bit >>= 1) j ^= bit;
+      j ^= bit;
+      if (i < j) {
+        const tmp = re[i];
+        re[i] = re[j];
+        re[j] = tmp;
       }
-      
-      magnitudes[k] = Math.sqrt(real * real + imag * imag);
     }
-    
+    for (let len = 2; len <= size; len <<= 1) {
+      const half = len >> 1;
+      const angle = (-2 * Math.PI) / len;
+      const wLenR = Math.cos(angle);
+      const wLenI = Math.sin(angle);
+      for (let i = 0; i < size; i += len) {
+        let wR = 1;
+        let wI = 0;
+        for (let j = 0; j < half; j++) {
+          const uR = re[i + j];
+          const uI = im[i + j];
+          const vR = re[i + j + half] * wR - im[i + j + half] * wI;
+          const vI = re[i + j + half] * wI + im[i + j + half] * wR;
+          re[i + j] = uR + vR;
+          im[i + j] = uI + vI;
+          re[i + j + half] = uR - vR;
+          im[i + j + half] = uI - vI;
+          const nextWR = wR * wLenR - wI * wLenI;
+          wI = wR * wLenI + wI * wLenR;
+          wR = nextWR;
+        }
+      }
+    }
+    const magnitudes = new Float32Array(size / 2);
+    for (let k = 0; k < size / 2; k++) { magnitudes[k] = Math.hypot(re[k], im[k]); }
     return magnitudes;
   }
-
-  /**
-   * Apply Hann window to samples
-   */
   private applyHannWindow(samples: Float32Array): Float32Array {
     const windowed = new Float32Array(samples.length);
     for (let i = 0; i < samples.length; i++) {
@@ -184,178 +147,105 @@ export class AudioScorer {
     }
     return windowed;
   }
-
-  /**
-   * Calculate amplitude dynamics (variation in amplitude over time)
-   */
   private calculateDynamics(samples: Float32Array): number {
-    // Divide into frames and calculate RMS for each
     const frameSize = 1024;
     const hopSize = 512;
     const rmsValues: number[] = [];
-    
     for (let i = 0; i < samples.length - frameSize; i += hopSize) {
       const frame = samples.subarray(i, i + frameSize);
       const rms = Math.sqrt(frame.reduce((sum, s) => sum + s * s, 0) / frameSize);
       rmsValues.push(rms);
     }
-    
     if (rmsValues.length === 0) return 0;
-    
-    // Calculate coefficient of variation (std / mean)
     const mean = rmsValues.reduce((sum, r) => sum + r, 0) / rmsValues.length;
-    
     if (mean === 0) return 0;
-    
     const variance = rmsValues.reduce((sum, r) => sum + Math.pow(r - mean, 2), 0) / rmsValues.length;
     const std = Math.sqrt(variance);
     const cv = std / mean;
-    
-    // Normalize: good dynamics have CV between 0.5 and 2
-    if (cv < 0.1) return cv * 5; // Too static
-    if (cv > 3) return Math.max(0, 1 - (cv - 3) / 3); // Too erratic
-    return 0.5 + cv / 6; // Good dynamics range
+    if (cv < 0.1) return cv * 5;
+    if (cv > 3) return Math.max(0, 1 - (cv - 3) / 3);
+    return 0.5 + cv / 6;
   }
-
-  /**
-   * Calculate dynamic range (ratio of max to min significant amplitude)
-   */
   private calculateDynamicRange(samples: Float32Array): number {
-    const max = Math.max(...samples.map(Math.abs));
-    
-    // Find minimum above noise floor
     const noiseFloor = 0.001;
-    const significantSamples = samples.filter(s => Math.abs(s) > noiseFloor);
-    
-    if (significantSamples.length === 0) return 0;
-    
-    const min = Math.min(...significantSamples.map(Math.abs));
-    
-    if (min === 0 || max === 0) return 0;
-    
-    // Calculate in dB
+    let max = 0;
+    let min = Infinity;
+    for (let i = 0; i < samples.length; i++) {
+      const a = Math.abs(samples[i]);
+      if (!Number.isFinite(a)) continue;
+      if (a > max) max = a;
+      if (a > noiseFloor && a < min) min = a;
+    }
+    if (min === Infinity || min === 0 || max === 0) return 0;
     const rangeDb = 20 * Math.log10(max / min);
-    
-    // Normalize: good dynamic range is 20-60 dB
     return Math.min(rangeDb / 60, 1);
   }
-
-  /**
-   * Calculate rhythm score based on onset detection
-   */
   private calculateRhythm(samples: Float32Array, sampleRate: number): number {
     const onsets = this.detectOnsets(samples, sampleRate);
-    
-    if (onsets.length < 2) {
-      // Too few onsets - either static or completely arrhythmic
-      return onsets.length === 0 ? 0 : 0.3;
-    }
-    
-    // Calculate inter-onset intervals
+    if (onsets.length < 2) { return onsets.length === 0 ? 0 : 0.3; }
     const iois: number[] = [];
-    for (let i = 1; i < onsets.length; i++) {
-      iois.push(onsets[i] - onsets[i - 1]);
-    }
-    
-    // Calculate rhythmic regularity (lower variance = more regular)
+    for (let i = 1; i < onsets.length; i++) { iois.push(onsets[i] - onsets[i - 1]); }
     const meanIOI = iois.reduce((sum, ioi) => sum + ioi, 0) / iois.length;
-    
     if (meanIOI === 0) return 0;
-    
     const variance = iois.reduce((sum, ioi) => sum + Math.pow(ioi - meanIOI, 2), 0) / iois.length;
     const regularity = 1 / (1 + variance / (meanIOI * meanIOI));
-    
-    // More onsets generally indicate more rhythmic content (up to a point)
     const onsetDensity = Math.min(onsets.length / (samples.length / sampleRate * 4), 1);
-    
-    // Combine regularity and density
     return regularity * 0.7 + onsetDensity * 0.3;
   }
-
-  /**
-   * Detect onsets (transients) in the audio
-   */
   private detectOnsets(samples: Float32Array, sampleRate: number): number[] {
     const onsets: number[] = [];
     const frameSize = 512;
     const hopSize = 256;
-    
     let prevEnergy = 0;
     const threshold = 0.1;
-    
     for (let i = 0; i < samples.length - frameSize; i += hopSize) {
       const frame = samples.subarray(i, i + frameSize);
       const energy = frame.reduce((sum, s) => sum + s * s, 0) / frameSize;
-      
-      // Detect sudden energy increase
       if (prevEnergy > 0 && energy / prevEnergy > 2 && energy > threshold) {
         const time = i / sampleRate;
-        // Avoid duplicate onsets
-        if (onsets.length === 0 || time - onsets[onsets.length - 1] > 0.1) {
-          onsets.push(time);
-        }
+        if (onsets.length === 0 || time - onsets[onsets.length - 1] > 0.1) { onsets.push(time); }
       }
-      
-      prevEnergy = energy * 0.9 + prevEnergy * 0.1; // Smooth energy
+      prevEnergy = energy * 0.9 + prevEnergy * 0.1;
     }
-    
     return onsets;
   }
-
-  /**
-   * Calculate harmonic content using zero crossing rate and spectral centroid
-   */
   private calculateHarmonicContent(samples: Float32Array, sampleRate: number): number {
-    // Zero crossing rate (lower = more harmonic/tonal)
     const zcr = this.calculateZeroCrossingRate(samples);
-    
-    // Spectral centroid (brightness indicator)
     const centroid = this.calculateSpectralCentroid(samples, sampleRate);
-    
-    // Normalize ZCR: good harmonic content typically has ZCR < 0.1
     const zcrScore = Math.max(0, 1 - zcr / 0.2);
-    
-    // Normalize centroid: good range is 500-5000 Hz
     const normalizedCentroid = centroid / (sampleRate / 2);
     const centroidScore = normalizedCentroid > 0.02 && normalizedCentroid < 0.3 ? 1 : 0.5;
-    
     return zcrScore * 0.6 + centroidScore * 0.4;
   }
-
-  /**
-   * Calculate zero crossing rate
-   */
   private calculateZeroCrossingRate(samples: Float32Array): number {
     let crossings = 0;
-    
     for (let i = 1; i < samples.length; i++) {
-      if ((samples[i] >= 0) !== (samples[i - 1] >= 0)) {
-        crossings++;
-      }
+      if ((samples[i] >= 0) !== (samples[i - 1] >= 0)) { crossings++; }
     }
-    
     return crossings / samples.length;
   }
-
-  /**
-   * Calculate spectral centroid (brightness)
-   */
   private calculateSpectralCentroid(samples: Float32Array, sampleRate: number): number {
-    const fftSize = Math.min(2048, samples.length);
-    const magnitudes = this.performDFT(samples, fftSize);
-    
-    let sumWeighted = 0;
-    let sumMag = 0;
-    const binFreq = sampleRate / 2 / magnitudes.length;
-    
-    for (let i = 0; i < magnitudes.length; i++) {
-      const freq = i * binFreq;
-      sumWeighted += freq * magnitudes[i];
-      sumMag += magnitudes[i];
+    const fftSize = Math.min(512, samples.length);
+    if (fftSize < 16) return 0;
+    const maxStart = Math.max(0, samples.length - fftSize);
+    const windowCount = maxStart === 0 ? 1 : Math.min(8, Math.max(1, Math.floor(samples.length / fftSize)));
+    const centroids: number[] = [];
+    for (let w = 0; w < windowCount; w++) {
+      const start = windowCount === 1 ? 0 : Math.floor((w * maxStart) / (windowCount - 1));
+      const slice = samples.subarray(start, start + fftSize);
+      const magnitudes = this.performFFT(slice, fftSize);
+      let sumWeighted = 0;
+      let sumMag = 0;
+      const binFreq = sampleRate / 2 / magnitudes.length;
+      for (let i = 0; i < magnitudes.length; i++) {
+        sumWeighted += i * binFreq * magnitudes[i];
+        sumMag += magnitudes[i];
+      }
+      if (sumMag > 1e-4) centroids.push(sumWeighted / sumMag);
     }
-    
-    return sumMag > 0 ? sumWeighted / sumMag : 0;
+    if (centroids.length === 0) return 0;
+    centroids.sort((a, b) => a - b);
+    return centroids[centroids.length >> 1];
   }
 }
-
 export default AudioScorer;

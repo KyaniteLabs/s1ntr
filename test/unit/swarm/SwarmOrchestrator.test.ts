@@ -205,6 +205,7 @@ vi.mock('../../../src/swarm/types.js', () => ({
 
 import { SwarmOrchestrator } from '../../../src/swarm/SwarmOrchestrator.js';
 import { DEFAULT_PERSONAS } from '../../../src/swarm/personas.js';
+import { VotingEngine } from '../../../src/swarm/VotingEngine.js';
 
 // ─── Test Fixtures ──────────────────────────────────────────────────────────
 
@@ -477,6 +478,31 @@ describe('SwarmOrchestrator', () => {
         expect.stringContaining('evolution_'),
         expect.any(String)
       );
+    });
+
+    it("keeps a vote's raw reply in the legacy stream session when there was one", async () => {
+      const rawReply = '{"first": "A", "reasoning": "A is the calmest."}';
+      // The default vote result, with a reply on the first voter only.
+      const conductVoting = vi.mocked(VotingEngine.conductVoting);
+      const defaultImplementation = conductVoting.getMockImplementation()!;
+      conductVoting.mockImplementationOnce(async (...args) => {
+        const voting = await defaultImplementation(args[0]);
+        voting.votes.get([...voting.votes.keys()][0]).rawReply = rawReply;
+        return voting;
+      });
+      const orchestrator = new SwarmOrchestrator(
+        { maxRounds: 1, streamDir: tempDir, skipRouting: true },
+        { callOllama: createMockOllama() }
+      );
+
+      await orchestrator.run('create a sketch');
+
+      const [, text] = (mockFsWriteFile.mock.calls as unknown as Array<[string, string]>)
+        .find(([file]) => String(file).includes('evolution_'))!;
+      const votes = JSON.parse(text).rounds[0].votes as Record<string, Record<string, unknown>>;
+      const [withReply, withoutReply] = Object.keys(votes);
+      expect(votes[withReply].raw_reply).toBe(rawReply);
+      expect('raw_reply' in votes[withoutReply]).toBe(false);
     });
 
     it('handles session save failure gracefully', async () => {

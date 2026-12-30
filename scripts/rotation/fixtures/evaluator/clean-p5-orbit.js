@@ -1,7 +1,4 @@
-// clean-control p5 orbit
-function setup() {
-  createCanvas(400, 400);
-}
+function setup() { createCanvas(400, 400); }
 function draw() {
   background(10, 12, 20);
   translate(width / 2, height / 2);

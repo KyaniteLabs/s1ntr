@@ -238,4 +238,19 @@ describe('renderTree', () => {
     const highIdx = result.indexOf('ChildHigh');
     expect(highIdx).toBeLessThan(lowIdx);
   });
+
+  it('guards against cycles in parentId graphs without infinite recursion', () => {
+    const nodes = [
+      makeNode('root', 'Root', { parentId: null, weight: 1.0 }),
+      makeNode('a', 'NodeA', { parentId: 'root', weight: 0.8 }),
+      makeNode('b', 'NodeB', { parentId: 'a', weight: 0.6 }),
+    ];
+    // Introduce a cycle back from root's child subtree into a visited ancestor
+    nodes.push(makeNode('a', 'NodeA-dup', { parentId: 'b', weight: 0.5 }));
+    const result = renderTree(nodes);
+    expect(result).toContain('### Root');
+    expect(result).toContain('├─ NodeA');
+    expect(result).toContain('├─ NodeB');
+    expect(result).not.toContain('NodeA-dup');
+  });
 });

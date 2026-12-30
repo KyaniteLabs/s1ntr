@@ -25,6 +25,11 @@ vi.mock('../../../src/config/ConfigLoader.js', () => ({
   getEffectiveConfig: vi.fn().mockResolvedValue({ baseUrl: '', model: '', apiKey: '' }),
 }));
 
+vi.mock('../../../src/config/RoleConfig.js', () => ({
+  loadRoleConfig: vi.fn().mockResolvedValue({}),
+  isFatalRoleConfigError: vi.fn().mockReturnValue(false),
+}));
+
 vi.mock('../../../src/llm/PromptBuilder.js', () => ({
   PromptBuilder: class {
     build = vi.fn().mockReturnValue({ system: 'sys', user: 'usr', combined: 'combined' });
@@ -220,8 +225,24 @@ describe('HTMLWebGenerator', () => {
     expect(result).not.toContain('innerHTML = label');
     expect(mockComplete).toHaveBeenCalledTimes(2);
     expect(mockComplete.mock.calls[0]?.[0].prompt).toContain('Do not assign dynamic values');
-    expect(mockComplete.mock.calls[0]?.[0].prompt).toContain('near-white');
+    expect(mockComplete.mock.calls[0]?.[0].prompt).toContain('Creative web-art brief:');
     expect(mockComplete.mock.calls[1]?.[0].prompt).toContain('document.createElement');
-    expect(mockComplete.mock.calls[1]?.[0].prompt).toContain('saturated mid-tone colors');
+    expect(mockComplete.mock.calls[1]?.[0].prompt).toContain('Previous attempt failed validation:');
+    expect(mockComplete.mock.calls[1]?.[0].prompt).toContain('innerHTML assigned a dynamic value');
+  });
+
+  it('wires title, darkMode, responsive, and includeAnimations options into the prompt', async () => {
+    const gen = new HTMLWebGenerator();
+    await gen.generate('editorial landing page', {
+      title: 'Kyanite Studio',
+      darkMode: false,
+      responsive: true,
+      includeAnimations: true,
+    });
+    const sentPrompt = mockComplete.mock.calls[0]?.[0].prompt as string;
+    expect(sentPrompt).toContain('Document <title>: Kyanite Studio');
+    expect(sentPrompt).toContain('light mode palette');
+    expect(sentPrompt).toContain('responsive');
+    expect(sentPrompt).toContain('prefers-reduced-motion');
   });
 });

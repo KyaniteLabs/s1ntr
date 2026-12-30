@@ -6,7 +6,6 @@ import { chromium, type Page } from 'playwright';
 import { buildSyncPreviewHtml } from '../../gui/src/gui/syncPreview';
 import { GenericWrapper } from '../../src/core/wrappers/GenericWrapper';
 import { HTMLWrapper } from '../../src/utils/htmlWrapper';
-
 type RenderItem = { domain: string; html: string; sourceLabel: string };
 type RenderedItem = RenderItem & { htmlPath: string; url?: string };
 type VisualProofMetrics = {
@@ -28,25 +27,8 @@ type VisualProofMetrics = {
   hyperframesPreviewShell: boolean;
   monitor: { errors?: Array<{ level: string; message: string }> };
 };
-
 type Args = { input?: string; out: string };
-
-const ARTIST_OUTPUT_DOMAINS = [
-  'p5',
-  'three',
-  'svg',
-  'glsl',
-  'hydra',
-  'strudel',
-  'tone',
-  'revideo',
-  'hyperframes',
-  'ascii',
-  'kinetic',
-  'textgen',
-  'organism',
-] as const;
-
+const ARTIST_OUTPUT_DOMAINS = ['p5', 'three', 'svg', 'glsl', 'hydra', 'strudel', 'tone', 'revideo', 'hyperframes', 'ascii', 'kinetic', 'textgen', 'organism',] as const;
 function parseArgs(argv: string[]): Args {
   const args: Args = { out: path.join('.omx', 'proof', 'visual-output-preview-contract') };
   for (let i = 0; i < argv.length; i += 1) {
@@ -60,11 +42,9 @@ function parseArgs(argv: string[]): Args {
   }
   return args;
 }
-
 function escapeHtml(value: string): string {
   return String(value).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 }
-
 function monitorScript(domain: string): string {
   return `<script>
 window.__liminalVisualProof = { domain: ${JSON.stringify(domain)}, errors: [], ready: false };
@@ -80,25 +60,20 @@ window.addEventListener('unhandledrejection', (event) => window.__liminalVisualP
 window.addEventListener('load', () => setTimeout(() => { window.__liminalVisualProof.ready = true; }, 600));
 </script>`;
 }
-
 function injectMonitor(html: string, domain: string): string {
   const script = monitorScript(domain);
   if (/<\/head>/i.test(html)) return html.replace(/<\/head>/i, `${script}\n</head>`);
   return `${html}\n${script}`;
 }
-
 function textPreview(title: string, code: string): string {
   return `<!doctype html><html><head><meta charset="utf-8"><title>${escapeHtml(title)}</title><style>:root{color-scheme:dark}body{margin:0;min-height:100vh;display:grid;place-items:center;background:radial-gradient(circle at 18% 18%,rgba(56,189,248,.2),transparent 30%),#05070d;color:#eaf2ff;font:clamp(22px,4.2vw,58px)/1.08 ui-monospace,monospace;padding:32px}pre{white-space:pre-wrap;border:1px solid #334155;border-radius:24px;padding:clamp(24px,5vw,72px);min-width:min(820px,92vw);min-height:min(420px,70vh);display:grid;place-items:center;background:linear-gradient(135deg,rgba(13,19,32,.96),rgba(15,23,42,.72));box-shadow:0 28px 90px rgba(0,0,0,.42);text-align:center}</style></head><body><pre data-textgen-preview-shell>${escapeHtml(code)}</pre></body></html>`;
 }
-
 function svgPreview(code: string): string {
   return `<!doctype html><html><head><meta charset="utf-8"><title>SVG preview</title><style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:radial-gradient(circle at 20% 16%,rgba(125,211,252,.2),transparent 30%),#0b1020}.card{padding:clamp(28px,5vw,72px);border-radius:28px;background:#fff;box-shadow:0 28px 90px rgba(0,0,0,.42)}svg{width:min(72vmin,760px);max-width:82vw;max-height:82vh;height:auto;display:block}</style></head><body><div class="card" data-svg-preview-shell>${code}</div></body></html>`;
 }
-
 function kineticFixture(): string {
   return `<!doctype html><html><head><meta charset="utf-8"><title>Kinetic preview</title><style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:#030405;color:white;font:800 48px system-ui}.word{animation:spin 5s linear infinite;text-shadow:0 0 20px #9ff}@keyframes spin{to{transform:rotate(360deg)}}</style></head><body><div class="word">ORBIT</div></body></html>`;
 }
-
 function hyperframesFixture(): string {
   return HTMLWrapper.wrap(`<!doctype html>
 <html>
@@ -129,7 +104,6 @@ function hyperframesFixture(): string {
 </body>
 </html>`, { domain: 'hyperframes', title: 'Sinter HyperFrames Preview' });
 }
-
 function fixtureItems(): RenderItem[] {
   return [
     { domain: 'p5', sourceLabel: 'fixture p5', html: buildSyncPreviewHtml('function setup(){createCanvas(480,320)} function draw(){background(5,8,16); fill(80,220,255); circle(width/2+sin(frameCount*.05)*80,height/2,38)}') },
@@ -146,7 +120,6 @@ function fixtureItems(): RenderItem[] {
     { domain: 'textgen', sourceLabel: 'fixture textgen', html: textPreview('Text art', 'D R E A M\n  MACHINE\n    IN LOOPS\n      REMEMBERS\n        LIGHT') },
   ];
 }
-
 function domainHtml(domain: string, filePath: string): string {
   const code = fs.readFileSync(filePath, 'utf8');
   if (domain === 'p5' || domain === 'three') return buildSyncPreviewHtml(code);
@@ -161,16 +134,10 @@ function domainHtml(domain: string, filePath: string): string {
   if (domain === 'html' || domain === 'kinetic') return code;
   return textPreview(domain, code);
 }
-
 function itemsFromReceipt(receiptPath: string): RenderItem[] {
   const receipt = JSON.parse(fs.readFileSync(receiptPath, 'utf8'));
-  return (receipt.domains || []).map((item: { domain: string; artifactPath: string }) => ({
-    domain: item.domain,
-    sourceLabel: item.artifactPath,
-    html: domainHtml(item.domain, path.resolve(item.artifactPath)),
-  }));
+  return (receipt.domains || []).map((item: { domain: string; artifactPath: string }) => ({ domain: item.domain, sourceLabel: item.artifactPath, html: domainHtml(item.domain, path.resolve(item.artifactPath)), }));
 }
-
 function validateOutputMatrix(domains: string[]): string[] {
   const expected = new Set<string>(ARTIST_OUTPUT_DOMAINS);
   const actual = new Set(domains);
@@ -181,46 +148,26 @@ function validateOutputMatrix(domains: string[]): string[] {
     ...genericHtml,
   ];
 }
-
 function contractErrorsForDomain(domain: string, metrics: VisualProofMetrics): string[] {
   const canvasDomains = new Set(['p5', 'three', 'glsl', 'hydra', 'organism']);
   return [
     canvasDomains.has(domain) && (metrics.canvasCount < 1 || metrics.largestCanvasAreaRatio < 0.08)
       ? `${domain} is missing a browser-visible canvas`
       : '',
-    domain === 'svg' && (metrics.svgCount < 1 || metrics.largestSvgAreaRatio < 0.08)
-      ? 'SVG preview is too small or missing'
-      : '',
-    domain === 'ascii' && (metrics.bodyTextLength < 40 || metrics.primaryTextBlockAreaRatio < 0.08)
-      ? 'ASCII preview text block is too small'
-      : '',
+    domain === 'svg' && (metrics.svgCount < 1 || metrics.largestSvgAreaRatio < 0.08) ? 'SVG preview is too small or missing' : '',
+    domain === 'ascii' && (metrics.bodyTextLength < 40 || metrics.primaryTextBlockAreaRatio < 0.08) ? 'ASCII preview text block is too small' : '',
     domain === 'textgen' && (metrics.bodyTextLength < 20 || metrics.primaryTextBlockAreaRatio < 0.08)
       ? 'Textgen preview text block is too small'
       : '',
-    domain === 'kinetic' && metrics.cssAnimationCount < 1
-      ? 'Kinetic preview is missing visible CSS animation'
-      : '',
-    domain === 'strudel' && !metrics.strudelCodeVisible
-      ? 'Strudel preview is missing visible source code'
-      : '',
-    domain === 'revideo' && !metrics.revideoTimelinePreview
-      ? 'Revideo preview is missing the rendered timeline shell'
-      : '',
-    domain === 'tone' && !metrics.tonePreviewShell
-      ? 'Tone preview is missing the polished audio shell'
-      : '',
-    domain === 'tone' && !metrics.toneTempoSynced
-      ? 'Tone preview is missing tempo-synced visual feedback'
-      : '',
-    domain === 'tone' && !metrics.toneEmbeddedPlayableControl
-      ? 'Tone preview is missing the generated playback control'
-      : '',
-    domain === 'hyperframes' && !metrics.hyperframesPreviewShell
-      ? 'HyperFrames preview is missing the composition shell'
-      : '',
+    domain === 'kinetic' && metrics.cssAnimationCount < 1 ? 'Kinetic preview is missing visible CSS animation' : '',
+    domain === 'strudel' && !metrics.strudelCodeVisible ? 'Strudel preview is missing visible source code' : '',
+    domain === 'revideo' && !metrics.revideoTimelinePreview ? 'Revideo preview is missing the rendered timeline shell' : '',
+    domain === 'tone' && !metrics.tonePreviewShell ? 'Tone preview is missing the polished audio shell' : '',
+    domain === 'tone' && !metrics.toneTempoSynced ? 'Tone preview is missing tempo-synced visual feedback' : '',
+    domain === 'tone' && !metrics.toneEmbeddedPlayableControl ? 'Tone preview is missing the generated playback control' : '',
+    domain === 'hyperframes' && !metrics.hyperframesPreviewShell ? 'HyperFrames preview is missing the composition shell' : '',
   ].filter(Boolean);
 }
-
 async function writeGalleryAssets(outDir: string, results: Array<{ domain: string; screenshot: string; source: string }>, page: Page): Promise<void> {
   const gallery = [
     '<!doctype html><html><head><meta charset="utf-8"><title>Sinter output proof gallery</title>',
@@ -238,7 +185,6 @@ async function writeGalleryAssets(outDir: string, results: Array<{ domain: strin
   await page.goto(pathToFileURL(galleryPath).href, { waitUntil: 'load', timeout: 45_000 });
   await page.screenshot({ path: path.join(outDir, 'contact-sheet.png'), fullPage: true });
 }
-
 async function listen(server: http.Server): Promise<string> {
   return await new Promise((resolve, reject) => {
     server.on('error', reject);
@@ -249,22 +195,13 @@ async function listen(server: http.Server): Promise<string> {
     });
   });
 }
-
 async function startOrganismPreview(): Promise<{ item: RenderedItem; close: () => Promise<void> }> {
   const { default: createApp } = await import('../../gui/server.js');
   const app = createApp();
   const server = http.createServer(app);
   const url = await listen(server);
-  const code = JSON.stringify({
-    type: 'organism',
-    musicCode: '$: s("bd sd").gain(0.7)',
-    visualCode: 'osc(10, 0.1, 1).kaleid(4).out()',
-  });
-  await fetch(`${url}/api/preview/run`, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ code, version: 7001 }),
-  });
+  const code = JSON.stringify({ type: 'organism', musicCode: '$: s("bd sd").gain(0.7)', visualCode: 'osc(10, 0.1, 1).kaleid(4).out()', });
+  await fetch(`${url}/api/preview/run`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ code, version: 7001 }), });
   return {
     item: {
       domain: 'organism',
@@ -276,7 +213,6 @@ async function startOrganismPreview(): Promise<{ item: RenderedItem; close: () =
     close: () => new Promise((resolve) => server.close(() => resolve())),
   };
 }
-
 async function main() {
   const args = parseArgs(process.argv.slice(2));
   const outDir = path.resolve(args.out);
@@ -284,7 +220,6 @@ async function main() {
   const renderedDir = path.join(outDir, 'rendered');
   fs.mkdirSync(screenshotDir, { recursive: true });
   fs.mkdirSync(renderedDir, { recursive: true });
-
   const items = args.input ? itemsFromReceipt(args.input) : fixtureItems();
   const rendered: RenderedItem[] = items.map((item) => {
     const htmlPath = path.join(renderedDir, `${item.domain}.html`);
@@ -293,7 +228,6 @@ async function main() {
   });
   const organismPreview = await startOrganismPreview();
   rendered.push(organismPreview.item);
-
   const server = http.createServer((request, response) => {
     const domain = decodeURIComponent((request.url || '/').slice(1));
     const item = rendered.find((candidate) => candidate.domain === domain && !candidate.url);
@@ -309,14 +243,11 @@ async function main() {
   const browser = await chromium.launch({ headless: true });
   const page = await browser.newPage({ viewport: { width: 1440, height: 1000 }, deviceScaleFactor: 1 });
   const results = [];
-
   for (const item of rendered) {
     const browserErrors: string[] = [];
     page.removeAllListeners('console');
     page.removeAllListeners('pageerror');
-    page.on('console', (message) => {
-      if (message.type() === 'error') browserErrors.push(message.text());
-    });
+    page.on('console', (message) => { if (message.type() === 'error') browserErrors.push(message.text()); });
     page.on('pageerror', (error) => browserErrors.push(error.message));
     await page.goto(item.url || `${url}/${encodeURIComponent(item.domain)}`, { waitUntil: 'domcontentloaded', timeout: 45_000 });
     if (item.domain === 'tone') await page.locator('button').first().click({ timeout: 5_000 }).catch(() => undefined);
@@ -371,7 +302,6 @@ async function main() {
       metrics,
     });
   }
-
   const matrixErrors = validateOutputMatrix(results.map((result) => result.domain));
   if (matrixErrors.length > 0) {
     results.push({
@@ -381,25 +311,7 @@ async function main() {
       html: '',
       browserErrors: matrixErrors,
       monitorErrors: [],
-      metrics: {
-        canvasCount: 0,
-        svgCount: 0,
-        videoCount: 0,
-        audioCount: 0,
-        buttonCount: 0,
-        bodyTextLength: 0,
-        largestCanvasAreaRatio: 0,
-        largestSvgAreaRatio: 0,
-        primaryTextBlockAreaRatio: 0,
-        cssAnimationCount: 0,
-        strudelCodeVisible: false,
-        revideoTimelinePreview: false,
-        tonePreviewShell: false,
-        toneTempoSynced: false,
-        toneEmbeddedPlayableControl: false,
-        hyperframesPreviewShell: false,
-        monitor: {},
-      },
+      metrics: { canvasCount: 0, svgCount: 0, videoCount: 0, audioCount: 0, buttonCount: 0, bodyTextLength: 0, largestCanvasAreaRatio: 0, largestSvgAreaRatio: 0, primaryTextBlockAreaRatio: 0, cssAnimationCount: 0, strudelCodeVisible: false, revideoTimelinePreview: false, tonePreviewShell: false, toneTempoSynced: false, toneEmbeddedPlayableControl: false, hyperframesPreviewShell: false, monitor: {}, },
     });
   }
   await writeGalleryAssets(outDir, results.filter((result) => result.screenshot), page);
@@ -425,8 +337,4 @@ async function main() {
   console.log(JSON.stringify({ outDir: report.outDir, checked: results.length, failures: failures.map((failure) => failure.domain) }, null, 2));
   process.exit(failures.length > 0 ? 1 : 0);
 }
-
-main().catch((error) => {
-  console.error(error instanceof Error ? error.stack || error.message : String(error));
-  process.exit(1);
-});
+main().catch((error) => { console.error(error instanceof Error ? error.stack || error.message : String(error)); process.exit(1); });

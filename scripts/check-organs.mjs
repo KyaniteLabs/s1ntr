@@ -1,13 +1,4 @@
 #!/usr/bin/env node
-// Organ registry gate (Simon 2026-11-19: "every internal organ must be tested, ran, used and wired up").
-//  1. every top-level src/ directory is listed in test/organs/registry.json;
-//  2. an INTEGRATED entry carries all four proofs, each with evidence: tested (existing test file),
-//     ran (spawned run, command + log/artifact line), used (a test that fails when the organ is bypassed),
-//     wired (default operator path, or a named flag if risky);
-//  3. any other status needs a reason, a review date and the exact `gaps` (which of the four are missing);
-//  4. a new organ-shaped file (Engine/Loop/Bandit/Learner/Gate/Judge/...) under src/ must be in
-//     registry.organShapeBaseline or registry.files, so a new organ cannot arrive unregistered.
-// `--table` prints the organ x four-proof table (work/organ-proof.md).
 import { readFileSync, readdirSync, existsSync, statSync } from 'node:fs';
 import path from 'node:path';
 const file = JSON.parse(readFileSync('test/organs/registry.json', 'utf8'));
@@ -16,7 +7,6 @@ const today = new Date().toISOString().slice(0, 10);
 const PROOFS = ['tested', 'ran', 'used', 'wired'];
 const SHAPE = /(Engine|Loop|Bandit|Learner|Gate|Judge|Critic|Synthesizer|Sequencer|Compressor|Harvester|Runtime|Guard)\.tsx?$/;
 const errors = [];
-
 function walk(dir, out = []) {
   for (const n of readdirSync(dir)) {
     const p = path.join(dir, n);
@@ -31,7 +21,6 @@ function checkProof(name, e, isFile) {
   if (!e.test || !existsSync(e.test)) errors.push(`${name}: INTEGRATED but test ${e.test} is missing`);
   else if (isFile && e.token && !readFileSync(e.test, 'utf8').includes(e.token)) errors.push(`${name}: test ${e.test} does not contain "${e.token}"`);
   void t;
-  // Dogfood 2026-11-19: a row that claims all four proofs must show a real captured output sample.
   if (typeof e.output !== 'string' || !existsSync(e.output)) errors.push(`${name}: INTEGRATED but output sample ${e.output ?? '(none)'} is missing (run the organ, trim stdout to ~60 lines into test/organs/outputs/<organ>.txt)`);
   else {
     const sample = readFileSync(e.output, 'utf8');
@@ -51,7 +40,6 @@ function checkEntry(name, e, isFile) {
     if (e.status !== 'UNAUDITED') errors.push(`${name}: ${e.status} must list its exact gaps (which of ${PROOFS.join('/')} is missing)`);
   } else for (const g of e.gaps) if (!PROOFS.includes(g.split(':')[0])) errors.push(`${name}: gap "${g}" must start with one of ${PROOFS.join('/')}`);
 }
-
 if (process.argv.includes('--table')) {
   const rows = [['organ', 'status', 'what it does', 'how it helps the artwork', ...PROOFS]];
   const cell = (e, k) => (e.proof?.[k] ? `OK: ${e.proof[k]}` : `GAP: ${(e.gaps ?? []).filter(g => g.startsWith(k)).map(g => g.slice(k.length + 1)).join('; ') || 'not audited'}`);
@@ -59,7 +47,6 @@ if (process.argv.includes('--table')) {
   console.log(rows.map(r => `| ${r.join(' | ').replace(/\n/g, ' ')} |`).flatMap((l, i) => i === 0 ? [l, `|${' --- |'.repeat(rows[0].length)}`] : [l]).join('\n'));
   process.exit(0);
 }
-
 for (const d of readdirSync('src').filter(n => statSync(`src/${n}`).isDirectory())) {
   if (!reg[d]) errors.push(`src/${d}: not in test/organs/registry.json (add the organ test, or list it with a reason)`);
 }

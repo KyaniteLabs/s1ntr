@@ -1,5 +1,4 @@
 import { PromptLibrary } from './PromptLibrary.js';
-
 PromptLibrary.register({
   id: 'audio.voice-to-visual',
   version: '2.2.0',

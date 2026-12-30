@@ -187,7 +187,7 @@ describe('analytics: the spawned site daemon sends events to the configured host
       const base = env({ SINTER_SITE_ASSET_DIR: assets, SINTER_DEBUG: '1' });
       const seed = await runSinterAsync(['site', 'seed', '--slots', '2'], base, cwd);
       expect(seed.status, seed.out).toBe(0);
-      const e = { ...base, LIMINAL_POSTHOG_KEY: 'phc_test_not_real', LIMINAL_POSTHOG_HOST: host };
+      const e = { ...base, LIMINAL_POSTHOG_KEY: 'phc_test_not_real', LIMINAL_POSTHOG_HOST: host, SINTER_TELEMETRY_OPT_IN: '1' };
       const before = fake.generated.length;
       const evolve = await runSinterAsync(['site', 'evolve', '--once'], e, cwd);
       expect(evolve.status, evolve.out).toBe(0);

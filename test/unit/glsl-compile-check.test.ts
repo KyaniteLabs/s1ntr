@@ -1,8 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 // ---------------------------------------------------------------------------
-// Mock puppeteer at the package level so getOrCreateBrowser (which calls
-// puppeteer.launch) can be controlled without needing to match the module path
+// Mock playwright at the package level so getOrCreateBrowser (which calls
+// chromium.launch) can be controlled without needing to match the module path
 // of the lazy import inside getOrCreateBrowser.
 // ---------------------------------------------------------------------------
 
@@ -16,11 +16,14 @@ function makeFakePage(result: unknown) {
 
 let fakePage: ReturnType<typeof makeFakePage> = makeFakePage({ error: null });
 
-vi.mock('puppeteer', () => ({
-  launch: vi.fn(async () => ({
-    newPage: vi.fn(async () => fakePage),
-    close: vi.fn(async () => {}),
-  })),
+vi.mock('playwright', () => ({
+  chromium: {
+    launch: vi.fn(async () => ({
+      newPage: vi.fn(async () => fakePage),
+      close: vi.fn(async () => {}),
+      isConnected: () => true,
+    })),
+  },
 }));
 
 beforeEach(() => {
@@ -235,8 +238,8 @@ describe('checkGLSLCompile', () => {
   });
 
   it('returns infra-unavailable when browser launch fails', async () => {
-    const { launch } = await import('puppeteer');
-    vi.mocked(launch).mockRejectedValueOnce(new Error('ENOENT'));
+    const { chromium } = await import('playwright');
+    vi.mocked(chromium.launch).mockRejectedValueOnce(new Error('ENOENT'));
     const { checkGLSLCompile } = await import('../../src/utils/glsl-compile-check.js');
     const result = await checkGLSLCompile(validShader);
     expect(result.status).toBe('infra-unavailable');

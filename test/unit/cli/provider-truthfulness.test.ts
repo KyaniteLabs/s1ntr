@@ -59,7 +59,10 @@ describe('ADV-MISO-004 CLI provider truthfulness surface', () => {
   it('wires --provider into generator-only env vars for env-over-file resolution', async () => {
     // Static-source contract (ADV-MISO-004): --provider must set the env vars
     // that RoleConfig reads without mutating evaluator, harness, or studio.
-    const source = await fs.readFile(binPath, 'utf-8');
+    const source = [
+      await fs.readFile(binPath, 'utf-8'),
+      await fs.readFile(path.join(repoRoot, 'bin', 'lib', 'providerCli.mjs'), 'utf-8'),
+    ].join('\n');
     expect(source).toContain("const envPrefix = 'LIMINAL_GENERATOR'");
     expect(source).toContain('providerKey');
     expect(source).toMatch(/\[`\$\{envPrefix\}_PROVIDER`\]\s*=\s*providerKey/);

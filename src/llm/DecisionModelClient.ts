@@ -1,98 +1,93 @@
-/**
- * DecisionModelClient - typed calls to decision models (Liquid AI d1 family).
- *
- * A decision model is not an LLM. It never generates tokens: one forward pass
- * answers named, typed questions about a `state` (text plus optional images)
- * with calibrated outputs. LLMClient refuses these models, so this is their
- * only way in.
- *
- * Transport: the llama.cpp server route `POST <baseUrl>/v1/systemone` with body
- * `{ state, images, questions }`, answering `{ answers: { <name>: ... } }`
- * (docs.liquid.ai/lfm/models/d1-2b). That route supports only `noul`
- * (P(yes)), single `choice` and `score` questions, so other types are refused
- * before any network call rather than sent and misread.
- *
- * Every answer is validated. A missing or malformed answer is an error, never a
- * neutral default: a decision seat must not silently "decide" 0.5.
- */
-
 import { CapabilityRegistry } from './CapabilityRegistry.js';
 import { assertProviderAttemptAllowed } from './LLMClient.js';
 import { TIMEOUT_EVALUATOR_MS } from '../constants/limits.js';
-
+import { sanitizeLLMEndpoint, sanitizeLLMErrorBody } from './errors.js';
 export type DecisionQuestion =
   | { readonly type: 'noul'; readonly instructions: string }
-  | { readonly type: 'choice'; readonly instructions: string;
-    readonly criteria: Readonly<Record<string, string>> }
-  | { readonly type: 'score'; readonly instructions: string;
-    readonly criteria: readonly string[] };
-
+  | { readonly type: 'choice'; readonly instructions: string; readonly criteria: Readonly<Record<string, string>> }
+  | { readonly type: 'score'; readonly instructions: string; readonly criteria: readonly string[] };
 export type DecisionAnswer =
   | { readonly type: 'noul'; readonly probability: number }
-  | { readonly type: 'choice'; readonly choice: string;
-    readonly probabilities?: Readonly<Record<string, number>> }
+  | { readonly type: 'choice'; readonly choice: string; readonly probabilities?: Readonly<Record<string, number>> }
   | { readonly type: 'score'; readonly score: number; readonly label: string };
-
-export interface DecisionImage {
-  readonly mimeType: string;
-  readonly data: Buffer;
-}
-
-export interface DecisionRequest {
-  readonly state: string;
-  readonly questions: Readonly<Record<string, DecisionQuestion>>;
-  readonly images?: readonly DecisionImage[];
-}
-
-export interface DecisionResult {
-  readonly model: string;
-  readonly answers: Readonly<Record<string, DecisionAnswer>>;
-}
-
+export interface DecisionImage { readonly mimeType: string; readonly data: Buffer; }
+export interface DecisionRequest { readonly state: string; readonly questions: Readonly<Record<string, DecisionQuestion>>; readonly images?: readonly DecisionImage[]; }
+export interface DecisionResult { readonly model: string; readonly answers: Readonly<Record<string, DecisionAnswer>>; }
 export interface DecisionModelClientConfig {
   readonly baseUrl: string;
   readonly model: string;
   readonly timeoutMs?: number;
-  /**
-   * Plain http to a non-loopback host sends the state and images unencrypted
-   * and unauthenticated; it needs this explicit opt-in. https is always allowed.
-   */
   readonly allowRemoteHttp?: boolean;
-  /** Retries after a cold-start 503 or a connection failure (default 2). */
   readonly retries?: number;
-  /** Injected for tests; defaults to global fetch. */
   readonly fetchImpl?: typeof fetch;
-  /** Injected for tests; defaults to setTimeout. */
   readonly sleepImpl?: (ms: number) => Promise<void>;
 }
-
-// d1 on llama.cpp can queue behind a cold load; 30 s failed real runs into
-// bug 17. Callers should pass the evaluator role timeout (#1423 bug 35).
 const DEFAULT_TIMEOUT_MS = TIMEOUT_EVALUATOR_MS;
 const DEFAULT_RETRIES = 2;
 const RETRY_BASE_MS = 1_000;
-
 function isLoopbackHost(hostname: string): boolean {
   const host = hostname.toLowerCase().replace(/^\[|\]$/g, '');
   return host === 'localhost' || host === '::1' || /^127(\.\d{1,3}){3}$/.test(host);
 }
-
-/** Connection-level failures and llama.cpp's "model loading" 503 clear on their own. */
 function isRetryableDecisionFailure(error: unknown, status?: number): boolean {
   if (status !== undefined) return status === 503;
   if (!(error instanceof Error) || error.name === 'TimeoutError' || error.name === 'AbortError') return false;
   return /fetch failed|econnrefused|econnreset|socket hang up/i.test(
     `${error.message} ${String((error as { cause?: { code?: unknown } }).cause?.code ?? '')}`);
 }
+const ERROR_BODY_MAX_BYTES = 8192;
+const ERROR_BODY_SNIPPET_LIMIT = 400;
+async function readBoundedText(response: Response, maxBytes = ERROR_BODY_MAX_BYTES): Promise<string> {
+  if (!response.body || typeof response.body.getReader !== 'function') {
+    if (typeof response.text !== 'function') return '';
+    const text = await response.text().catch(() => '');
+    return text.slice(0, maxBytes);
+  }
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  let reachedEof = false;
+  try {
+    while (total < maxBytes) {
+      const { done, value } = await reader.read();
+      if (done || !value) {
+        reachedEof = true;
+        break;
+      }
+      const remaining = maxBytes - total;
+      if (value.byteLength > remaining) {
+        chunks.push(value.subarray(0, remaining));
+        total += remaining;
+        break;
+      }
+      chunks.push(value);
+      total += value.byteLength;
+    }
+  } catch {
+    // Return any bytes already buffered.
+  } finally {
+    if (!reachedEof) {
+      await reader.cancel().catch(() => undefined);
+    }
+    reader.releaseLock();
+  }
+  return Buffer.concat(chunks, total).toString('utf8');
+}
+function redactDecisionErrorBody(rawBody: string): string {
+  const collapsed = sanitizeLLMEndpoint(rawBody.replace(/\s+/g, ' ').trim());
+  const redactedHeaders = collapsed
+    .replace(/(authorization\s*[:=]\s*(?:basic|bearer|digest|token)\s+)[^\s,;'"}\]]+/gi, '$1[REDACTED]')
+    .replace(/(authorization\s*[:=]\s*)(?!(?:basic|bearer|digest|token)\s+\[REDACTED\])[^\s,;'"}\]]+/gi, '$1[REDACTED]')
+    .replace(/(?<![?&])((?:x-api-key|api-key|api_key)\s*[:=]\s*)[^\s&,;'"}\]]+/gi, '$1[REDACTED]');
+  return sanitizeLLMErrorBody(redactedHeaders, ERROR_BODY_SNIPPET_LIMIT);
+}
 const SUPPORTED_TYPES = new Set(['noul', 'choice', 'score']);
-
 export class DecisionModelClient {
   private readonly baseUrl: string;
   private readonly timeoutMs: number;
   private readonly fetchImpl: typeof fetch;
   private readonly retries: number;
   private readonly sleep: (ms: number) => Promise<void>;
-
   constructor(private readonly config: DecisionModelClientConfig) {
     if (!config.model || !CapabilityRegistry.isDecisionModel(config.model)) {
       throw new Error(`DECISION_MODEL_KIND_MISMATCH: ${config.model || '(empty)'} is not a decision model`);
@@ -110,11 +105,7 @@ export class DecisionModelClient {
     this.retries = Math.max(0, Math.floor(config.retries ?? DEFAULT_RETRIES));
     this.sleep = config.sleepImpl ?? (ms => new Promise(resolve => setTimeout(resolve, ms)));
   }
-
-  get model(): string {
-    return this.config.model;
-  }
-
+  get model(): string { return this.config.model; }
   async decide(request: DecisionRequest): Promise<DecisionResult> {
     validateRequest(request);
     const body = {
@@ -127,23 +118,15 @@ export class DecisionModelClient {
     let payload: unknown;
     try {
       payload = await response.json();
-    } catch {
-      throw new Error('DECISION_RESPONSE_INVALID: body is not JSON');
-    }
+    } catch { throw new Error('DECISION_RESPONSE_INVALID: body is not JSON'); }
     return { model: this.config.model, answers: parseAnswers(payload, request.questions) };
   }
-
   private async post(body: string): Promise<Response> {
     for (let attempt = 0; ; attempt++) {
       await assertProviderAttemptAllowed();
       let response: Response;
       try {
-        response = await this.fetchImpl(`${this.baseUrl}/v1/systemone`, {
-          method: 'POST',
-          headers: { 'content-type': 'application/json' },
-          body,
-          signal: AbortSignal.timeout(this.timeoutMs),
-        });
+        response = await this.fetchImpl(`${this.baseUrl}/v1/systemone`, { method: 'POST', headers: { 'content-type': 'application/json' }, body, signal: AbortSignal.timeout(this.timeoutMs), });
       } catch (error) {
         if (attempt < this.retries && isRetryableDecisionFailure(error)) {
           await this.sleep(RETRY_BASE_MS * 2 ** attempt);
@@ -153,18 +136,18 @@ export class DecisionModelClient {
       }
       if (response.ok) return response;
       if (attempt < this.retries && isRetryableDecisionFailure(undefined, response.status)) {
+        await response.body?.cancel().catch(() => undefined);
         await this.sleep(RETRY_BASE_MS * 2 ** attempt);
         continue;
       }
-      throw new Error(`DECISION_TRANSPORT_FAILED: HTTP ${response.status}`);
+      const rawBody = await readBoundedText(response);
+      const snippet = redactDecisionErrorBody(rawBody);
+      throw new Error(`DECISION_TRANSPORT_FAILED: HTTP ${response.status}${snippet ? `: ${snippet}` : ''}`);
     }
   }
 }
-
 function validateRequest(request: DecisionRequest): void {
-  if (typeof request.state !== 'string' || request.state.trim() === '') {
-    throw new Error('DECISION_REQUEST_INVALID: state must be non-empty text');
-  }
+  if (typeof request.state !== 'string' || request.state.trim() === '') { throw new Error('DECISION_REQUEST_INVALID: state must be non-empty text'); }
   const entries = Object.entries(request.questions ?? {});
   if (entries.length === 0) throw new Error('DECISION_REQUEST_INVALID: at least one question is required');
   for (const [name, question] of entries) {
@@ -182,17 +165,10 @@ function validateRequest(request: DecisionRequest): void {
     }
   }
 }
-
-function isProbability(value: unknown): value is number {
-  return typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= 1;
-}
-
-function parseAnswers(payload: unknown,
-  questions: Readonly<Record<string, DecisionQuestion>>): Record<string, DecisionAnswer> {
+function isProbability(value: unknown): value is number { return typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= 1; }
+function parseAnswers(payload: unknown, questions: Readonly<Record<string, DecisionQuestion>>): Record<string, DecisionAnswer> {
   const answers = (payload as { answers?: unknown } | null)?.answers;
-  if (!answers || typeof answers !== 'object') {
-    throw new Error('DECISION_RESPONSE_INVALID: missing answers object');
-  }
+  if (!answers || typeof answers !== 'object') { throw new Error('DECISION_RESPONSE_INVALID: missing answers object'); }
   const out: Record<string, DecisionAnswer> = {};
   for (const [name, question] of Object.entries(questions)) {
     const raw = (answers as Record<string, unknown>)[name] as Record<string, unknown> | undefined;
@@ -201,9 +177,7 @@ function parseAnswers(payload: unknown,
   }
   return out;
 }
-
-function parseAnswer(name: string, question: DecisionQuestion,
-  raw: Record<string, unknown>): DecisionAnswer {
+function parseAnswer(name: string, question: DecisionQuestion, raw: Record<string, unknown>): DecisionAnswer {
   const bad = (why: string): never => { throw new Error(`DECISION_ANSWER_INVALID: ${name} ${why}`); };
   switch (question.type) {
     case 'noul':
@@ -214,10 +188,8 @@ function parseAnswer(name: string, question: DecisionQuestion,
       if (typeof choice !== 'string' || !(choice in question.criteria)) bad('choice is not one of the options');
       const probabilities = raw.probabilities;
       if (probabilities !== undefined) {
-        if (!probabilities || typeof probabilities !== 'object'
-          || !Object.values(probabilities).every(isProbability)) bad('probabilities are not all in [0,1]');
-        return { type: 'choice', choice: choice as string,
-          probabilities: probabilities as Record<string, number> };
+        if (!probabilities || typeof probabilities !== 'object' || !Object.values(probabilities).every(isProbability)) bad('probabilities are not all in [0,1]');
+        return { type: 'choice', choice: choice as string, probabilities: probabilities as Record<string, number> };
       }
       return { type: 'choice', choice: choice as string };
     }

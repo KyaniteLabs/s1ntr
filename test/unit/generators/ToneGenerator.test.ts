@@ -274,4 +274,31 @@ document.getElementById('startBtn').addEventListener('click', function() {
 
     await expect(gen.generate('warm drone')).rejects.toThrow('provider paths failed before returning valid Tone.js output');
   });
+
+  it('does not bypass validation via balanced delimiters when HTML or Tone security checks fail', async () => {
+    const unsafeHtml = '<!DOCTYPE html><html><head><meta charset="UTF-8"><title>Bad</title><script src="https://cdnjs.cloudflare.com/ajax/libs/tone/14.8.49/Tone.js"></script></head><body><button id="start">Start</button><script>eval("Tone.start()");</script></body></html>';
+    mockComplete
+      .mockResolvedValueOnce({ text: unsafeHtml, success: true })
+      .mockResolvedValueOnce({
+        text: '<!DOCTYPE html><html><head><meta charset="UTF-8"><title>Safe</title><script src="https://cdnjs.cloudflare.com/ajax/libs/tone/14.8.49/Tone.js"></script></head><body><button id="start">Start</button><script>document.getElementById("start").addEventListener("click", async () => { await Tone.start(); new Tone.Synth().toDestination().triggerAttackRelease("C4", "8n"); });</script></body></html>',
+        success: true,
+      });
+
+    const gen = new ToneGenerator();
+    const result = await gen.generate('132 bpm techno bassline', {
+      synth: 'fmsynth',
+      effects: ['reverb', 'delay'],
+    });
+
+    expect(result).not.toContain('eval(');
+    expect(mockComplete).toHaveBeenCalledTimes(2);
+    const firstPrompt = mockComplete.mock.calls[0]?.[0].prompt as string;
+    expect(firstPrompt).toContain('bpm.value=132');
+    expect(firstPrompt).toContain('Tone.fmsynth');
+    expect(firstPrompt).toContain('reverb, delay');
+    expect(firstPrompt).not.toContain('ambient synth audio');
+    const retryPrompt = mockComplete.mock.calls[1]?.[0].prompt as string;
+    expect(retryPrompt).toContain('Previous attempt failed validation:');
+    expect(retryPrompt).toContain('eval()');
+  });
 });

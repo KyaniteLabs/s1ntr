@@ -3,10 +3,10 @@
  */
 
 import { describe, it, expect, beforeEach } from 'vitest';
-import { GuidanceEngine } from '../../../src/chat/GuidanceEngine.js';
+import { GuidanceEngine } from '../../../src/conversation/GuidanceEngine.js';
 import { SemanticArtMemory } from '../../../src/brain/archive/SemanticArtMemory.js';
 import type { CompostMill } from '../../../src/compost/CompostMill.js';
-import type { GenerationContext } from '../../../src/chat/types.js';
+import type { GenerationContext } from '../../../src/conversation/types.js';
 
 // Mock CompostMill for testing
 const createMockCompostMill = (seedCount: number = 0): Partial<CompostMill> => ({

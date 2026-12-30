@@ -1,42 +1,21 @@
-/**
- * TaskRunner — Wraps RalphLoop.run() for ledger-tracked task execution.
- *
- * Does NOT subclass or extract RalphLoop. Composes it via a thin wrapper
- * that builds a structured prompt from the task manifest and records
- * every attempt in the TaskLedger.
- */
-
 import { RalphLoop } from '../core/RalphLoop.js';
 import { loadRoleConfig } from '../config/RoleConfig.js';
 import { resolvePromptTier } from '../prompts/PromptTier.js';
 import { Logger } from '../utils/Logger.js';
 import type { TaskLedger } from './TaskLedger.js';
 import type { TaskManifest, TaskAttempt } from './types.js';
-
-export interface TaskRunnerOptions {
-  maxIterations?: number;
-  signal?: AbortSignal;
-}
-
+export interface TaskRunnerOptions { maxIterations?: number; signal?: AbortSignal; }
 export const DEFAULT_TASK_ITERATIONS = 3;
-
 export class TaskRunner {
   constructor(
     private ledger: TaskLedger,
   ) {}
-
   async runTask(task: TaskManifest, options?: TaskRunnerOptions): Promise<TaskAttempt> {
     const attemptId = `att-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
     await this.warnIfCompactAgenticModel();
     const prompt = this.buildPrompt(task);
     const startTime = Date.now();
-
-    const result = await RalphLoop.run(prompt, {
-      maxIterations: options?.maxIterations ?? DEFAULT_TASK_ITERATIONS,
-      evaluationCriteria: task.scoringCriteria,
-      signal: options?.signal,
-    });
-
+    const result = await RalphLoop.run(prompt, { maxIterations: options?.maxIterations ?? DEFAULT_TASK_ITERATIONS, evaluationCriteria: task.scoringCriteria, signal: options?.signal, });
     const attempt: TaskAttempt = {
       id: attemptId,
       taskId: task.id,
@@ -51,8 +30,6 @@ export class TaskRunner {
       finalScore: result.finalScore,
       artifactRef: null,
     };
-
-    // Store generated code as a SinterFS artifact and link to attempt
     if (result.code) {
       const artifactRef = this.ledger.getFs().writeArtifact({
         kind: 'task-attempt',
@@ -62,17 +39,14 @@ export class TaskRunner {
       });
       attempt.artifactRef = artifactRef;
     }
-
     this.ledger.recordAttempt(attempt);
     return attempt;
   }
-
   private async warnIfCompactAgenticModel(): Promise<void> {
     const config = (await loadRoleConfig()).generator;
     if (resolvePromptTier(config.model, config.provider) === 'compact')
       Logger.warn('TaskRunner', `Ledger agentic prompt requires full-tier prompts; model "${config.model}" resolved compact, proceeding with full prompt.`);
   }
-
   private buildPrompt(task: TaskManifest): string {
     return [
       `Task: ${task.title}`,

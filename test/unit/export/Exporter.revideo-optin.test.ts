@@ -12,7 +12,7 @@
  *   - allowUpstreamRenderer: true -> the call reaches the upstream renderVideo()
  *                         boundary (mocked so no real render happens).
  *
- * The heavy browser (puppeteer) and ffmpeg (VideoExporter) boundaries are mocked
+ * The heavy browser (Playwright) and ffmpeg (VideoExporter) boundaries are mocked
  * so the test asserts path selection + wiring without a real browser/ffmpeg.
  * esbuild is left real (fast, local, deterministic). Output goes inside the repo
  * so VideoExporter's path sanitizer accepts it.
@@ -28,9 +28,9 @@ const mockScreenshot = vi.hoisted(() => vi.fn(async () => new Uint8Array([0x89, 
 const mockLaunch = vi.hoisted(() =>
   vi.fn(async () => ({
     newPage: async () => ({
-      setViewport: async () => {},
-      setRequestInterception: async () => {},
-      evaluateOnNewDocument: async () => {},
+      setViewportSize: async () => {},
+      route: async () => {},
+      addInitScript: async () => {},
       on: () => {},
       goto: async () => {},
       waitForFunction: async () => {},
@@ -51,7 +51,7 @@ vi.mock('../../../src/utils/browserAssetFallbacks.js', async (importOriginal) =>
   ...(await importOriginal<typeof import('../../../src/utils/browserAssetFallbacks.js')>()),
   resolveChromiumExecutablePath: () => '/opt/chromium',
 }));
-vi.mock('puppeteer', () => ({ default: { launch: mockLaunch } }));
+vi.mock('playwright', () => ({ chromium: { launch: mockLaunch } }));
 vi.mock('../../../src/export/VideoExporter.js', () => ({
   VideoExporter: class {
     framesToVideo = mockFramesToVideo;
@@ -80,8 +80,13 @@ import { createRef, waitFor } from '@revideo/core';
 
 export default makeScene2D("OptInScene", function* (view) {
   const rect = createRef<Rect>();
-  view.add(<Rect ref={rect} width={400} height={300} fill={'blue'} />);
-  yield* waitFor(1);
+  const accent = createRef<Rect>();
+  view.add(<Rect ref={rect} width={400} height={300} fill={'#1e293b'} radius={16} />);
+  view.add(<Rect ref={accent} width={160} height={120} fill={'#38bdf8'} radius={12} opacity={0.9} />);
+  yield* waitFor(0.5);
+  yield* rect().scale(1.1, 0.25);
+  yield* accent().rotation(45, 0.25);
+  yield* waitFor(0.5);
 });
 `;
 

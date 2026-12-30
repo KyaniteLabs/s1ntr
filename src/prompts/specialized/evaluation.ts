@@ -1,64 +1,7 @@
-/**
- * Specialized evaluation prompt for assessing creative output quality.
- *
- * Inspired by Print-OS's evaluation system with an anti-hallucination
- * protocol and structured scoring. Produces deterministic, evidence-grounded
- * assessments across multiple creative dimensions.
- *
- * @module prompts/specialized/evaluation
- */
-
 import { auditStanceBlock } from '../AuditStance.js';
-
-// ---------------------------------------------------------------------------
-// Types
-// ---------------------------------------------------------------------------
-
-/**
- * Configuration for a creative evaluation pass.
- *
- * @property dimensions     - Names of the scoring axes to evaluate.
- * @property scaleRange     - Inclusive [min, max] range for each dimension score.
- * @property requiredPassThreshold - Minimum overall score (average across dimensions) to consider the output passing.
- */
-export interface EvaluationCriteria {
-  dimensions: string[];
-  scaleRange: [number, number];
-  requiredPassThreshold: number;
-}
-
-// ---------------------------------------------------------------------------
-// Constants
-// ---------------------------------------------------------------------------
-
-/**
- * Low temperature for analytical precision — evaluation should be consistent
- * and evidence-driven, not creative or variable.
- */
+export interface EvaluationCriteria { dimensions: string[]; scaleRange: [number, number]; requiredPassThreshold: number; }
 export const EVALUATION_TEMPERATURE = 0.2;
-
-/**
- * Default evaluation criteria covering the five canonical creative dimensions.
- */
-export const DEFAULT_EVALUATION_CRITERIA: EvaluationCriteria = {
-  dimensions: [
-    'technical_quality',
-    'creativity',
-    'novelty',
-    'aesthetic_coherence',
-    'emergence_potential',
-  ],
-  scaleRange: [1, 10],
-  requiredPassThreshold: 6.0,
-};
-
-/**
- * System prompt for LLM-based creative evaluation.
- *
- * Enforces an anti-hallucination grounding rule: every score must cite specific
- * code or visual features from the submitted work. Returns structured JSON that
- * can be parsed and aggregated downstream.
- */
+export const DEFAULT_EVALUATION_CRITERIA: EvaluationCriteria = { dimensions: ['technical_quality', 'creativity', 'novelty', 'aesthetic_coherence', 'emergence_potential',], scaleRange: [1, 10], requiredPassThreshold: 6.0, };
 export const EVALUATION_SYSTEM_PROMPT = `You are a rigorous creative-output evaluator. Your job is to score generated code/art across multiple dimensions and return a structured JSON assessment.
 
 ${auditStanceBlock('evaluator')}
@@ -95,24 +38,8 @@ OUTPUT FORMAT — respond with ONLY valid JSON matching this schema (no markdown
 - "issues" lists concrete problems that should be addressed, with line references or feature names.
 - "strengths" lists notable achievements, also grounded in specific evidence.
 - Keep evidence strings concise but precise — reference actual identifiers, color values, algorithm names, etc.`;
-
-// ---------------------------------------------------------------------------
-// Prompt Builder
-// ---------------------------------------------------------------------------
-
-/**
- * Build the user-facing evaluation prompt containing the code to evaluate
- * and its creative domain context.
- *
- * @param code     - The generated source code to evaluate.
- * @param domain   - The creative domain (e.g. "p5.js", "hydra", "three.js", "glsl", "revideo").
- * @param criteria - Optional partial override of the default evaluation criteria.
- * @returns A fully-formed user prompt string ready to send to the LLM.
- */
 export function buildEvaluationPrompt(
-  code: string,
-  domain: string,
-  criteria?: Partial<EvaluationCriteria>,
+  code: string, domain: string, criteria?: Partial<EvaluationCriteria>,
 ): string {
   const merged: EvaluationCriteria = {
     ...DEFAULT_EVALUATION_CRITERIA,
@@ -120,20 +47,15 @@ export function buildEvaluationPrompt(
     dimensions: criteria?.dimensions ?? DEFAULT_EVALUATION_CRITERIA.dimensions,
     scaleRange: criteria?.scaleRange ?? DEFAULT_EVALUATION_CRITERIA.scaleRange,
     requiredPassThreshold:
-      criteria?.requiredPassThreshold ??
-      DEFAULT_EVALUATION_CRITERIA.requiredPassThreshold,
+      criteria?.requiredPassThreshold ?? DEFAULT_EVALUATION_CRITERIA.requiredPassThreshold,
   };
-
   const [scaleMin, scaleMax] = merged.scaleRange;
-
   const systemWithScale = EVALUATION_SYSTEM_PROMPT
     .replace(/\{\{scaleMin\}\}/g, String(scaleMin))
     .replace(/\{\{scaleMax\}\}/g, String(scaleMax));
-
   const dimensionsList = merged.dimensions
     .map((d) => `  - ${d}`)
     .join('\n');
-
   return [
     systemWithScale,
     '',

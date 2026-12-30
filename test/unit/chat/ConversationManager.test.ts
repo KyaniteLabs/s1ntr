@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import { ConversationManager } from '../../../src/chat/ConversationManager.js';
-import type { CreativeSession, Session, ConversationMessage, InterviewPhase } from '../../../src/chat/types.js';
-import type { AgentResponse } from '../../../src/chat/ConversationManager.js';
+import { ConversationManager } from '../../../src/conversation/ConversationManager.js';
+import type { CreativeSession, Session, ConversationMessage, InterviewPhase } from '../../../src/conversation/types.js';
+import type { AgentResponse } from '../../../src/conversation/ConversationManager.js';
 import { RalphLoop } from '../../../src/core/RalphLoop.js';
 
 // Mock RalphLoop to avoid "No LLM configured" errors in tests that trigger generation

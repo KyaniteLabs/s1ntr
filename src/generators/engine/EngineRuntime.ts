@@ -1,33 +1,5 @@
-/**
- * EngineRuntime: the page-side half of the engine contract, written once and embedded in every
- * engine page (nbe now; reaction-diffusion, physarum, particle-life and lenia next).
- *
- * It owns the four things every engine must do the same way:
- *   1. READY SIGNAL. `window.sinterEngine.state` goes running -> ready | failed, and the page
- *      posts `<id>:<readyMessage>` plus `{type:'sinter:engine'}` to its parent. The capture path
- *      (HeadlessRenderer.waitForEngineReady) waits on `state`, not on a timer.
- *   2. LOUD FAILURE. `fail(message)` puts a visible message on the page (never a blank canvas),
- *      sets state `failed` and records the reason; capture turns it into ENGINE_FAILED:<id>.
- *   3. CLOCK. By default the engine runs on requestAnimationFrame. When the hosting composition
- *      sends `sinter:state` ({time}) the engine switches to that external clock and steps to
- *      `time * stepRate`; `advanceTo(seconds)` does the same synchronously for offline renders.
- *   4. LAYER HOOKS. `layer` is background | overlay | mask (from `window.SINTER_ENGINE_LAYER` or
- *      `#layer=`); the engine's draw reads it to paint opaque, transparent-where-empty, or a
- *      grey luminance matte. `input` (0..1) follows `sinter:signal`/`sinter:causal` messages or
- *      `setInput()`, so an audio level or a beat can drive the piece.
- */
-
-export interface EngineRuntimeOptions {
-  readonly id: string;
-  /** Message posted to window when ready; null posts none (nbe posts its own legacy literal). */
-  readonly readyMessage: string | null;
-}
-
-export function engineLayerCss(): string {
-  return 'html[data-sinter-layer="overlay"],html[data-sinter-layer="overlay"] body{background:transparent!important}';
-}
-
-/** JS source (ES5, no dependencies) that defines `window.sinterEngine`. Embed before the engine code. */
+export interface EngineRuntimeOptions { readonly id: string; readonly readyMessage: string | null; }
+export function engineLayerCss(): string { return 'html[data-sinter-layer="overlay"],html[data-sinter-layer="overlay"] body{background:transparent!important}'; }
 export function engineRuntimeScript(options: EngineRuntimeOptions): string {
   const id = JSON.stringify(options.id).replace(/</g, '\\u003c');
   const message = JSON.stringify(options.readyMessage).replace(/</g, '\\u003c');
@@ -46,16 +18,16 @@ export function engineRuntimeScript(options: EngineRuntimeOptions): string {
       if (E.state !== 'running') return;
       E.state = 'ready';
       if (READY_MESSAGE) window.postMessage(READY_MESSAGE, '*');
-      try { if (window.parent !== window) window.parent.postMessage({ type: 'sinter:engine', id: ID, state: 'ready' }, '*'); } catch (e) {}
+      try { if (window.parent !== window) window.parent.postMessage({ type: 'sinter:engine', id: ID, state: 'ready' }, '*'); } catch (err) { console.debug('[sinter] best-effort step failed (src/generators/engine/EngineRuntime.ts):', err); }
     },
     fail: function (message) {
       if (E.state === 'failed') return;
       E.state = 'failed'; E.error = String(message || 'unknown engine failure');
-      try { window.postMessage(ID + ':failed', '*'); } catch (e) {}
-      try { if (window.parent !== window) window.parent.postMessage({ type: 'sinter:engine', id: ID, state: 'failed', error: E.error }, '*'); } catch (e) {}
+      try { window.postMessage(ID + ':failed', '*'); } catch (err) { console.debug('[sinter] best-effort step failed (src/generators/engine/EngineRuntime.ts):', err); }
+      try { if (window.parent !== window) window.parent.postMessage({ type: 'sinter:engine', id: ID, state: 'failed', error: E.error }, '*'); } catch (err) { console.debug('[sinter] best-effort step failed (src/generators/engine/EngineRuntime.ts):', err); }
       var box = document.createElement('div');
       box.setAttribute('role', 'alert');
-      box.style.cssText = 'position:fixed;left:0;right:0;top:0;padding:12px 16px;font:14px monospace;color:#fff;background:#7a1020;z-index:99999';
+      box.style.cssText = 'position:fixed;left:12px;right:12px;top:12px;padding:12px 16px;border-radius:6px;border:1px solid rgba(242,176,183,0.45);box-shadow:0 12px 28px rgba(17,13,16,0.5);font:600 13px/1.45 "IBM Plex Mono","JetBrains Mono",ui-monospace,monospace;color:#fbf5f6;background:#5c1620;z-index:99999';
       box.textContent = 'ENGINE_FAILED:' + ID + ': ' + E.error;
       var host = document.body || document.documentElement;
       if (host) host.appendChild(box);

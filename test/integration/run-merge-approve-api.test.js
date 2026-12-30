@@ -114,7 +114,7 @@ describe('Run / Merge / Approve / Propose-mutate API', () => {
 
       expect(status).toBe(200);
       expect(body.ok).toBe(true);
-      expect(body.result).not.toBeNull();
+      expect(typeof body.result).toBe('object');
       expect(body.projectDirName).toContain(projectName);
 
       // H8: organism runs perform no evaluation, so they must NOT emit a
@@ -125,12 +125,12 @@ describe('Run / Merge / Approve / Propose-mutate API', () => {
       const dateStr = new Date().toISOString().split('T')[0];
       const dirName = `${dateStr}--${projectName}`;
       const iterations = await get(`/api/gallery/${encodeURIComponent(dirName)}`);
-      expect(iterations.iterations).not.toBeNull();
+      expect(Array.isArray(iterations.iterations)).toBe(true);
       expect(iterations.iterations.length).toBeGreaterThanOrEqual(1);
       const first = iterations.iterations[0];
       expect(first.type).toBe('organism');
-      expect(first.musicCode).not.toBeNull();
-      expect(first.visualCode).not.toBeNull();
+      expect(typeof first.musicCode).toBe('string');
+      expect(typeof first.visualCode).toBe('string');
     });
   });
 
@@ -155,9 +155,9 @@ describe('Run / Merge / Approve / Propose-mutate API', () => {
       });
 
       expect(status).toBe(200);
-      expect(body.proposed).not.toBeNull();
-      expect(body.proposed.musicCode).not.toBeNull();
-      expect(body.proposed.visualCode).not.toBeNull();
+      expect(typeof body.proposed).toBe('object');
+      expect(typeof body.proposed.musicCode).toBe('string');
+      expect(typeof body.proposed.visualCode).toBe('string');
     });
   });
 
@@ -216,7 +216,7 @@ describe('Run / Merge / Approve / Propose-mutate API', () => {
 
       expect(externalUrls).toEqual([]);
       expect(status).toBe(200);
-      expect(body.proposed).not.toBeNull();
+      expect(typeof body.proposed).toBe('object');
       expect(body.proposed.musicCode).toContain('setcps');
       expect(body.proposed.musicCode).toContain(String(88 / 60));
       expect(body.proposed.visualCode).toContain('palette: mono');

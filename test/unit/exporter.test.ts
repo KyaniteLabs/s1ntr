@@ -61,8 +61,8 @@ ${P5_DRAW_BODY}}
   const SAMPLE_PROJECT = {
     name: 'test-project',
     iterations: [
-      { version: 1, code: 'code1', timestamp: '2026-03-01T12:00:00Z' },
-      { version: 2, code: 'code2', timestamp: '2026-03-01T12:01:00Z' },
+      { version: 1, code: SAMPLE_P5_CODE.replace('400, 400', '300, 300'), timestamp: '2026-03-01T12:00:00Z' },
+      { version: 2, code: SAMPLE_P5_CODE.replace('400, 400', '350, 350'), timestamp: '2026-03-01T12:01:00Z' },
       { version: 3, code: SAMPLE_P5_CODE, timestamp: '2026-03-01T12:02:00Z' }
     ]
   };
@@ -582,6 +582,38 @@ ${P5_DRAW_BODY}}
   });
 
   describe('exportZIP', () => {
+    async function verifyAndReadZipEntries(buf: Buffer): Promise<Map<string, string>> {
+      const { crc32, inflateRawSync } = await import('node:zlib');
+      const entries = new Map<string, string>();
+      const eocd = buf.lastIndexOf(Buffer.from([0x50, 0x4b, 0x05, 0x06]));
+      expect(eocd).toBeGreaterThanOrEqual(0);
+      const total = buf.readUInt16LE(eocd + 10);
+      expect(total).toBeGreaterThanOrEqual(1);
+      let cd = buf.readUInt32LE(eocd + 16);
+      for (let i = 0; i < total; i++) {
+        expect(buf.readUInt32LE(cd)).toBe(0x02014b50);
+        const method = buf.readUInt16LE(cd + 10);
+        const expectedCrc = buf.readUInt32LE(cd + 16);
+        const compSize = buf.readUInt32LE(cd + 20);
+        const expectedSize = buf.readUInt32LE(cd + 24);
+        const nameLen = buf.readUInt16LE(cd + 28);
+        const extraLen = buf.readUInt16LE(cd + 30);
+        const commentLen = buf.readUInt16LE(cd + 32);
+        const localOff = buf.readUInt32LE(cd + 42);
+        const name = buf.subarray(cd + 46, cd + 46 + nameLen).toString('utf8');
+        const lNameLen = buf.readUInt16LE(localOff + 26);
+        const lExtraLen = buf.readUInt16LE(localOff + 28);
+        const dataStart = localOff + 30 + lNameLen + lExtraLen;
+        const raw = buf.subarray(dataStart, dataStart + compSize);
+        const uncompressed = method === 8 ? inflateRawSync(raw) : raw;
+        expect(uncompressed.length, `size mismatch for ${name}`).toBe(expectedSize);
+        expect(crc32(uncompressed) >>> 0, `CRC-32 mismatch for ${name}`).toBe(expectedCrc);
+        entries.set(name, uncompressed.toString('utf8'));
+        cd += 46 + nameLen + extraLen + commentLen;
+      }
+      return entries;
+    }
+
     it('should export project as ZIP file', async () => {
       const exporter = new Exporter();
       const outputPath = path.join(TEST_EXPORT_DIR, 'project.zip');
@@ -592,10 +624,12 @@ ${P5_DRAW_BODY}}
       const exists = await fs.access(outputPath).then(() => true).catch(() => false);
       expect(exists).toBe(true);
 
-      // Check that it's a valid ZIP file (starts with PK signature)
+      // Check that it's a valid ZIP file (PK signature + verified central-directory CRCs)
       const buffer = await fs.readFile(outputPath);
       expect(buffer[0]).toBe(0x50); // P
       expect(buffer[1]).toBe(0x4B); // K
+      const entries = await verifyAndReadZipEntries(buffer);
+      expect(entries.has('project.json')).toBe(true);
     });
 
     it('should include all iteration files in ZIP', async () => {
@@ -604,9 +638,11 @@ ${P5_DRAW_BODY}}
 
       await exporter.exportZIP(SAMPLE_PROJECT, outputPath);
 
-      // ZIP should be created with project files
-      const exists = await fs.access(outputPath).then(() => true).catch(() => false);
-      expect(exists).toBe(true);
+      const entries = await verifyAndReadZipEntries(await fs.readFile(outputPath));
+      expect(entries.has('project.json')).toBe(true);
+      for (const iter of SAMPLE_PROJECT.iterations) {
+        expect(entries.get(`iterations/${iter.version}.js`)).toBe(iter.code);
+      }
     });
 
     it('should include HTML export in ZIP', async () => {
@@ -615,9 +651,10 @@ ${P5_DRAW_BODY}}
 
       await exporter.exportZIP(SAMPLE_PROJECT, outputPath);
 
-      // ZIP should be created
-      const exists = await fs.access(outputPath).then(() => true).catch(() => false);
-      expect(exists).toBe(true);
+      const entries = await verifyAndReadZipEntries(await fs.readFile(outputPath));
+      const html = entries.get('index.html') ?? '';
+      expect(html).toContain('<!DOCTYPE html>');
+      expect(html).toContain(SAMPLE_PROJECT.iterations[SAMPLE_PROJECT.iterations.length - 1]!.code);
     });
 
     it('should include JS export in ZIP', async () => {
@@ -626,9 +663,18 @@ ${P5_DRAW_BODY}}
 
       await exporter.exportZIP(SAMPLE_PROJECT, outputPath);
 
-      // ZIP should be created
-      const exists = await fs.access(outputPath).then(() => true).catch(() => false);
-      expect(exists).toBe(true);
+      const entries = await verifyAndReadZipEntries(await fs.readFile(outputPath));
+      expect(entries.get('sketch.js')).toBe(SAMPLE_PROJECT.iterations[SAMPLE_PROJECT.iterations.length - 1]!.code);
+    });
+
+    it('preserves an existing ZIP when export fails before rename', async () => {
+      const exporter = new Exporter();
+      await fs.mkdir(TEST_EXPORT_DIR, { recursive: true });
+      const outputPath = path.join(TEST_EXPORT_DIR, 'existing.zip');
+      await fs.writeFile(outputPath, 'ORIGINAL-ARCHIVE-BYTES', 'utf8');
+      const badProject = { ...SAMPLE_PROJECT, iterations: [{ version: 1, code: 'function setup() {}' }] };
+      await expect(exporter.exportZIP(badProject as typeof SAMPLE_PROJECT, outputPath)).rejects.toThrow();
+      expect(await fs.readFile(outputPath, 'utf8')).toBe('ORIGINAL-ARCHIVE-BYTES');
     });
 
     it('should create directory if it does not exist', async () => {
@@ -748,6 +794,23 @@ ${P5_DRAW_BODY}}
       const exists = await fs.access(outputPath).then(() => true).catch(() => false);
       expect(exists).toBe(true);
     });
+
+    it('should reject iterations with invalid or unsafe code', async () => {
+      const exporter = new Exporter();
+      const outputPath = path.join(TEST_EXPORT_DIR, 'unsafe-project.zip');
+
+      await expect(
+        exporter.exportZIP(
+          {
+            name: 'unsafe-project',
+            iterations: [
+              { version: 1, code: `${SAMPLE_P5_CODE}\neval("1");`, timestamp: '2026-03-01T12:00:00Z' },
+            ],
+          },
+          outputPath
+        )
+      ).rejects.toThrow(/Iteration 1 failed validation.*eval/i);
+    });
   });
 
   describe('Integration tests', () => {
@@ -791,7 +854,7 @@ ${P5_DRAW_BODY}}
   describe('Edge cases and error handling', () => {
     it('should handle very long code', { timeout: 30000 }, async () => {
       const exporter = new Exporter();
-      const longCode = SAMPLE_P5_CODE.repeat(1000);
+      const longCode = SAMPLE_P5_CODE.repeat(500); // ~370KB: large, but under the 512KB JS parse limit
       const outputPath = path.join(TEST_EXPORT_DIR, 'long.html');
 
       await exporter.exportHTML(longCode, outputPath);
@@ -889,6 +952,46 @@ ${P5_DRAW_BODY}}
       expect(file1Exists).toBe(true);
       expect(file2Exists).toBe(true);
       expect(file3Exists).toBe(true);
+    });
+  });
+
+  // ── Domain passthrough (watchman 2026-06-14) ───────────────────────
+  describe('domain passthrough', () => {
+    // Plain prose with no ASCII-art punctuation so auto-detection falls through
+    // to the p5 default and fails syntax validation.
+    const TEXTGEN_POEM = [
+      'A single thread of silver light unspools across the quiet page',
+      'short line',
+      'another longer line of amber light stretching toward the horizon',
+      'tiny',
+      'the shadow of every word we left unspoken reaches the margin',
+      'a',
+      'final broader sweep of pale gold settles over the empty lines',
+      'ok',
+      'whispers fade into the paper where the ink has dried',
+      'end',
+    ].join('\n');
+
+    it('exportHTML accepts an explicit domain so textgen output is not misvalidated as p5', async () => {
+      const exporter = new Exporter();
+      const out = path.join(TEST_EXPORT_DIR, 'poem.html');
+      await expect(exporter.exportHTML(TEXTGEN_POEM, out, 'textgen')).resolves.not.toThrow();
+      const stat = await fs.stat(out);
+      expect(stat.isFile()).toBe(true);
+    });
+
+    it('exportHTML rejects textgen output when no domain is provided (p5 misdetection)', async () => {
+      const exporter = new Exporter();
+      const out = path.join(TEST_EXPORT_DIR, 'poem-undetected.html');
+      await expect(exporter.exportHTML(TEXTGEN_POEM, out)).rejects.toThrow(/p5\.js code has invalid JavaScript syntax/);
+    });
+
+    it('exportJS accepts an explicit domain so textgen output is not misvalidated as p5', async () => {
+      const exporter = new Exporter();
+      const out = path.join(TEST_EXPORT_DIR, 'poem.txt');
+      await expect(exporter.exportJS(TEXTGEN_POEM, out, 'textgen')).resolves.not.toThrow();
+      const written = await fs.readFile(out, 'utf-8');
+      expect(written).toContain('silver light');
     });
   });
 });

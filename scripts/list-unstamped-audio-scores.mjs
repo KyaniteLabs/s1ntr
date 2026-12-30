@@ -1,15 +1,7 @@
 #!/usr/bin/env node
-/**
- * READ-ONLY. Lists stored audio scores that carry no capture-version stamp
- * (result.evidence.audio.captureVersion absent). A missing stamp identifies
- * candidates for review. The stored bytes alone cannot date the capture.
- *
- * node scripts/list-unstamped-audio-scores.mjs [--domain tone|strudel|all] [--json] [file-or-directory ...]
- */
 import { existsSync, readdirSync, readFileSync, statSync, realpathSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-
 const args = process.argv.slice(2);
 let domain = 'tone';
 let asJson = false;
@@ -23,9 +15,7 @@ if (!['tone', 'strudel', 'all'].includes(domain)) {
   console.error('--domain requires tone, strudel, or all');
   process.exit(2);
 }
-if (targets.length === 0) targets.push(path.join(process.env.SINTER_LIMINAL_RUNTIME_ROOT ||
-  path.join(os.homedir(), '.sinter', 'liminal-runtime'), 'product-projections.json'));
-
+if (targets.length === 0) targets.push(path.join(process.env.SINTER_LIMINAL_RUNTIME_ROOT || path.join(os.homedir(), '.sinter', 'liminal-runtime'), 'product-projections.json'));
 function* findProjections(target, depth = 0) {
   if (!existsSync(target)) return;
   const st = statSync(target);
@@ -39,7 +29,6 @@ function* findProjections(target, depth = 0) {
     else if (item.isFile() && name === 'product-projections.json') yield full;
   }
 }
-
 const rows = [];
 const seen = new Set();
 let files = 0;
@@ -60,8 +49,7 @@ for (const target of targets) {
       if (!audio || audio.relevant === false) continue;
       if (domain !== 'all' && result.domain !== domain) continue;
       if (audio.captureVersion !== undefined) { stamped += 1; continue; }
-      rows.push({ file, key, domain: result.domain, score: result.evaluation?.score ?? null,
-        scoreState: result.evaluation?.scoreState ?? null });
+      rows.push({ file, key, domain: result.domain, score: result.evaluation?.score ?? null, scoreState: result.evaluation?.scoreState ?? null });
     }
   }
 }

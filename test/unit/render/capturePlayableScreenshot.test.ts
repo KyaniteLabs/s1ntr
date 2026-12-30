@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const mocks = vi.hoisted(() => ({
   launch: vi.fn(), resolve: vi.fn(), close: vi.fn(), goto: vi.fn(),
   screenshot: vi.fn(), wait: vi.fn(), on: vi.fn(), newPage: vi.fn(), route: vi.fn(),
+  frames: vi.fn(), style: vi.fn(),
 }));
 vi.mock('playwright', () => ({ chromium: { launch: mocks.launch } }));
 vi.mock('../../../src/utils/browserAssetFallbacks.js', () => ({ resolveChromiumExecutablePath: mocks.resolve }));
@@ -21,8 +22,9 @@ describe('playable screenshot ownership and failure handling', () => {
     vi.mocked(readVendorAsset).mockResolvedValue('pinned Hydra bytes');
     mocks.resolve.mockReturnValue('/browser');
     mocks.launch.mockResolvedValue({ newPage: mocks.newPage, close: mocks.close });
+    mocks.frames.mockReturnValue([]);
     mocks.newPage.mockResolvedValue({ goto: mocks.goto, route: mocks.route, screenshot: mocks.screenshot,
-      waitForTimeout: mocks.wait, on: mocks.on });
+      waitForTimeout: mocks.wait, on: mocks.on, frames: mocks.frames, addStyleTag: mocks.style });
   });
   it('encodes artifact filenames and closes its browser after capture', async () => {
     await capturePlayableScreenshot('/tmp/art #1/playable.html', '/tmp/shot.png');
@@ -33,8 +35,10 @@ describe('playable screenshot ownership and failure handling', () => {
   });
   it('serves a pinned vendor script to a file artifact and blocks unknown vendor paths', async () => {
     await capturePlayableScreenshot('/tmp/page.html', '/tmp/shot.png');
+    expect(mocks.route).toHaveBeenCalledWith(/^https?:\/\//i, expect.any(Function));
     expect(mocks.route).toHaveBeenCalledWith('file:///vendor/**', expect.any(Function));
-    const handler = mocks.route.mock.calls[0]![1];
+    const vendorCall = mocks.route.mock.calls.find((call) => call[0] === 'file:///vendor/**');
+    const handler = vendorCall![1];
     const fulfill = vi.fn(); const abort = vi.fn();
     await handler({ request: () => ({ url: () => 'file:///vendor/hydra-synth/1.3.10/hydra-synth.js' }), fulfill, abort });
     expect(fulfill).toHaveBeenCalledWith(expect.objectContaining({ body: 'pinned Hydra bytes' }));

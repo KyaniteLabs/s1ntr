@@ -85,7 +85,7 @@ The [handbook](https://docs.s1ntr.com/) covers the system design. Key directorie
 | `src/guardrails/` | Multi-layer guardrail system (correctness, hygiene, compliance, remediation) |
 | `src/ledger/` | Self-hosting task ledger (corpus, runner, verifier) |
 | `src/fs/` | LiminalFS — unified filesystem substrate (ProjectStore, EventStore, AssetStore) |
-| `src/chat/` | Interview-driven creative sessions |
+| `src/conversation/` | Interview-driven creative sessions |
 | `src/collab/` | Multi-agent board, swarm, deep collaboration |
 | `src/config/` | Configuration loading, role-based model selection |
 | `src/tui/` | Terminal UI |

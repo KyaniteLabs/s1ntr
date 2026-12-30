@@ -1,12 +1,6 @@
 export type MemoPriority = 'low' | 'medium' | 'high';
 export type MemoVerdict = 'approve' | 'revise' | 'reject';
-
-export interface EvaluationMemoSection {
-  title: string;
-  content: string;
-  priority: MemoPriority;
-}
-
+export interface EvaluationMemoSection { title: string; content: string; priority: MemoPriority; }
 export interface EvaluationMemo {
   id: string;
   title: string;
@@ -17,29 +11,15 @@ export interface EvaluationMemo {
   generatedBy: string;
   timestamp: string;
 }
-
-/**
- * Aggregate view over caller-supplied memos.
- *
- * This is NOT consensus or independent review (#1329): `avgScore` is an
- * unweighted mean of whatever scores callers wrote, and memos from the same
- * `generatedBy` are counted as separate evaluations. No reviewer here is
- * calibrated. Read `distinctReviewers` before treating the average as more
- * than one opinion.
- */
 export interface EvaluationMemoSummary {
   totalEvaluations: number;
   approveRate: number;
   avgScore: number;
   commonIssues: string[];
-  /** Number of distinct `generatedBy` identities behind the memos. */
   distinctReviewers: number;
-  /** How `avgScore` was computed. */
   scoreBasis: 'unweighted-mean-of-memo-scores';
-  /** Always false: memo scores are self-reported, not calibrated reviews. */
   independentlyCalibrated: false;
 }
-
 export class EvaluationMemoBuilder {
   private title?: string;
   private brief?: string;
@@ -47,33 +27,27 @@ export class EvaluationMemoBuilder {
   private score?: number;
   private generatedBy?: string;
   private readonly sections: EvaluationMemoSection[] = [];
-
   setTitle(title: string): this {
     this.title = title;
     return this;
   }
-
   setBrief(brief: string): this {
     this.brief = brief;
     return this;
   }
-
   addSection(title: string, content: string, priority: MemoPriority = 'medium'): this {
     this.sections.push({ title, content, priority });
     return this;
   }
-
   setVerdict(verdict: MemoVerdict, score: number): this {
     this.finalVerdict = verdict;
     this.score = score;
     return this;
   }
-
   setGeneratedBy(generatedBy: string): this {
     this.generatedBy = generatedBy;
     return this;
   }
-
   build(): EvaluationMemo {
     if (!this.title) throw new Error('EvaluationMemo requires a title');
     if (!this.brief) throw new Error('EvaluationMemo requires a brief');
@@ -81,7 +55,6 @@ export class EvaluationMemoBuilder {
     if (this.score === undefined) throw new Error('EvaluationMemo requires a score');
     if (this.score < 0 || this.score > 1) throw new Error('EvaluationMemo score must be between 0 and 1');
     if (!this.generatedBy) throw new Error('EvaluationMemo requires a generatedBy value');
-
     return {
       id: `memo-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`,
       title: this.title,
@@ -94,7 +67,6 @@ export class EvaluationMemoBuilder {
     };
   }
 }
-
 export function formatMemo(memo: EvaluationMemo): string {
   const sections = memo.sections
     .map((section) => `## ${section.title}\n\nPriority: ${section.priority}\n\n${section.content}`)
@@ -108,20 +80,10 @@ export function formatMemo(memo: EvaluationMemo): string {
     sections,
   ].filter(Boolean).join('\n\n');
 }
-
 export function summarizeMemos(memos: EvaluationMemo[]): EvaluationMemoSummary {
   if (memos.length === 0) {
-    return {
-      totalEvaluations: 0,
-      approveRate: 0,
-      avgScore: 0,
-      commonIssues: [],
-      distinctReviewers: 0,
-      scoreBasis: 'unweighted-mean-of-memo-scores',
-      independentlyCalibrated: false,
-    };
+    return { totalEvaluations: 0, approveRate: 0, avgScore: 0, commonIssues: [], distinctReviewers: 0, scoreBasis: 'unweighted-mean-of-memo-scores', independentlyCalibrated: false, };
   }
-
   const approveCount = memos.filter((memo) => memo.finalVerdict === 'approve').length;
   const issueCounts = new Map<string, number>();
   for (const memo of memos) {
@@ -131,12 +93,8 @@ export function summarizeMemos(memos: EvaluationMemo[]): EvaluationMemoSummary {
       issueCounts.set(section.title, (issueCounts.get(section.title) ?? 0) + 1);
     }
   }
-
-  const commonIssues = [...issueCounts.entries()]
-    .filter(([, count]) => count > 1)
-    .sort((a, b) => b[1] - a[1])
+  const commonIssues = [...issueCounts.entries()] .filter(([, count]) => count > 1) .sort((a, b) => b[1] - a[1])
     .map(([title, count]) => `${title} (${count})`);
-
   return {
     totalEvaluations: memos.length,
     approveRate: approveCount / memos.length,

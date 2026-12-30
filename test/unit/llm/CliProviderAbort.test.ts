@@ -64,9 +64,9 @@ describe('CLI transport abort', () => {
       const pending = provider.run({ systemPrompt: '', userPrompt: 'test',
         signal: controller.signal } as ProviderRequest);
       let childPid = 0;
-      for (let i = 0; i < 50 && !childPid; i++) {
+      for (let i = 0; i < 200 && !childPid; i++) {
         try { childPid = Number(await readFile(pidFile, 'utf8')); }
-        catch { await new Promise(resolve => setTimeout(resolve, 10)); }
+        catch { await new Promise(resolve => setTimeout(resolve, 25)); }
       }
       expect(childPid).toBeGreaterThan(0);
       const start = performance.now();

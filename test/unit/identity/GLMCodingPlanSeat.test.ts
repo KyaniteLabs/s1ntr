@@ -6,7 +6,8 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { classifyProviderSurface } from '../../../src/identity/executorAuthorityBootstrap.js';
 import { quotaSurfaceFor } from '../../../src/identity/capabilityProbe.js';
-import { HostAdapterRegistry, mintTrustKey, sha256Hex } from '../../../src/identity/hostAdapterRegistry.js';
+import { HostAdapterRegistry, mintTrustKey } from '../../../src/identity/hostAdapterRegistry.js';
+import { sha256Hex } from '../../../src/utils/sha256.js';
 import {
   GLM_CODING_PLAN_ENDPOINT,
   assertGLMCodingPlanCapacity,

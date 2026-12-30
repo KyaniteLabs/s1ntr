@@ -1,25 +1,13 @@
-/**
- * SinterEvaluatorBaseline
- *
- * No-dependency baselines for the prepared SINTER evaluator dataset. This tells
- * us whether simple source/domain/render/score features already explain the
- * labels before attempting LoRA.
- */
-
+import { asRecord, stringValue, numberValue } from '../utils/canonicalJson.js';
 import { promises as fs } from 'node:fs';
+import { writeFileAtomic } from '../utils/atomicWrite.js';
+import { canonicalStorePath, withFileLock } from '../utils/fileLock.js';
+import { Logger } from '../utils/Logger.js';
 import { homedir } from 'node:os';
 import path from 'node:path';
-
 export type BaselineLabel = 'poor' | 'marginal' | 'good' | 'excellent' | 'unscored';
 export type BaselineModel = 'majority' | 'domainSourceLookup' | 'renderStatsHeuristic';
-
-export interface EvaluatorBaselineOptions {
-  datasetDir: string;
-  outputDir: string;
-  mode?: 'primary' | 'full' | 'proxy';
-  now?: string;
-}
-
+export interface EvaluatorBaselineOptions { datasetDir: string; outputDir: string; mode?: 'primary' | 'full' | 'proxy'; now?: string; }
 export interface BaselineRow {
   id: string;
   source: string;
@@ -27,7 +15,6 @@ export interface BaselineRow {
   target: { scoreBucket: BaselineLabel; passFail: string; numericScore?: number };
   metadata: { labelWeight?: number; trustTier?: string; trainingUse?: string; split?: string };
 }
-
 export interface ModelMetrics {
   model: BaselineModel;
   accuracy: number;
@@ -37,7 +24,6 @@ export interface ModelMetrics {
   correct: number;
   confusion: Record<string, Record<string, number>>;
 }
-
 export interface EvaluatorBaselineReport {
   schemaVersion: 1;
   createdAt: string;
@@ -49,29 +35,19 @@ export interface EvaluatorBaselineReport {
   testRows: number;
   labelDistribution: Record<string, number>;
   metrics: ModelMetrics[];
-  recommendation: {
-    verdict: 'collect_more_data' | 'baseline_sufficient' | 'try_lora_after_more_eval';
-    rationale: string;
-    nextDataTargets: string[];
-  };
+  recommendation: { verdict: 'collect_more_data' | 'baseline_sufficient' | 'try_lora_after_more_eval'; rationale: string; nextDataTargets: string[]; };
 }
-
 const LABELS: BaselineLabel[] = ['poor', 'marginal', 'good', 'excellent', 'unscored'];
-
 type Predictor = (row: BaselineRow) => BaselineLabel;
-
 export async function runEvaluatorBaseline(options: EvaluatorBaselineOptions): Promise<EvaluatorBaselineReport> {
   const mode = options.mode ?? 'primary';
   const train = await readSplit(options.datasetDir, mode, 'train');
   const val = await readSplit(options.datasetDir, mode, 'val');
   const test = await readSplit(options.datasetDir, mode, 'test');
   const evalRows = test.length > 0 ? test : val;
-  const trainForModels = [...train, ...val];
-
+  const trainForModels = test.length > 0 ? [...train, ...val] : train;
   const predictors = buildPredictors(trainForModels);
-  const metrics = (Object.entries(predictors) as Array<[BaselineModel, Predictor]>).map(([model, predictor]) =>
-    evaluate(model, predictor, evalRows),
-  );
+  const metrics = (Object.entries(predictors) as Array<[BaselineModel, Predictor]>).map(([model, predictor]) => evaluate(model, predictor, evalRows),);
   const report: EvaluatorBaselineReport = {
     schemaVersion: 1,
     createdAt: options.now ?? new Date().toISOString(),
@@ -85,32 +61,26 @@ export async function runEvaluatorBaseline(options: EvaluatorBaselineOptions): P
     metrics,
     recommendation: recommend({ mode, train, val, test, metrics }),
   };
-
   await fs.mkdir(options.outputDir, { recursive: true });
-  await fs.writeFile(path.join(options.outputDir, 'metrics.json'), `${JSON.stringify(report, null, 2)}\n`);
-  await fs.writeFile(path.join(options.outputDir, 'confusion-matrix.json'), `${JSON.stringify(Object.fromEntries(metrics.map((m) => [m.model, m.confusion])), null, 2)}\n`);
-  await writeJsonl(path.join(options.outputDir, 'errors.jsonl'), collectErrors(predictors, evalRows));
-  await fs.writeFile(path.join(options.outputDir, 'baseline-report.md'), renderReport(report));
-  return report;
+  return withFileLock(path.join(canonicalStorePath(options.outputDir), '.dataset-export.lock'), async () => {
+    await writeFileAtomic(path.join(options.outputDir, 'confusion-matrix.json'), `${JSON.stringify(Object.fromEntries(metrics.map((m) => [m.model, m.confusion])), null, 2)}\n`);
+    await writeJsonl(path.join(options.outputDir, 'errors.jsonl'), collectErrors(predictors, evalRows));
+    await writeFileAtomic(path.join(options.outputDir, 'baseline-report.md'), renderReport(report));
+    await writeFileAtomic(path.join(options.outputDir, 'metrics.json'), `${JSON.stringify(report, null, 2)}\n`);
+    return report;
+  });
 }
-
 async function readSplit(datasetDir: string, mode: 'primary' | 'full' | 'proxy', split: 'train' | 'val' | 'test'): Promise<BaselineRow[]> {
   const file = mode === 'full' ? `${split}.jsonl` : `${mode}-${split}.jsonl`;
   return (await readJsonl(path.join(datasetDir, file))).map(normalizeRow);
 }
-
 function buildPredictors(trainRows: BaselineRow[]): Record<BaselineModel, Predictor> {
   const majority = majorityLabel(trainRows);
   const domainSource = buildLookup(trainRows, (row) => `${stringValue(row.input.domain) ?? 'unknown'}|${row.source}`);
   const sourceOnly = buildLookup(trainRows, (row) => row.source);
   const lookupPredictor: Predictor = (row) => domainSource.get(`${stringValue(row.input.domain) ?? 'unknown'}|${row.source}`) ?? sourceOnly.get(row.source) ?? majority;
-  return {
-    majority: () => majority,
-    domainSourceLookup: lookupPredictor,
-    renderStatsHeuristic: (row) => predictFromRenderStats(row) ?? lookupPredictor(row),
-  };
+  return { majority: () => majority, domainSourceLookup: lookupPredictor, renderStatsHeuristic: (row) => predictFromRenderStats(row) ?? lookupPredictor(row), };
 }
-
 function predictFromRenderStats(row: BaselineRow): BaselineLabel | undefined {
   const render = asRecord(row.input.render_measure);
   const meanLuminance = numberValue(render.meanLuminance);
@@ -125,7 +95,6 @@ function predictFromRenderStats(row: BaselineRow): BaselineLabel | undefined {
   if (brightnessStd !== undefined && brightnessStd <= 1 && meanLuminance !== undefined && (meanLuminance <= 0.12 || meanLuminance >= 0.88)) return 'poor';
   return undefined;
 }
-
 function buildLookup(rows: BaselineRow[], keyFn: (row: BaselineRow) => string): Map<string, BaselineLabel> {
   const counts = new Map<string, Map<BaselineLabel, number>>();
   for (const row of rows) {
@@ -138,7 +107,6 @@ function buildLookup(rows: BaselineRow[], keyFn: (row: BaselineRow) => string): 
   for (const [key, bucket] of counts.entries()) out.set(key, maxLabel(bucket));
   return out;
 }
-
 function evaluate(model: BaselineModel, predictor: Predictor, rows: BaselineRow[]): ModelMetrics {
   let correct = 0;
   let weightedCorrect = 0;
@@ -164,7 +132,6 @@ function evaluate(model: BaselineModel, predictor: Predictor, rows: BaselineRow[
     confusion,
   };
 }
-
 function macroF1(confusion: Record<string, Record<string, number>>): number {
   const f1s: number[] = [];
   for (const label of LABELS) {
@@ -178,7 +145,6 @@ function macroF1(confusion: Record<string, Record<string, number>>): number {
   }
   return f1s.length > 0 ? f1s.reduce((a, b) => a + b, 0) / f1s.length : 0;
 }
-
 function collectErrors(predictors: Record<BaselineModel, Predictor>, rows: BaselineRow[]): unknown[] {
   const errors: unknown[] = [];
   for (const row of rows) {
@@ -191,7 +157,6 @@ function collectErrors(predictors: Record<BaselineModel, Predictor>, rows: Basel
   }
   return errors;
 }
-
 function recommend(params: { mode: string; train: BaselineRow[]; val: BaselineRow[]; test: BaselineRow[]; metrics: ModelMetrics[] }): EvaluatorBaselineReport['recommendation'] {
   const best = [...params.metrics].sort((a, b) => b.macroF1 - a.macroF1)[0];
   const totalEval = params.test.length || params.val.length;
@@ -215,13 +180,11 @@ function recommend(params: { mode: string; train: BaselineRow[]; val: BaselineRo
     nextDataTargets: ['larger held-out primary test set', 'domain-balanced rescore set', 'explicit label rubric'],
   };
 }
-
 function majorityLabel(rows: BaselineRow[]): BaselineLabel {
   const counts = new Map<BaselineLabel, number>();
   for (const row of rows) counts.set(row.target.scoreBucket, (counts.get(row.target.scoreBucket) ?? 0) + weight(row));
   return maxLabel(counts);
 }
-
 function maxLabel(counts: Map<BaselineLabel, number>): BaselineLabel {
   let best: BaselineLabel = 'unscored';
   let bestCount = -1;
@@ -234,13 +197,11 @@ function maxLabel(counts: Map<BaselineLabel, number>): BaselineLabel {
   }
   return best;
 }
-
 function distribution(rows: BaselineRow[]): Record<string, number> {
   const out: Record<string, number> = {};
   for (const row of rows) out[row.target.scoreBucket] = (out[row.target.scoreBucket] ?? 0) + 1;
   return out;
 }
-
 function normalizeRow(row: unknown): BaselineRow {
   const record = asRecord(row);
   return {
@@ -251,7 +212,6 @@ function normalizeRow(row: unknown): BaselineRow {
     metadata: asRecord(record.metadata) as BaselineRow['metadata'],
   };
 }
-
 function renderReport(report: EvaluatorBaselineReport): string {
   return [
     '# SINTER evaluator baseline report',
@@ -280,17 +240,23 @@ function renderReport(report: EvaluatorBaselineReport): string {
     '',
   ].join('\n');
 }
-
 async function readJsonl(filePath: string): Promise<unknown[]> {
   const text = await fs.readFile(filePath, 'utf8');
-  return text.split(/\r?\n/).filter((line) => line.trim()).map((line) => JSON.parse(line));
+  const rows: unknown[] = [];
+  for (const line of text.split(/\r?\n/)) {
+    if (!line.trim()) continue;
+    try {
+      rows.push(JSON.parse(line));
+    } catch {
+      Logger.warn('SinterEvaluatorBaseline', `Skipping malformed JSONL line in ${filePath}`);
+    }
+  }
+  return rows;
 }
-
 async function writeJsonl(filePath: string, rows: unknown[]): Promise<void> {
   const body = rows.map((row) => JSON.stringify(row)).join('\n');
-  await fs.writeFile(filePath, body.length > 0 ? `${body}\n` : '');
+  await writeFileAtomic(filePath, body.length > 0 ? `${body}\n` : '');
 }
-
 function displayPath(filePath: string): string {
   const home = homedir();
   if (filePath.startsWith(`${home}${path.sep}`)) return `~${filePath.slice(home.length)}`;
@@ -298,24 +264,8 @@ function displayPath(filePath: string): string {
   if (filePath.startsWith(`${cwd}${path.sep}`)) return `repo:${filePath.slice(cwd.length + 1)}`;
   return path.isAbsolute(filePath) ? `external:${path.basename(filePath)}` : filePath;
 }
-
 function weight(row: BaselineRow): number {
   const value = row.metadata.labelWeight;
   return typeof value === 'number' && Number.isFinite(value) ? value : 1;
 }
-
-function format(value: number): string {
-  return value.toFixed(3);
-}
-
-function asRecord(value: unknown): Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {};
-}
-
-function stringValue(value: unknown): string | undefined {
-  return typeof value === 'string' && value.length > 0 ? value : undefined;
-}
-
-function numberValue(value: unknown): number | undefined {
-  return typeof value === 'number' && Number.isFinite(value) ? value : undefined;
-}
+function format(value: number): string { return value.toFixed(3); }

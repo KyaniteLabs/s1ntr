@@ -159,7 +159,7 @@ describe.each([
   it('is saved but not accepted: exit 3, no "complete"', async () => {
     const n = seq++;
     const env = { ...fakeProviderEnv(fake, { home: path.join(work, `home${n}`), stateRoot: path.join(work, `state${n}`) }),
-      LIMINAL_EVALUATOR_TIMEOUT_MS: '4000' };
+      LIMINAL_RENDERED_SCORE_TIMEOUT_MS: '4000' };
     const run = await runSinterAsync(['generate', '-o', path.join(work, `out${n}`), '--domain', domain as string, 'a short test piece'], env);
     expect(fake.judged.length).toBeGreaterThan(0);
     expect(run.status).toBe(3);

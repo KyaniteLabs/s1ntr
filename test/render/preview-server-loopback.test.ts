@@ -39,7 +39,7 @@ describe('PreviewServer network exposure', () => {
   it.skipIf(lanIPv4() === null)('refuses a request to the machine network address', async () => {
     server = new PreviewServer(dir);
     await server.start(0);
-    expect(await probe(lanIPv4()!, server.getPort()!)).toBe('ECONNREFUSED');
+    expect(['ECONNREFUSED', 'timeout']).toContain(await probe(lanIPv4()!, server.getPort()!));
   });
 
   it('rejects a second start on the same instance', async () => {

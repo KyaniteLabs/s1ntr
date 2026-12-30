@@ -202,10 +202,10 @@ describe('SandboxConfig', () => {
       expect(offenders).toEqual([]);
     });
 
-    // Puppeteer adds no software WebGL, and with --disable-gpu (or no GPU)
-    // a WebGL sketch gets no context, so a check would judge a blank page
-    // the renderer never shows (#1681). Playwright adds the flag itself.
-    it('give every Puppeteer browser the software WebGL the renderer has', async () => {
+    // Headless Chromium adds no software WebGL by default, and with
+    // --disable-gpu (or no GPU) a WebGL sketch gets no context, so a check
+    // would judge a blank page the renderer never shows (#1681).
+    it('give every headless browser launch the software WebGL the renderer has', async () => {
       const { readdirSync, readFileSync, statSync } = await import('node:fs');
       const { join, relative } = await import('node:path');
       const launches: string[] = [];
@@ -216,8 +216,8 @@ describe('SandboxConfig', () => {
           if (statSync(full).isDirectory()) { walk(full); continue; }
           if (!/\.tsx?$/.test(name)) continue;
           const code = readFileSync(full, 'utf8');
-          // A direct launch, or launch options handed to a library (Revideo).
-          for (const m of code.matchAll(/puppeteer(?:\.default)?\.launch\(\{[\s\S]*?\}\)|\bpuppeteer:\s*\{[\s\S]*?\}/g)) {
+          // The shared Chromium launcher, or launch options handed to a library (Revideo).
+          for (const m of code.matchAll(/launchChromium\(\{[\s\S]*?\}\)|\bpuppeteer:\s*\{[\s\S]*?\}/g)) {
             const where = `${relative(process.cwd(), full)}@${code.slice(0, m.index).split('\n').length}`;
             launches.push(where);
             if (!/getChromeArgs\(|SOFTWARE_WEBGL_ARGS|--enable-unsafe-swiftshader/.test(m[0])) offenders.push(where);

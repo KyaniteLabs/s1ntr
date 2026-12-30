@@ -1,5 +1,4 @@
 import { PromptLibrary } from './PromptLibrary.js';
-
 PromptLibrary.register({
   id: 'glsl.generate',
   version: '2.2.1',
@@ -40,12 +39,13 @@ QUALITY BAR:
 - Use reusable helper functions or constants instead of magic numbers.
 - Use color intentionally, not just grayscale unless the user explicitly asks for it.
 - Prefer hash/noise/fbm/domain-warping or similarly rich procedural structure when appropriate.
+- For raymarching/SDF and 3D shading, include an ambient/hemisphere fill-light floor (>= 0.12 linear before gamma) so shadowed forms never crush to near-black.
+- Avoid reflexive pure-black #000 / #000000 backgrounds unless the prompt asks for night, space, or noir.
+- Apply linear-to-sRGB gamma encoding last: pow(clamp(col, 0.0, 1.0), vec3(1.0 / 2.2)).
 - Keep animation smooth and coherent at interactive frame rates.`,
   userPromptTemplate: 'Create a GLSL fragment shader: ${prompt}',
   tags: ['generator', 'glsl', 'code-only', 'no-markdown'],
   created: '2026-03-20',
   updated: '2026-11-17',
-  metadata: {
-    description: 'Generate GLSL fragment shaders from natural language descriptions',
-  },
+  metadata: { description: 'Generate GLSL fragment shaders from natural language descriptions', },
 });

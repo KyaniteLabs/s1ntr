@@ -4,10 +4,48 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [2.6.0] - 2026-11-24
+
 ### Added
 
 - Fragment mode writes a host-page proof next to `fragment.svg`: `fragment.host.html` declares the host tokens on `:root` with editable swatches, embeds the fragment inline, and owns motion with a `prefers-reduced-motion` guard. The CLI prints `Host proof: <path>` (part of #1162).
 - `--output-mode fragment` routes through the svg domain when the domain is `custom` (formerly `meta`) or none was detected, instead of refusing; explicit other domains still refuse — p5 instance-mode and Three.js container fragments remain separate issues (part of #1162).
+- Registered `glm-5.4` on the Z.ai Coding Plan endpoint alongside a per-host FIFO concurrency serializer (`hostConcurrency.ts`) so concurrent Z.ai seat calls queue cleanly without tripping per-host concurrency limits (#2043).
+- Registered Thinking Machines Inkling 2 Mini and Small with native vision support, `effort_level` reasoning, 1M context, and 65K output token cap on mini (#2046).
+- Live-verified headless Blender 4.3.2 on ARM64 inside `bwrap` and added an OIDN denoiser fallback guard when OpenImageDenoise is unavailable (#2043).
+- `sinter generate --max-iterations <1..5>` runs a judge-driven revision loop: every pass after the first re-renders, re-scores and revises the piece from the judge's critique instead of shooting once (#1909).
+- `sinter generate --learn` compiles domain teaching lessons into governed `generate`; `--record` and `--learn` now pass the governed flag check (#1779).
+- Creative weaknesses found by the autonomy gardener persist in `.sinter/garden/creative-weaknesses.json` and are listed by `sinter report provenance` and `sinter report readiness` instead of always reading "none recorded" (#1720).
+- Score and evidence screenshots capture only the art: shell controls are hidden and the frame is clipped to the composition root or the largest canvas, including inside stage and preview iframes (#1745, #2052, #2054).
+
+### Fixed
+
+- High-reasoning requests now scale wire token headroom via `effortReasoningWireMaxTokens` so reasoning budgets do not starve final completion tokens (#2043).
+- `CodeValidator` now accepts NBE JSON payloads and guarded runtime `throw` statements without false rejections (#2043, #2044).
+- Chat rotation audit text normalization converts typographic/curly apostrophes (`’`, `‘`, `ʼ`) to straight ASCII `'` in deterministic uncertainty and refusal checks so truthful contractions (e.g., `"I can’t know that"`) pass instead of false-failing.
+- Existing HyperFrames cards play on the art wall again (HyperFrames left the art domains on 2026-11-19, so this covers stored cards): pinned GSAP CDN scripts are retargeted to the vendored bundle, timelines that never repeated now loop, and full-page pieces get the judge's shell in the Studio preview (#1737).
+- A pinned provider's failure surfaces as-is instead of turning into a 401 from the fallback chain when `--provider`, `--model` or a constructor endpoint pins the seat (#1812).
+- `ProviderRuntime`: a model id no longer claims a vendor the host already names, and `google` and `api.kilo.ai` resolve their own key variables.
+- The quality rubric covers dark exposure, framing and completeness escapes, and Hydra "mud" (#1852, #1854, #1868).
+- The wave-8 release gate no longer hashes its own tracked release root or fails its clean-tree check on the file Ultra QA rewrites. `sinter market status` still stays red until an owner-signed campaign re-freezes the root (#2053).
+- The render egress guard scopes `raw.githubusercontent.com` to Strudel's Dirt-Samples bank, and the slow-lane test that asserted the old blanket allow now matches (#2049, #2055).
+
+### Performance
+
+- Live TTFT streaming now runs under attested provider transport instead of buffering full responses before yielding (#2045).
+- CDP busy-meter sessions detach cleanly after sampling, `QualityArchive` clones lazily instead of eagerly copying on read, and `VideoExporter` increases its subprocess buffer to 16 MiB (#2045).
+- Read-only MAP-Elites and novelty-archive queries no longer rescan the whole grid, dream-research journals append without rewriting history, and `RevideoRenderer` (kept as a video export engine) enforces a render deadline with a pre-render probe (#2049).
+
+### Security and safety
+
+- Wave 4B UltraQA hardening across core boundaries: `AutoFixOrchestrator` rollback on failed verification, `LocalRequestGuard` port and wildcard CSRF rejection, `UrlValidator` IPv6/NAT64/multicast SSRF blocking with `pinnedFetch`, `ArchiveLearning` fragment persistence/query, and `RevideoRenderer` child-process isolation (#2044).
+- Generated-code sandbox: five escapes closed: V8 `Error.prepareStackTrace` and `CallSite` introspection, `sandboxFrame` prototype-key injection, timer shadowing through caller env, Chromium launch-scanner re-export laundering, and aliased, multi-line and bracket `chromium.launch` forms (#1987, #1988, #1989, #2008, #1718).
+- Wave 4C hardening: `TuiBridgeServer` rejects stalled or oversized request bodies (408/413), checks the Bearer credential before reading any protected body, confines `/api/export` to `<cwd>/output` and serves `/gui/*` symlink-safe; `normalizePath` resolves symlinks on the deepest existing ancestor; `HeadlessRenderer` seals its containment census, blocks `WebTransport` and `sendBeacon`, and reconciles probe timers with a per-render secret (#2049).
+- Follow-ups to the sandbox work: `Error.prepareStackTrace` and the `CallSite` getters can no longer be installed or reached through string values, the Chromium launch scanner covers `@playwright/test` and tokenizes regex literals, and the real-browser bypass corpus now runs every payload, classifies errors by execution-context origin and asserts the host spy is never called (#2056, #2057). `sanitizeStateValue` keeps a shared reference as one sanitized copy instead of dropping it (#2058).
+
+### Removed
+
+- `revideo` and `hyperframes` are no longer art domains (Simon, 2026-11-19): they are KinoCut's video-assembly engines. S1NTR no longer rolls or infers them, stored runs that carry either id load as `custom`, their renderers stay as export engines, and the unregistered generators are deleted (#1882, #1906).
 
 ## [2.5.0] - 2026-11-15
 

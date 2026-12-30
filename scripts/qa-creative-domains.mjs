@@ -1,18 +1,10 @@
 #!/usr/bin/env node
-/**
- * Disposable creative-domain QA cockpit.
- *
- * This script does not change Liminal's app routes or generation code. It reads
- * an existing artifact sweep, writes a temporary cockpit/checklist/bug-report
- * bundle under .omx/qa-cockpit by default, and can serve it locally for the
- * short manual browser/audio/video pass that machines cannot fully judge.
- */
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
-import { fileURLToPath, pathToFileURL } from 'node:url';
-
+import { fileURLToPath } from 'node:url';
+import { isMainModule } from './lib/isMainModule.mjs';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, '..');
 const DEFAULT_SMOKE_ROOT = path.join(ROOT, '.omx', 'runtime-smoke');
@@ -20,7 +12,6 @@ const DEFAULT_LIVE_RECEIPT = path.join(ROOT, '.omx', 'proof', 'domain-gauntlet-l
 const DEFAULT_LIVE_ARTIFACT_DIR = path.join(ROOT, '.omx', 'proof', 'live-creative-domains');
 const DEFAULT_OUT_ROOT = path.join(ROOT, '.omx', 'qa-cockpit');
 const DOMAIN_ORDER = ['p5', 'svg', 'glsl', 'three', 'hydra', 'strudel', 'tone', 'revideo', 'hyperframes', 'ascii', 'kinetic', 'textgen', 'html', 'dataviz'];
-
 const DOMAIN_EXPECTATIONS = {
   p5: 'canvas visible; animation or intentional still sketch loads without console errors',
   svg: 'vector artwork is visible at the expected scale and not blank/cropped',
@@ -37,23 +28,7 @@ const DOMAIN_EXPECTATIONS = {
   html: 'interactive HTML page renders a visible color field/stage and controls update it without console errors',
   dataviz: 'D3 visualization renders data-driven marks (bars/lines/points) into an svg/canvas with readable axes/labels',
 };
-
-const MIME_TYPES = {
-  '.html': 'text/html; charset=utf-8',
-  '.htm': 'text/html; charset=utf-8',
-  '.js': 'text/javascript; charset=utf-8',
-  '.mjs': 'text/javascript; charset=utf-8',
-  '.css': 'text/css; charset=utf-8',
-  '.svg': 'image/svg+xml; charset=utf-8',
-  '.json': 'application/json; charset=utf-8',
-  '.md': 'text/markdown; charset=utf-8',
-  '.txt': 'text/plain; charset=utf-8',
-  '.png': 'image/png',
-  '.jpg': 'image/jpeg',
-  '.jpeg': 'image/jpeg',
-  '.webp': 'image/webp',
-};
-
+const MIME_TYPES = { '.html': 'text/html; charset=utf-8', '.htm': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml; charset=utf-8', '.json': 'application/json; charset=utf-8', '.md': 'text/markdown; charset=utf-8', '.txt': 'text/plain; charset=utf-8', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp', };
 function usage() {
   return `Usage:
   node scripts/qa-creative-domains.mjs [--input <artifact-dir-or-receipt.json>] [--out <out-dir>] [--port 4173] [--open] [--no-serve]
@@ -66,54 +41,22 @@ Purpose:
   Builds a disposable cockpit for manual browser/audio/video checks. It does not
   modify the Sinter app, generation runtime, package scripts, or product UI.`;
 }
-
 function parseArgs(argv) {
-  const options = {
-    inputDir: null,
-    outDir: null,
-    port: Number(process.env.LIMINAL_QA_COCKPIT_PORT || 4173),
-    open: false,
-    serve: true,
-  };
-
+  const options = { inputDir: null, outDir: null, port: Number(process.env.LIMINAL_QA_COCKPIT_PORT || 4173), open: false, serve: true, };
   for (let index = 0; index < argv.length; index += 1) {
     const arg = argv[index];
-    if (arg === '--') {
-      continue;
-    } else if (arg === '--help' || arg === '-h') {
-      options.help = true;
-    } else if (arg === '--input') {
-      options.inputDir = path.resolve(argv[++index] || '');
-    } else if (arg.startsWith('--input=')) {
-      options.inputDir = path.resolve(arg.slice('--input='.length));
-    } else if (arg === '--out') {
-      options.outDir = path.resolve(argv[++index] || '');
-    } else if (arg.startsWith('--out=')) {
-      options.outDir = path.resolve(arg.slice('--out='.length));
-    } else if (arg === '--port') {
-      options.port = Number(argv[++index]);
-    } else if (arg.startsWith('--port=')) {
-      options.port = Number(arg.slice('--port='.length));
-    } else if (arg === '--open') {
-      options.open = true;
-    } else if (arg === '--no-serve') {
-      options.serve = false;
-    } else {
+    if (arg === '--') { continue; } else if (arg === '--help' || arg === '-h') { options.help = true; } else if (arg === '--input') { options.inputDir = path.resolve(argv[++index] || ''); } else if (arg.startsWith('--input=')) { options.inputDir = path.resolve(arg.slice('--input='.length)); } else if (arg === '--out') { options.outDir = path.resolve(argv[++index] || ''); } else if (arg.startsWith('--out=')) { options.outDir = path.resolve(arg.slice('--out='.length)); } else if (arg === '--port') { options.port = Number(argv[++index]); } else if (arg.startsWith('--port=')) { options.port = Number(arg.slice('--port='.length)); } else if (arg === '--open') { options.open = true; } else if (arg === '--no-serve') { options.serve = false; } else {
       throw new Error(`Unknown argument: ${arg}\n\n${usage()}`);
     }
   }
-
   if (!Number.isFinite(options.port) || options.port < 0) {
     throw new Error(`Invalid --port value: ${options.port}`);
   }
-
   return options;
 }
-
 function timestamp() {
   return new Date().toISOString().replace(/[:.]/g, '-');
 }
-
 function findLatestSmokeDir(smokeRoot = DEFAULT_SMOKE_ROOT) {
   if (!fs.existsSync(smokeRoot)) return null;
   const candidates = [];
@@ -127,7 +70,6 @@ function findLatestSmokeDir(smokeRoot = DEFAULT_SMOKE_ROOT) {
   candidates.sort((a, b) => b.mtimeMs - a.mtimeMs);
   return candidates[0]?.dir || null;
 }
-
 function findDefaultInput() {
   if (fs.existsSync(DEFAULT_LIVE_RECEIPT)) return DEFAULT_LIVE_RECEIPT;
   const latestSmoke = findLatestSmokeDir();
@@ -135,15 +77,11 @@ function findDefaultInput() {
   if (fs.existsSync(DEFAULT_LIVE_ARTIFACT_DIR)) return DEFAULT_LIVE_ARTIFACT_DIR;
   return null;
 }
-
 function safeReadJson(filePath) {
   try {
     return JSON.parse(fs.readFileSync(filePath, 'utf8'));
-  } catch {
-    return null;
-  }
+  } catch { return null; }
 }
-
 function walkFiles(dir) {
   if (!fs.existsSync(dir)) return [];
   const files = [];
@@ -158,7 +96,6 @@ function walkFiles(dir) {
   }
   return files.sort();
 }
-
 function firstExistingPath(values, inputDir) {
   for (const value of values) {
     if (!value || typeof value !== 'string') continue;
@@ -169,7 +106,6 @@ function firstExistingPath(values, inputDir) {
   }
   return null;
 }
-
 function resolveInputSource(inputPath) {
   const absolute = path.resolve(inputPath);
   const stat = fs.statSync(absolute);
@@ -188,19 +124,9 @@ function resolveInputSource(inputPath) {
     summary: safeReadJson(receiptPath) || safeReadJson(summaryPath) || (absolute === DEFAULT_LIVE_ARTIFACT_DIR ? safeReadJson(rootReceiptPath) : null),
   };
 }
-
 function pickArtifactFile(domain, inputDir, result = {}) {
-  const hinted = firstExistingPath([
-    result.html,
-    result.htmlPath,
-    result.artifact,
-    result.artifactPath,
-    result.outputPath,
-    result.file,
-    result.path,
-  ], inputDir);
+  const hinted = firstExistingPath([result.html, result.htmlPath, result.artifact, result.artifactPath, result.outputPath, result.file, result.path,], inputDir);
   if (hinted) return hinted;
-
   const candidateRoots = [
     path.join(inputDir, domain),
     path.join(inputDir, `${domain}`),
@@ -216,7 +142,6 @@ function pickArtifactFile(domain, inputDir, result = {}) {
   }
   return files[0] || null;
 }
-
 function normalizeSummaryResults(summary) {
   if (!summary) return [];
   if (Array.isArray(summary)) return summary;
@@ -225,7 +150,6 @@ function normalizeSummaryResults(summary) {
   if (summary.results && typeof summary.results === 'object') return Object.values(summary.results);
   return [];
 }
-
 function discoverArtifacts(inputPath) {
   const source = resolveInputSource(inputPath);
   const inputDir = source.inputDir;
@@ -233,12 +157,10 @@ function discoverArtifacts(inputPath) {
   const summary = source.summary;
   const results = normalizeSummaryResults(summary);
   const byDomain = new Map();
-
   for (const result of results) {
     const domain = String(result?.domain || result?.name || '').toLowerCase();
     if (DOMAIN_ORDER.includes(domain)) byDomain.set(domain, result || {});
   }
-
   const domains = DOMAIN_ORDER.map((domain) => {
     const result = byDomain.get(domain) || {};
     const artifactPath = pickArtifactFile(domain, inputDir, result);
@@ -253,15 +175,8 @@ function discoverArtifacts(inputPath) {
       error: result.error || null,
     };
   });
-
-  return {
-    inputDir,
-    summaryPath,
-    domains,
-    missingDomains: domains.filter((item) => item.missing).map((item) => item.domain),
-  };
+  return { inputDir, summaryPath, domains, missingDomains: domains.filter((item) => item.missing).map((item) => item.domain), };
 }
-
 function escapeHtml(value) {
   return String(value)
     .replace(/&/g, '&amp;')
@@ -270,18 +185,14 @@ function escapeHtml(value) {
     .replace(/"/g, '&quot;')
     .replace(/'/g, '&#39;');
 }
-
-function escapeJs(value) {
-  return JSON.stringify(String(value)).slice(1, -1);
-}
-
+function escapeJs(value) { return JSON.stringify(String(value)).slice(1, -1); }
 function artifactMonitorScript(domain) {
   const safeDomain = escapeJs(domain);
   return `<script data-sinter-qa-monitor="${safeDomain}">
 (() => {
   const domain = "${safeDomain}";
   const post = (type, data = {}) => {
-    try { parent.postMessage({ source: 'sinter-qa-artifact', domain, type, data }, location.origin); } catch {}
+    try { parent.postMessage({ source: 'sinter-qa-artifact', domain, type, data }, location.origin); } catch (err) { console.debug('[sinter] best-effort step failed (scripts/qa-creative-domains.mjs):', err); }
   };
   for (const level of ['log', 'warn', 'error']) {
     const original = console[level]?.bind(console);
@@ -306,14 +217,12 @@ function artifactMonitorScript(domain) {
 })();
 </script>`;
 }
-
 function injectMonitor(html, domain) {
   const monitor = artifactMonitorScript(domain);
   if (/<\/head>/i.test(html)) return html.replace(/<\/head>/i, `${monitor}\n</head>`);
   if (/<\/body>/i.test(html)) return html.replace(/<\/body>/i, `${monitor}\n</body>`);
   return `${html}\n${monitor}`;
 }
-
 function wrapNonHtmlArtifact(content, domain, fileName) {
   const ext = path.extname(fileName).toLowerCase();
   const body = ext === '.svg'
@@ -324,7 +233,6 @@ function wrapNonHtmlArtifact(content, domain, fileName) {
 <style>body{margin:0;background:#111;color:#eee;font:14px ui-monospace,monospace}.svg-wrap{padding:16px;background:#fff;color:#111;min-height:100vh}pre{white-space:pre-wrap;padding:16px}</style>
 </head><body>${body}</body></html>`;
 }
-
 function renderCockpit(discovery) {
   const cards = discovery.domains.map((item) => {
     const status = item.missing ? 'missing' : (item.success ? 'ready' : 'reported-failed');
@@ -340,9 +248,7 @@ function renderCockpit(discovery) {
       <details><summary>Report notes</summary><textarea data-notes="${escapeHtml(item.domain)}" placeholder="What looked/sounded wrong?"></textarea></details>
     </section>`;
   }).join('\n');
-
   const manualList = discovery.domains.map((item) => `<li><strong>${escapeHtml(item.domain)}</strong> — ${escapeHtml(item.expected)}</li>`).join('\n');
-
   return `<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -424,7 +330,6 @@ renderReport();
 </body>
 </html>`;
 }
-
 function renderChecklist(discovery) {
   const lines = [
     '# Sinter creative-domain manual QA checklist',
@@ -450,7 +355,6 @@ function renderChecklist(discovery) {
   }
   return `${lines.join('\n')}\n`;
 }
-
 function renderBugReport(discovery) {
   return `# Sinter creative-domain QA bug report
 
@@ -476,11 +380,8 @@ Input: ${discovery.inputDir}
 
 `;
 }
-
 function buildCockpitFiles({ inputDir, outDir }) {
-  if (!inputDir) {
-    inputDir = findDefaultInput();
-  }
+  if (!inputDir) { inputDir = findDefaultInput(); }
   if (!inputDir) {
     throw new Error('No artifact input found. Run pnpm proof:live-creative-domains -- --all, or pass --input .omx/proof/domain-gauntlet-live.json.');
   }
@@ -490,7 +391,6 @@ function buildCockpitFiles({ inputDir, outDir }) {
   }
   outDir = path.resolve(outDir || path.join(DEFAULT_OUT_ROOT, timestamp()));
   fs.mkdirSync(outDir, { recursive: true });
-
   const discovery = discoverArtifacts(inputDir);
   const summary = {
     createdAt: new Date().toISOString(),
@@ -499,24 +399,17 @@ function buildCockpitFiles({ inputDir, outDir }) {
     domains: discovery.domains,
     missingDomains: discovery.missingDomains,
   };
-
   fs.writeFileSync(path.join(outDir, 'cockpit.html'), renderCockpit(discovery));
   fs.writeFileSync(path.join(outDir, 'checklist.md'), renderChecklist(discovery));
   fs.writeFileSync(path.join(outDir, 'bug-report.md'), renderBugReport(discovery));
   fs.writeFileSync(path.join(outDir, 'summary.json'), `${JSON.stringify(summary, null, 2)}\n`);
-
   return { outDir, discovery, summary };
 }
-
-function contentType(filePath) {
-  return MIME_TYPES[path.extname(filePath).toLowerCase()] || 'application/octet-stream';
-}
-
+function contentType(filePath) { return MIME_TYPES[path.extname(filePath).toLowerCase()] || 'application/octet-stream'; }
 function send(response, status, headers, body) {
   response.writeHead(status, headers);
   response.end(body);
 }
-
 function serveCockpit({ outDir, discovery, port, open }) {
   const artifactMap = new Map(discovery.domains.filter((item) => item.source).map((item) => [item.domain, item.source]));
   const server = http.createServer((request, response) => {
@@ -534,13 +427,10 @@ function serveCockpit({ outDir, discovery, port, open }) {
       }
       const raw = fs.readFileSync(filePath, 'utf8');
       const ext = path.extname(filePath).toLowerCase();
-      const html = ext === '.html' || ext === '.htm'
-        ? injectMonitor(raw, domain)
-        : wrapNonHtmlArtifact(raw, domain, path.basename(filePath));
+      const html = ext === '.html' || ext === '.htm' ? injectMonitor(raw, domain) : wrapNonHtmlArtifact(raw, domain, path.basename(filePath));
       send(response, 200, { 'content-type': 'text/html; charset=utf-8' }, html);
       return;
     }
-
     const staticPath = path.resolve(outDir, `.${url.pathname}`);
     const relativeStaticPath = path.relative(outDir, staticPath);
     if (relativeStaticPath.startsWith('..') || path.isAbsolute(relativeStaticPath) || !fs.existsSync(staticPath) || !fs.statSync(staticPath).isFile()) {
@@ -549,7 +439,6 @@ function serveCockpit({ outDir, discovery, port, open }) {
     }
     send(response, 200, { 'content-type': contentType(staticPath) }, fs.readFileSync(staticPath));
   });
-
   return new Promise((resolve, reject) => {
     server.on('error', reject);
     server.listen(port, '127.0.0.1', () => {
@@ -564,56 +453,30 @@ function serveCockpit({ outDir, discovery, port, open }) {
     });
   });
 }
-
 function openUrl(url) {
   const command = process.platform === 'darwin' ? 'open' : process.platform === 'win32' ? 'cmd' : 'xdg-open';
   const args = process.platform === 'win32' ? ['/c', 'start', '', url] : [url];
   const child = spawn(command, args, { detached: true, stdio: 'ignore' });
   child.unref();
 }
-
 async function main(argv = process.argv.slice(2)) {
   const options = parseArgs(argv);
   if (options.help) {
     console.log(usage());
     return;
   }
-
   const { outDir, discovery } = buildCockpitFiles({ inputDir: options.inputDir, outDir: options.outDir });
   console.log(`Wrote QA cockpit bundle: ${outDir}`);
   if (discovery.missingDomains.length > 0) {
     console.warn(`Missing artifacts: ${discovery.missingDomains.join(', ')}`);
   }
-
   if (!options.serve) {
     console.log('Static bundle written. Serve it to use iframe machine checks:');
     console.log(`  node scripts/qa-creative-domains.mjs --input ${inputDirForMessage(options.inputDir)} --out ${outDir}`);
     return;
   }
-
   await serveCockpit({ outDir, discovery, port: options.port, open: options.open });
 }
-
-if (import.meta.url === pathToFileURL(process.argv[1] || '').href) {
-  main().catch((error) => {
-    console.error(error instanceof Error ? error.message : String(error));
-    process.exit(1);
-  });
-}
-
-export {
-  DOMAIN_ORDER,
-  buildCockpitFiles,
-  discoverArtifacts,
-  findLatestSmokeDir,
-  findDefaultInput,
-  parseArgs,
-  renderBugReport,
-  renderChecklist,
-  renderCockpit,
-  serveCockpit,
-};
-
-function inputDirForMessage(inputDir) {
-  return inputDir || '<artifact-dir>';
-}
+if (isMainModule(import.meta.url, process.argv[1])) { main().catch((error) => { console.error(error instanceof Error ? error.message : String(error)); process.exit(1); }); }
+export { DOMAIN_ORDER, buildCockpitFiles, discoverArtifacts, findLatestSmokeDir, findDefaultInput, parseArgs, renderBugReport, renderChecklist, renderCockpit, serveCockpit, };
+function inputDirForMessage(inputDir) { return inputDir || '<artifact-dir>'; }

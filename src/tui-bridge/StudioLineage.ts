@@ -2,31 +2,12 @@ import { createHash } from 'node:crypto';
 import { promises as fs } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import {
-  EVIDENCE_TRUST_CLASSES,
-  type EvidenceTaint,
-  type EvidenceTrustClass,
-} from '../runtime-core/RecursiveImprovementContract.js';
-
+import { canonicalStorePath, withFileLock } from '../utils/fileLock.js';
+import { EVIDENCE_TRUST_CLASSES, type EvidenceTaint, type EvidenceTrustClass, } from '../runtime-core/RecursiveImprovementContract.js';
 export const STUDIO_LINEAGE_SCHEMA_VERSION = 1 as const;
-
-export const STUDIO_LINEAGE_STAGES = [
-  'origin',
-  'artifact',
-  'evaluation',
-  'reaction',
-  'memory',
-  'compost',
-  'dream',
-  'hypothesis',
-  'experiment',
-  'review',
-  'follow-up',
-] as const;
-
+export const STUDIO_LINEAGE_STAGES = ['origin', 'artifact', 'evaluation', 'reaction', 'memory', 'compost', 'dream', 'hypothesis', 'experiment', 'review', 'follow-up',] as const;
 export type StudioLineageStage = typeof STUDIO_LINEAGE_STAGES[number];
 export type StudioLineageStatus = 'observed' | 'pending' | 'unavailable';
-
 export interface StudioLineageRecord {
   schemaVersion: typeof STUDIO_LINEAGE_SCHEMA_VERSION;
   lineageId: string;
@@ -45,7 +26,6 @@ export interface StudioLineageRecord {
   createdAt: string;
   payload: Record<string, unknown>;
 }
-
 export interface StudioLineageInput {
   stage: StudioLineageStage;
   status: StudioLineageStatus;
@@ -56,63 +36,32 @@ export interface StudioLineageInput {
   taintSources?: string[];
   payload?: Record<string, unknown>;
 }
-
-export interface StudioLineageStart {
-  lineageId: string;
-  sessionId: string;
-  origin: string;
-  payload?: Record<string, unknown>;
-}
-
-export interface StudioLineageTrace {
-  schemaVersion: typeof STUDIO_LINEAGE_SCHEMA_VERSION;
-  lineageId: string;
-  sessionId: string;
-  records: StudioLineageRecord[];
-}
-
+export interface StudioLineageStart { lineageId: string; sessionId: string; origin: string; payload?: Record<string, unknown>; }
+export interface StudioLineageTrace { schemaVersion: typeof STUDIO_LINEAGE_SCHEMA_VERSION; lineageId: string; sessionId: string; records: StudioLineageRecord[]; }
 export class StudioLineageError extends Error {
   constructor(readonly code: string, message: string) {
     super(`${code}: ${message}`);
     this.name = 'StudioLineageError';
   }
 }
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
-}
-
+function isRecord(value: unknown): value is Record<string, unknown> { return Boolean(value) && typeof value === 'object' && !Array.isArray(value); }
 function requireString(value: unknown, field: string): string {
   if (typeof value !== 'string' || value.trim() === '') {
     throw new StudioLineageError('INVALID_LINEAGE_RECORD', `${field} must be a non-empty string`);
   }
   return value;
 }
-
 const SECRET_KEY = /(?:api[-_]?key|authorization|cookie|password|secret|token)/i;
 const SECRET_VALUE = /(?:bearer\s+[a-z0-9._-]+|sk-[a-z0-9_-]{12,})/gi;
-
 export function redactStudioLineagePayload(value: unknown, key = ''): unknown {
   if (SECRET_KEY.test(key)) return '[REDACTED]';
-  if (typeof value === 'string') {
-    return value
-      .replaceAll(os.homedir(), '$HOME')
-      .replace(SECRET_VALUE, '[REDACTED]');
-  }
-  if (Array.isArray(value)) {
-    return value.map((item) => redactStudioLineagePayload(item));
-  }
+  if (typeof value === 'string') { return value .replaceAll(os.homedir(), '$HOME') .replace(SECRET_VALUE, '[REDACTED]'); }
+  if (Array.isArray(value)) { return value.map((item) => redactStudioLineagePayload(item)); }
   if (isRecord(value)) {
-    return Object.fromEntries(
-      Object.entries(value).map(([childKey, childValue]) => [
-        childKey,
-        redactStudioLineagePayload(childValue, childKey),
-      ]),
-    );
+    return Object.fromEntries(Object.entries(value).map(([childKey, childValue]) => [childKey, redactStudioLineagePayload(childValue, childKey),]),);
   }
   return value;
 }
-
 function canonical(value: unknown): string {
   if (Array.isArray(value)) {
     return `[${value.map((item) => item === undefined ? 'null' : canonical(item)).join(',')}]`;
@@ -124,26 +73,17 @@ function canonical(value: unknown): string {
   }
   return JSON.stringify(value) ?? 'null';
 }
-
-function recordDigest(record: Omit<StudioLineageRecord, 'digest'>): string {
-  return createHash('sha256').update(canonical(record)).digest('hex');
-}
-
+function recordDigest(record: Omit<StudioLineageRecord, 'digest'>): string { return createHash('sha256').update(canonical(record)).digest('hex'); }
 function requireMember<T extends string>(
-  value: unknown,
-  allowed: readonly T[],
-  field: string,
+  value: unknown, allowed: readonly T[], field: string,
 ): T {
   if (!allowed.includes(value as T)) {
     throw new StudioLineageError('INVALID_LINEAGE_RECORD', `${field} is not recognized`);
   }
   return value as T;
 }
-
 export function migrateStudioLineageRecord(value: unknown): StudioLineageRecord {
-  if (!isRecord(value)) {
-    throw new StudioLineageError('INVALID_LINEAGE_RECORD', 'record must be an object');
-  }
+  if (!isRecord(value)) { throw new StudioLineageError('INVALID_LINEAGE_RECORD', 'record must be an object'); }
   if (value.schemaVersion === 0) {
     const legacyPayload = isRecord(value.payload) ? value.payload : {};
     const migrated: Omit<StudioLineageRecord, 'digest'> = {
@@ -155,30 +95,15 @@ export function migrateStudioLineageRecord(value: unknown): StudioLineageRecord 
       stage: requireMember(value.stage, STUDIO_LINEAGE_STAGES, 'stage'),
       status: requireMember(value.status, ['observed', 'pending', 'unavailable'] as const, 'status'),
       origin: requireString(value.origin, 'origin'),
-      trust: requireMember(
-        value.trustClass ?? value.trust ?? 'untrusted-external',
-        EVIDENCE_TRUST_CLASSES,
-        'trust',
-      ),
+      trust: requireMember(value.trustClass ?? value.trust ?? 'untrusted-external', EVIDENCE_TRUST_CLASSES, 'trust',),
       schemaValid: true as const,
-      corroboration: Array.isArray(value.corroboration)
-        ? value.corroboration.map((item) => requireString(item, 'corroboration'))
-        : [],
-      taint: requireMember(
-        value.tainted === true ? 'tainted' : (value.taint ?? 'clean'),
-        ['clean', 'tainted'] as const,
-        'taint',
-      ),
-      taintSources: Array.isArray(value.taintSources)
-        ? value.taintSources.map((item) => requireString(item, 'taintSources'))
-        : [],
+      corroboration: Array.isArray(value.corroboration) ? value.corroboration.map((item) => requireString(item, 'corroboration')) : [],
+      taint: requireMember(value.tainted === true ? 'tainted' : (value.taint ?? 'clean'), ['clean', 'tainted'] as const, 'taint',),
+      taintSources: Array.isArray(value.taintSources) ? value.taintSources.map((item) => requireString(item, 'taintSources')) : [],
       createdAt: requireString(value.createdAt, 'createdAt'),
       payload: { ...legacyPayload, migratedFromSchemaVersion: 0 },
     };
-    return migrateStudioLineageRecord({
-      ...migrated,
-      digest: recordDigest(migrated),
-    });
+    return migrateStudioLineageRecord({ ...migrated, digest: recordDigest(migrated), });
   }
   if (value.schemaVersion !== STUDIO_LINEAGE_SCHEMA_VERSION) {
     throw new StudioLineageError(
@@ -199,43 +124,28 @@ export function migrateStudioLineageRecord(value: unknown): StudioLineageRecord 
     trust: requireMember(value.trust, EVIDENCE_TRUST_CLASSES, 'trust'),
     digest: requireString(value.digest, 'digest'),
     schemaValid: true,
-    corroboration: Array.isArray(value.corroboration)
-      ? value.corroboration.map((item) => requireString(item, 'corroboration'))
-      : [],
+    corroboration: Array.isArray(value.corroboration) ? value.corroboration.map((item) => requireString(item, 'corroboration')) : [],
     taint: requireMember(value.taint, ['clean', 'tainted'] as const, 'taint'),
-    taintSources: Array.isArray(value.taintSources)
-      ? value.taintSources.map((item) => requireString(item, 'taintSources'))
-      : [],
+    taintSources: Array.isArray(value.taintSources) ? value.taintSources.map((item) => requireString(item, 'taintSources')) : [],
     createdAt: requireString(value.createdAt, 'createdAt'),
     payload,
   };
-  if (!Number.isSafeInteger(record.sequence) || record.sequence < 1) {
-    throw new StudioLineageError('INVALID_LINEAGE_RECORD', 'sequence must be a positive integer');
-  }
+  if (!Number.isSafeInteger(record.sequence) || record.sequence < 1) { throw new StudioLineageError('INVALID_LINEAGE_RECORD', 'sequence must be a positive integer'); }
   const { digest, ...unsigned } = record;
   if (recordDigest(unsigned) !== digest) {
     throw new StudioLineageError('LINEAGE_DIGEST_MISMATCH', `record ${record.recordId} was modified`);
   }
   return record;
 }
-
-export interface StudioLineageLedgerOptions {
-  ledgerPath?: string;
-  now?: () => string;
-}
-
+export interface StudioLineageLedgerOptions { ledgerPath?: string; now?: () => string; }
 export class StudioLineageLedger {
+  private static readonly processQueues = new Map<string, Promise<void>>();
   readonly ledgerPath: string;
   private readonly now: () => string;
-  private writeQueue: Promise<unknown> = Promise.resolve();
-
   constructor(options: StudioLineageLedgerOptions = {}) {
-    this.ledgerPath = options.ledgerPath
-      ?? process.env.SINTER_STUDIO_LINEAGE_PATH
-      ?? path.join(process.cwd(), '.omx', 'lineage', 'studio-lineage.jsonl');
+    this.ledgerPath = options.ledgerPath ?? process.env.SINTER_STUDIO_LINEAGE_PATH ?? path.join(process.cwd(), '.omx', 'lineage', 'studio-lineage.jsonl');
     this.now = options.now ?? (() => new Date().toISOString());
   }
-
   async start(input: StudioLineageStart): Promise<StudioLineageRecord> {
     return this.serial(async () => {
       const records = await this.readAll();
@@ -245,17 +155,9 @@ export class StudioLineageLedger {
           `lineage ${input.lineageId} already exists`,
         );
       }
-      return this.persist(input.lineageId, input.sessionId, 1, {
-        stage: 'origin',
-        status: 'observed',
-        origin: input.origin,
-        trust: 'owner',
-        taint: 'clean',
-        payload: input.payload,
-      });
+      return this.persist(input.lineageId, input.sessionId, 1, { stage: 'origin', status: 'observed', origin: input.origin, trust: 'owner', taint: 'clean', payload: input.payload, });
     });
   }
-
   async append(lineageId: string, input: StudioLineageInput): Promise<StudioLineageRecord> {
     return this.serial(async () => {
       const records = await this.readAll();
@@ -267,11 +169,8 @@ export class StudioLineageLedger {
       return this.persist(lineageId, origin.sessionId, lineage.length + 1, input);
     });
   }
-
   async query(lineageId: string): Promise<StudioLineageTrace> {
-    const records = (await this.readAll())
-      .filter((record) => record.lineageId === lineageId)
-      .sort((left, right) => left.sequence - right.sequence);
+    const records = (await this.readAll()) .filter((record) => record.lineageId === lineageId) .sort((left, right) => left.sequence - right.sequence);
     if (records.length === 0) {
       throw new StudioLineageError('UNKNOWN_LINEAGE', `lineage ${lineageId} was not found`);
     }
@@ -282,18 +181,12 @@ export class StudioLineageLedger {
         `lineage ${lineageId} spans multiple sessions`,
       );
     }
-    return {
-      schemaVersion: STUDIO_LINEAGE_SCHEMA_VERSION,
-      lineageId,
-      sessionId,
-      records,
-    };
+    return { schemaVersion: STUDIO_LINEAGE_SCHEMA_VERSION, lineageId, sessionId, records, };
   }
-
   private async readAll(): Promise<StudioLineageRecord[]> {
     let content: string;
     try {
-      content = await fs.readFile(this.ledgerPath, 'utf8');
+      content = await fs.readFile(canonicalStorePath(this.ledgerPath), 'utf8');
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === 'ENOENT') return [];
       throw error;
@@ -310,12 +203,8 @@ export class StudioLineageLedger {
       }
     });
   }
-
   private async persist(
-    lineageId: string,
-    sessionId: string,
-    sequence: number,
-    input: StudioLineageInput,
+    lineageId: string, sessionId: string, sequence: number, input: StudioLineageInput,
   ): Promise<StudioLineageRecord> {
     const unsigned: Omit<StudioLineageRecord, 'digest'> = {
       schemaVersion: STUDIO_LINEAGE_SCHEMA_VERSION,
@@ -335,14 +224,26 @@ export class StudioLineageLedger {
       payload: redactStudioLineagePayload(input.payload ?? {}) as Record<string, unknown>,
     };
     const record = { ...unsigned, digest: recordDigest(unsigned) };
-    await fs.mkdir(path.dirname(this.ledgerPath), { recursive: true });
-    await fs.appendFile(this.ledgerPath, `${JSON.stringify(record)}\n`, 'utf8');
+    const target = canonicalStorePath(this.ledgerPath);
+    await fs.mkdir(path.dirname(target), { recursive: true });
+    await fs.appendFile(target, `${JSON.stringify(record)}\n`, 'utf8');
     return record;
   }
-
   private serial<T>(work: () => Promise<T>): Promise<T> {
-    const next = this.writeQueue.then(work, work);
-    this.writeQueue = next.then(() => undefined, () => undefined);
+    const key = canonicalStorePath(this.ledgerPath);
+    const lockedWork = async (): Promise<T> => {
+      await fs.mkdir(path.dirname(key), { recursive: true });
+      return withFileLock(`${key}.lock`, work);
+    };
+    const prior = StudioLineageLedger.processQueues.get(key) ?? Promise.resolve();
+    const next = prior.then(lockedWork, lockedWork);
+    const settled = next.then(() => undefined, () => undefined);
+    StudioLineageLedger.processQueues.set(key, settled);
+    void settled.finally(() => {
+      if (StudioLineageLedger.processQueues.get(key) === settled) {
+        StudioLineageLedger.processQueues.delete(key);
+      }
+    });
     return next;
   }
 }

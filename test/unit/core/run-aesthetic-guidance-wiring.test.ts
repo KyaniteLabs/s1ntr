@@ -26,7 +26,7 @@ vi.mock('../../../src/core/RalphLoop.js', () => ({
 }));
 
 import { run } from '../../../src/index.js';
-import { GuidanceEngine } from '../../../src/chat/GuidanceEngine.js';
+import { GuidanceEngine } from '../../../src/conversation/GuidanceEngine.js';
 
 // A valid p5 artifact so the post-loop validation gate passes and run() resolves.
 const VALID_CODE = 'function setup() { createCanvas(400, 400); }\nfunction draw() { background(0); ellipse(200, 200, 50, 50); }';

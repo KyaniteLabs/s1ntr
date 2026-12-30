@@ -7,7 +7,8 @@ describe('Wave 8 safe CLI help E2E', () => {
     const output = execFileSync('node', ['bin/sinter', '--help'], {
       cwd: process.cwd(), encoding: 'utf8', env: isolatedCliEnv({ PATH: process.env.PATH ?? '' }).env, stdio: ['ignore', 'pipe', 'pipe'],
     });
-    expect(output).toContain('🎨 S1NTR: a tool for coding art.');
+    // The help banner prefixes a themed swatch only on a TTY; assert the tagline text itself.
+    expect(output).toContain('S1NTR: a tool for coding art.');
     expect(output).toContain('USAGE:');
   });
 });

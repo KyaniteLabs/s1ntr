@@ -1,12 +1,6 @@
-/**
- * Loads golden-suite candidates from a directory: one file per case, named `<caseId>` plus any extension
- * (`case-1.html`, `case-1.glsl`). The runner refuses to judge a placeholder, so `quality run|gate` needs real saved
- * output for every case (Sol audit F05).
- */
 import fs from 'node:fs';
 import path from 'node:path';
 import type { EvaluationCandidate, GoldenSuite } from '../evaluation/types.js';
-
 export function loadGoldenCandidates(suite: GoldenSuite, dir: string): Map<string, EvaluationCandidate> {
   if (!fs.existsSync(dir) || !fs.statSync(dir).isDirectory()) {
     throw new Error(`GOLDEN_CANDIDATES_DIR_MISSING: ${dir} is not a directory`);

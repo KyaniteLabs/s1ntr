@@ -234,6 +234,91 @@ describe('RetryManager', () => {
     });
   });
 
+  describe('executeWithRetry backoff jitter', () => {
+    beforeEach(() => {
+      vi.useFakeTimers();
+    });
+
+    afterEach(() => {
+      vi.restoreAllMocks();
+      vi.useRealTimers();
+    });
+
+    it('applies equal jitter to the backoff window', async () => {
+      vi.spyOn(Math, 'random').mockReturnValue(0.25);
+      const fn = vi.fn()
+        .mockRejectedValueOnce(new LLMTimeoutError('test'))
+        .mockResolvedValue('success');
+
+      const promise = RetryManager.executeWithRetry(fn, { maxRetries: 3, baseDelayMs: 1000 });
+
+      await vi.advanceTimersByTimeAsync(0);
+      expect(fn).toHaveBeenCalledTimes(1);
+
+      // 1000ms window: 500ms fixed + 25% of the 500ms random half
+      await vi.advanceTimersByTimeAsync(624);
+      expect(fn).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(fn).toHaveBeenCalledTimes(2);
+
+      expect(await promise).toBe('success');
+    });
+
+    it('spreads retries across the window instead of one instant', async () => {
+      const waits: number[] = [];
+      const delays = RetryManager as unknown as { abortableDelay: (ms: number) => Promise<void> };
+      vi.spyOn(delays, 'abortableDelay').mockImplementation(async (ms: number) => { waits.push(ms); });
+      vi.spyOn(Math, 'random').mockReturnValue(0.75);
+
+      const fn = vi.fn()
+        .mockRejectedValueOnce(new LLMTimeoutError('test'))
+        .mockRejectedValueOnce(new LLMTimeoutError('test'))
+        .mockResolvedValue('success');
+      await RetryManager.executeWithRetry(fn, { maxRetries: 3, baseDelayMs: 1000 });
+
+      expect(waits).toEqual([875, 1750]);
+    });
+
+    it('never shortens the retryAfter floor of a rate limit', async () => {
+      vi.spyOn(Math, 'random').mockReturnValue(0);
+      const fn = vi.fn()
+        .mockRejectedValueOnce(new LLMRateLimitError('test', 5))
+        .mockResolvedValue('success');
+
+      const promise = RetryManager.executeWithRetry(fn, { maxRetries: 3, baseDelayMs: 100 });
+
+      await vi.advanceTimersByTimeAsync(0);
+      await vi.advanceTimersByTimeAsync(4999);
+      expect(fn).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(fn).toHaveBeenCalledTimes(2);
+
+      expect(await promise).toBe('success');
+    });
+
+    it('keeps the maxDelayMs cap above the jittered delay', async () => {
+      vi.spyOn(Math, 'random').mockReturnValue(0.9);
+      const fn = vi.fn()
+        .mockRejectedValueOnce(new LLMTimeoutError('test'))
+        .mockRejectedValueOnce(new LLMTimeoutError('test'))
+        .mockResolvedValue('success');
+
+      const promise = RetryManager.executeWithRetry(fn, { maxRetries: 3, baseDelayMs: 1000, maxDelayMs: 1500 });
+
+      await vi.advanceTimersByTimeAsync(0);
+      // attempt 0: 500 + 0.9 * 500 = 950ms
+      await vi.advanceTimersByTimeAsync(949);
+      expect(fn).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(951);
+      expect(fn).toHaveBeenCalledTimes(2);
+      // attempt 1: jittered 1900ms, capped at 1500ms
+      await vi.advanceTimersByTimeAsync(1501);
+      expect(fn).toHaveBeenCalledTimes(3);
+
+      expect(await promise).toBe('success');
+    });
+  });
+
   describe('mapSettled', () => {
     it('processes all items with concurrency limit', async () => {
       const items = [1, 2, 3, 4, 5];

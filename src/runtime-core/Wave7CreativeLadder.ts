@@ -1,23 +1,7 @@
-export const WAVE7_CREATIVE_LANES = Object.freeze([
-  { id: 'p5-tone', seedIds: ['p5-tone-seed-1', 'p5-tone-seed-2', 'p5-tone-seed-3'], audioRequired: true },
-  { id: 'three-shader', seedIds: ['three-shader-seed-1', 'three-shader-seed-2', 'three-shader-seed-3'], audioRequired: false },
-  { id: 'strudel-p5', seedIds: ['strudel-p5-seed-1', 'strudel-p5-seed-2', 'strudel-p5-seed-3'], audioRequired: true },
-] as const);
-
-export const WAVE7_CREATIVE_DECISION_RULE = Object.freeze({
-  trialsPerArm: 3,
-  technicalFloors: ['layersPresent', 'coordinated', 'renderPassed', 'playableAudio', 'nonSilent', 'realClock', 'nonDegraded', 'liveEvidence'],
-  minimumOwnerTreatmentWins: 2,
-  minimumReviewerTreatmentWins: 2,
-  minimumReviewerMean: 4,
-  minimumReviewerDimension: 3,
-  ownerReleaseWorthyRequired: true,
-  retriesPerLane: 1,
-});
-
+export const WAVE7_CREATIVE_LANES = Object.freeze([ { id: 'p5-tone', seedIds: ['p5-tone-seed-1', 'p5-tone-seed-2', 'p5-tone-seed-3'], audioRequired: true }, { id: 'three-shader', seedIds: ['three-shader-seed-1', 'three-shader-seed-2', 'three-shader-seed-3'], audioRequired: false }, { id: 'strudel-p5', seedIds: ['strudel-p5-seed-1', 'strudel-p5-seed-2', 'strudel-p5-seed-3'], audioRequired: true }, ] as const);
+export const WAVE7_CREATIVE_DECISION_RULE = Object.freeze({ trialsPerArm: 3, technicalFloors: ['layersPresent', 'coordinated', 'renderPassed', 'playableAudio', 'nonSilent', 'realClock', 'nonDegraded', 'liveEvidence'], minimumOwnerTreatmentWins: 2, minimumReviewerTreatmentWins: 2, minimumReviewerMean: 4, minimumReviewerDimension: 3, ownerReleaseWorthyRequired: true, retriesPerLane: 1, });
 export type Wave7CreativeLaneId = typeof WAVE7_CREATIVE_LANES[number]['id'];
 export type CreativeChoice = 'control' | 'treatment' | 'tie';
-
 export interface CreativeTechnicalFloors {
   layersPresent: boolean;
   coordinated: boolean;
@@ -28,20 +12,8 @@ export interface CreativeTechnicalFloors {
   nonDegraded: boolean;
   liveEvidence: boolean;
 }
-
-export interface CreativeReviewScores {
-  conceptSpecificity: number;
-  compositionCoherence: number;
-  temporalBehavior: number;
-  crossDomainIntegration: number;
-  desireToKeep: number;
-}
-
-interface ArmEvidence {
-  artifactDigest: string;
-  floors: CreativeTechnicalFloors;
-}
-
+export interface CreativeReviewScores { conceptSpecificity: number; compositionCoherence: number; temporalBehavior: number; crossDomainIntegration: number; desireToKeep: number; }
+interface ArmEvidence { artifactDigest: string; floors: CreativeTechnicalFloors; }
 export interface Wave7CreativeTrial {
   seedId: string;
   control: ArmEvidence;
@@ -49,7 +21,6 @@ export interface Wave7CreativeTrial {
   owner: { choice: CreativeChoice; reactionDigest: string; ownerSessionReceiptDigest: string };
   reviewer: { choice: CreativeChoice; scores: CreativeReviewScores; receiptDigest: string; identityVerified: boolean; sealed: boolean };
 }
-
 export interface Wave7CreativeLaneEvidence {
   lane: Wave7CreativeLaneId;
   retryCount: number;
@@ -57,7 +28,6 @@ export interface Wave7CreativeLaneEvidence {
   ownerReleaseWorthy: boolean;
   trials: Wave7CreativeTrial[];
 }
-
 export interface Wave7CreativeLadderEvidence {
   releaseHead: string;
   sourceFingerprint: string;
@@ -73,7 +43,6 @@ export interface Wave7CreativeLadderEvidence {
     nextCreateInheritedDeltaDigest: string;
   };
 }
-
 export interface Wave7CreativeLaneResult {
   lane: Wave7CreativeLaneId;
   passed: boolean;
@@ -82,33 +51,22 @@ export interface Wave7CreativeLaneResult {
   reviewerTreatmentWins: number;
   reviewerMean: number;
 }
-
 const SHA1 = /^[a-f0-9]{40}$/;
 const SHA256 = /^[a-f0-9]{64}$/;
 const INSTRUMENTATION_ONLY = /^(?:test|tests|docs|scripts\/proof|\.quality)(?:\/|$)/;
-
-function allDigests(values: string[]): boolean {
-  return values.every(value => SHA256.test(value));
-}
-
+function allDigests(values: string[]): boolean { return values.every(value => SHA256.test(value)); }
 function floorsPass(floors: CreativeTechnicalFloors, audioRequired: boolean): boolean {
-  return floors.layersPresent && floors.coordinated && floors.renderPassed
-    && (!audioRequired || floors.playableAudio) && floors.nonSilent && floors.realClock
+  return floors.layersPresent && floors.coordinated && floors.renderPassed && (!audioRequired || floors.playableAudio) && floors.nonSilent && floors.realClock
     && floors.nonDegraded && floors.liveEvidence;
 }
-
 function laneResult(
-  evidence: Wave7CreativeLaneEvidence,
-  contract: typeof WAVE7_CREATIVE_LANES[number],
-  hypothesisDigest: string,
+  evidence: Wave7CreativeLaneEvidence, contract: typeof WAVE7_CREATIVE_LANES[number], hypothesisDigest: string,
 ): Wave7CreativeLaneResult {
   const failures: string[] = [];
   const seeds = evidence.trials.map(trial => trial.seedId);
   if (seeds.join('|') !== contract.seedIds.join('|')) failures.push('frozen matched seeds drifted');
   if (evidence.retryCount < 0 || evidence.retryCount > 1) failures.push('lane retry cap exceeded');
-  if (contract.id !== 'p5-tone' && evidence.inheritedHypothesisDigest !== hypothesisDigest) {
-    failures.push('transfer lane did not inherit the frozen intervention hypothesis');
-  }
+  if (contract.id !== 'p5-tone' && evidence.inheritedHypothesisDigest !== hypothesisDigest) { failures.push('transfer lane did not inherit the frozen intervention hypothesis'); }
   let ownerTreatmentWins = 0;
   let reviewerTreatmentWins = 0;
   const scoreValues: number[] = [];
@@ -129,22 +87,11 @@ function laneResult(
   if (!evidence.ownerReleaseWorthy) failures.push('owner release-worthy flag missing');
   return { lane: evidence.lane, passed: failures.length === 0, failures, ownerTreatmentWins, reviewerTreatmentWins, reviewerMean };
 }
-
-export function evaluateWave7CreativeLadder(evidence: Wave7CreativeLadderEvidence): {
-  passed: boolean;
-  failures: string[];
-  lanes: Wave7CreativeLaneResult[];
-} {
+export function evaluateWave7CreativeLadder(evidence: Wave7CreativeLadderEvidence): { passed: boolean; failures: string[]; lanes: Wave7CreativeLaneResult[]; } {
   const failures: string[] = [];
-  if (!SHA1.test(evidence.releaseHead) || !allDigests([
-    evidence.sourceFingerprint,
-    evidence.productDeltaDigest,
-    evidence.interventionHypothesisDigest,
-  ])) failures.push('release source binding is invalid');
+  if (!SHA1.test(evidence.releaseHead) || !allDigests([evidence.sourceFingerprint, evidence.productDeltaDigest, evidence.interventionHypothesisDigest,])) failures.push('release source binding is invalid');
   const laneIds = evidence.lanes.map(lane => lane.lane);
-  if (laneIds.join('|') !== WAVE7_CREATIVE_LANES.map(lane => lane.id).join('|')) {
-    failures.push('creative ladder lane order or closure drifted');
-  }
+  if (laneIds.join('|') !== WAVE7_CREATIVE_LANES.map(lane => lane.id).join('|')) { failures.push('creative ladder lane order or closure drifted'); }
   const lanes = WAVE7_CREATIVE_LANES.map(contract => {
     const lane = evidence.lanes.find(candidate => candidate.lane === contract.id);
     if (!lane) {
@@ -153,12 +100,8 @@ export function evaluateWave7CreativeLadder(evidence: Wave7CreativeLadderEvidenc
     return laneResult(lane, contract, evidence.interventionHypothesisDigest);
   });
   const delta = evidence.productDelta;
-  if (delta.diagnosedBy.model !== 'gpt-5.6-sol' || delta.diagnosedBy.effort !== 'high' || !delta.diagnosedBy.identityVerified) {
-    failures.push('product delta lacks verified Sol-high diagnosis');
-  }
-  if (delta.changedPaths.length === 0 || delta.changedPaths.every(path => INSTRUMENTATION_ONLY.test(path))) {
-    failures.push('product delta is instrumentation-only');
-  }
+  if (delta.diagnosedBy.model !== 'gpt-5.6-sol' || delta.diagnosedBy.effort !== 'high' || !delta.diagnosedBy.identityVerified) { failures.push('product delta lacks verified Sol-high diagnosis'); }
+  if (delta.changedPaths.length === 0 || delta.changedPaths.every(path => INSTRUMENTATION_ONLY.test(path))) { failures.push('product delta is instrumentation-only'); }
   if (!delta.authorIndependentReview || !delta.ownerApproved) failures.push('product delta review or owner approval missing');
   if (delta.mergedHead !== evidence.releaseHead) failures.push('product delta is not merged on release HEAD');
   if (delta.nextCreateInheritedDeltaDigest !== evidence.productDeltaDigest) failures.push('next Create did not inherit product delta');

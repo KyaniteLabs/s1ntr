@@ -4,16 +4,9 @@
  * This module provides Zod schemas for validating JSON data during deserialization,
  * preventing prototype pollution and ensuring type safety.
  */
-
 import { z } from 'zod';
 import type { CreativeLabelAdmission } from '../learning/CreativeLabelAdmission.js';
 import { Logger } from '../utils/Logger.js';
-
-// ============================================================================
-// Compost / SeedBank Schemas
-// ============================================================================
-
-/** Schema for FragmentMetadata */
 const FragmentMetadataSchema = z.object({
   fileType: z.string(),
   timestamp: z.string(),
@@ -35,14 +28,11 @@ const FragmentMetadataSchema = z.object({
   loc: z.number().optional(),
   language: z.string().optional(),
 });
-
 const CompostProvenanceSchema = z.object({
   ancestorDigests: z.array(z.string().regex(/^[a-f0-9]{64}$/)),
   taint: z.enum(['accepted', 'unknown', 'rejected', 'failed']),
   qualityAuthority: z.literal(false),
 });
-
-/** Schema for CompostFragment */
 const CompostFragmentSchema = z.object({
   id: z.string(),
   source: z.string(),
@@ -54,15 +44,7 @@ const CompostFragmentSchema = z.object({
   score: z.number().optional(),
   provenance: CompostProvenanceSchema.optional(),
 });
-
-/** Schema for Seed source */
-const SeedSourceSchema = z.object({
-  fragments: z.array(z.string()),
-  collisionType: z.string(),
-  domains: z.array(z.string()),
-});
-
-/** Schema for Seed (as stored in SeedBank) */
+const SeedSourceSchema = z.object({ fragments: z.array(z.string()), collisionType: z.string(), domains: z.array(z.string()), });
 export const SeedSchema = z.object({
   id: z.string(),
   content: z.string(),
@@ -72,20 +54,13 @@ export const SeedSchema = z.object({
   usedBy: z.array(z.string()),
   useCount: z.number(),
   lastUsedAt: z.string().optional(),
-  reuse: z.object({
-    retrieved: z.number(), injected: z.number(),
-    helpful: z.number(), harmful: z.number(),
-    attributions: z.array(z.string()),
-  }).optional(),
+  reuse: z.object({ retrieved: z.number(), injected: z.number(), helpful: z.number(), harmful: z.number(), attributions: z.array(z.string()), }).optional(),
   provenance: CompostProvenanceSchema.optional(),
+  embedding: z.array(z.number()).optional(),
+  embeddingModel: z.string().optional(),
+  embeddedAt: z.string().optional(),
   lir: z.any().optional(), // LIRToken is complex, use loose validation
 });
-
-// ============================================================================
-// SoupState Schema
-// ============================================================================
-
-/** Schema for SoupState (as stored in soup-state.json) */
 export const SoupStateSchema = z.object({
   population: z.array(CompostFragmentSchema).default([]),
   generation: z.number().default(0),
@@ -94,12 +69,6 @@ export const SoupStateSchema = z.object({
   domainHeatmap: z.record(z.string(), z.number()).default({}),
   lastCycleAt: z.string().default(''),
 });
-
-// ============================================================================
-// QualityArchive Schema
-// ============================================================================
-
-/** Schema for ArchiveEntry */
 const ArchiveEntrySchema = z.object({
   id: z.string(),
   domain: z.string(),
@@ -110,53 +79,14 @@ const ArchiveEntrySchema = z.object({
   createdAt: z.string(),
   usedCount: z.number().optional(),
   userRating: z.number().optional(),
-  // Evaluator provenance (H1) — preserved across reload so the honesty gate and
-  // few-shot selection can trust every persisted exemplar.
   confidence: z.number().optional(),
   failureClass: z.string().optional(),
-  // Kept as-is: isCreativeLabelAdmitted validates digests and proof at use.
-  // Without this key zod dropped every label on reload, so no saved exemplar
-  // could teach after a restart.
-  creativeLabel: z.custom<CreativeLabelAdmission>(
-    value => typeof value === 'object' && value !== null && !Array.isArray(value),
-  ).optional(),
+  creativeLabel: z.custom<CreativeLabelAdmission>(value => typeof value === 'object' && value !== null && !Array.isArray(value),).optional(),
 });
-
-/** Schema for ArchiveData (as stored in quality_archive.json) */
-export const ArchiveDataSchema = z.object({
-  archives: z.record(z.string(), z.array(ArchiveEntrySchema)),
-  lastUpdated: z.string(),
-});
-
-// ============================================================================
-// PersistedLoopState Schema
-// ============================================================================
-
-/** Schema for PersistedLoopState (as stored by ContextAccumulation) */
-export const PersistedLoopStateSchema = z.object({
-  bestFitness: z.number(),
-  iterationsSinceLastImprovement: z.number(),
-  budgetUsed: z.number(),
-  totalIterations: z.number(),
-  savedAt: z.string(),
-});
-
-// ============================================================================
-// Safe JSON Parsing Utility
-// ============================================================================
-
-/**
- * Safely parse JSON with schema validation.
- * 
- * @param json - The JSON string to parse
- * @param schema - The Zod schema to validate against
- * @param context - Optional context string for error logging
- * @returns The parsed and validated data, or null if invalid
- */
+export const ArchiveDataSchema = z.object({ archives: z.record(z.string(), z.array(ArchiveEntrySchema)), lastUpdated: z.string(), });
+export const PersistedLoopStateSchema = z.object({ bestFitness: z.number(), iterationsSinceLastImprovement: z.number(), budgetUsed: z.number(), totalIterations: z.number(), savedAt: z.string(), });
 export function safeJsonParse<T>(
-  json: string,
-  schema: z.ZodSchema<T>,
-  context?: string
+  json: string, schema: z.ZodSchema<T>, context?: string
 ): T | null {
   try {
     const parsed = JSON.parse(json);
@@ -171,21 +101,8 @@ export function safeJsonParse<T>(
     return null;
   }
 }
-
-/**
- * Safely parse JSON with schema validation, returning a default value on failure.
- * 
- * @param json - The JSON string to parse
- * @param schema - The Zod schema to validate against
- * @param defaultValue - The default value to return on failure
- * @param context - Optional context string for error logging
- * @returns The parsed and validated data, or the default value if invalid
- */
 export function safeJsonParseWithDefault<T>(
-  json: string,
-  schema: z.ZodSchema<T>,
-  defaultValue: T,
-  context?: string
+  json: string, schema: z.ZodSchema<T>, defaultValue: T, context?: string
 ): T {
   const result = safeJsonParse(json, schema, context);
   return result ?? defaultValue;

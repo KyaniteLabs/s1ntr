@@ -1,25 +1,13 @@
 #!/usr/bin/env node
-/**
- * H-TELEM-01: Tour telemetry report — historical + live home ledger / pack ledgers.
- *
- * Honest about forensic pre-T0 days (tourWaveId coverage 0%) — never rewrites history.
- *
- * Usage:
- *   node scripts/rotation/tour-telemetry-report.mjs --day 2026-07-28
- *   node scripts/rotation/tour-telemetry-report.mjs --wave 1
- *   node scripts/rotation/tour-telemetry-report.mjs --pack-dir .quality/tour/wave-1/generator-grok-agy
- *   node scripts/rotation/tour-telemetry-report.mjs --home   # all recent home lanes
- */
 import { promises as fs } from 'node:fs';
 import fsSync from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-
+import { isMainModule } from '../lib/isMainModule.mjs';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO = path.resolve(__dirname, '../..');
 const DEFAULT_HOME = path.join(os.homedir(), '.sinter', 'telemetry', 'events');
-
 export function parseArgs(argv) {
   const out = { day: null, wave: null, packDir: null, home: false, lanes: null };
   for (let i = 0; i < argv.length; i++) {
@@ -31,19 +19,11 @@ export function parseArgs(argv) {
   }
   return out;
 }
-
-function emptyHist() {
-  return Object.create(null);
-}
-
+function emptyHist() { return Object.create(null); }
 function bump(hist, key) {
   const k = key == null || key === '' ? '(null)' : String(key);
   hist[k] = (hist[k] || 0) + 1;
 }
-
-/**
- * Parse one JSONL file into rows (invalid lines counted).
- */
 export function readJsonl(filePath) {
   if (!fsSync.existsSync(filePath)) return { rows: [], missing: true, badLines: 0 };
   const text = fsSync.readFileSync(filePath, 'utf8');
@@ -53,16 +33,10 @@ export function readJsonl(filePath) {
     if (!line.trim()) continue;
     try {
       rows.push(JSON.parse(line));
-    } catch {
-      badLines += 1;
-    }
+    } catch { badLines += 1; }
   }
   return { rows, missing: false, badLines };
 }
-
-/**
- * Summarize event rows for coverage metrics.
- */
 export function summarizeEvents(rows, { waveFilter = null } = {}) {
   const byEvent = emptyHist();
   const gapClass = emptyHist();
@@ -77,7 +51,6 @@ export function summarizeEvents(rows, { waveFilter = null } = {}) {
   let packCompletes = [];
   let evaluatorCases = 0;
   let n = 0;
-
   for (const row of rows) {
     const pl = row.payload && typeof row.payload === 'object' ? row.payload : {};
     const tourWaveId = pl.tourWaveId ?? row.tourWaveId ?? null;
@@ -87,7 +60,6 @@ export function summarizeEvents(rows, { waveFilter = null } = {}) {
       const tw = tourWaveId ? String(tourWaveId) : '';
       const wv = wave != null ? String(wave) : '';
       if (!tw.includes(`wave-${wf}`) && wv !== wf && !tw.startsWith(`wave-${wf}@`)) {
-        // also accept exact wave number match only
         if (wv !== wf) continue;
       }
     }
@@ -95,42 +67,26 @@ export function summarizeEvents(rows, { waveFilter = null } = {}) {
     const event = row.event || pl.event || '(unknown)';
     bump(byEvent, event);
     bump(seats, pl.seat ?? row.domain ?? row.role ?? '(null)');
-
     if (tourWaveId) withTourWaveId += 1;
     const m = pl.mode ?? row.mode ?? null;
     if (m != null && m !== '') {
       withMode += 1;
       bump(mode, m);
-    } else {
-      bump(mode, '(null)');
-    }
+    } else { bump(mode, '(null)'); }
     const gc = pl.gapClass ?? row.gapClass ?? null;
     if (gc) {
       withGapClass += 1;
       bump(gapClass, gc);
     }
-
     const up = pl.usagePresent;
     if (up === true) usagePresentTrue += 1;
     else if (up === false) usagePresentFalse += 1;
-
-    if (pl.productCandidate === true) {
-      productCandidates.push(pl.taskId || row.episodeId || 'unknown');
-    }
+    if (pl.productCandidate === true) { productCandidates.push(pl.taskId || row.episodeId || 'unknown'); }
     if (event === 'seat.pack_complete') {
-      packCompletes.push({
-        seat: pl.seat,
-        mode: pl.mode,
-        northStar: pl.northStar,
-        tourWaveId: pl.tourWaveId,
-        productCandidates: pl.productCandidates || [],
-      });
+      packCompletes.push({ seat: pl.seat, mode: pl.mode, northStar: pl.northStar, tourWaveId: pl.tourWaveId, productCandidates: pl.productCandidates || [], });
     }
-    // H-TELEM-02: planted cases live in eval/ lane as eval.planted_case
-    // (legacy seat.evaluator_case counted if any early builds wrote it)
     if (event === 'eval.planted_case' || event === 'seat.evaluator_case') evaluatorCases += 1;
   }
-
   return {
     n,
     byEvent,
@@ -147,23 +103,16 @@ export function summarizeEvents(rows, { waveFilter = null } = {}) {
     forensic: n > 0 && withTourWaveId === 0,
   };
 }
-
 export async function reportHomeDay(homeBase, day, lanes) {
   const laneList = lanes || ['seat', 'eval', 'generation', 'harness', 'infra'];
   const report = { schema: 'sinter-tour-telemetry-report-v1', source: 'home', day, lanes: {} };
   for (const lane of laneList) {
     const file = path.join(homeBase, lane, `${day}.jsonl`);
     const { rows, missing, badLines } = readJsonl(file);
-    report.lanes[lane] = {
-      file,
-      missing,
-      badLines,
-      ...summarizeEvents(rows),
-    };
+    report.lanes[lane] = { file, missing, badLines, ...summarizeEvents(rows), };
   }
   return report;
 }
-
 export async function reportPackDir(packDir) {
   const ledgerSeat = path.join(packDir, 'ledger', 'seat');
   const summaryPath = path.join(packDir, 'summary.json');
@@ -171,9 +120,7 @@ export async function reportPackDir(packDir) {
   if (fsSync.existsSync(summaryPath)) {
     try {
       summary = JSON.parse(fsSync.readFileSync(summaryPath, 'utf8'));
-    } catch {
-      summary = null;
-    }
+    } catch { summary = null; }
   }
   const rows = [];
   if (fsSync.existsSync(ledgerSeat)) {
@@ -183,7 +130,6 @@ export async function reportPackDir(packDir) {
       rows.push(...r);
     }
   }
-  // also receipts metrics
   const receiptsDir = path.join(packDir, 'receipts');
   const receiptMeta = [];
   if (fsSync.existsSync(receiptsDir)) {
@@ -221,10 +167,8 @@ export async function reportPackDir(packDir) {
     receipts: receiptMeta,
   };
 }
-
 export async function reportWave(homeBase, wave, packRoot) {
   const w = String(wave);
-  // scan home seat days
   const seatDir = path.join(homeBase, 'seat');
   const homeRows = [];
   if (fsSync.existsSync(seatDir)) {
@@ -244,46 +188,24 @@ export async function reportWave(homeBase, wave, packRoot) {
       packs.push(await reportPackDir(p));
     }
   }
-  return {
-    schema: 'sinter-tour-telemetry-report-v1',
-    source: 'wave',
-    wave: w,
-    homeSeat: summarizeEvents(homeRows, { waveFilter: w }),
-    packs,
-  };
+  return { schema: 'sinter-tour-telemetry-report-v1', source: 'wave', wave: w, homeSeat: summarizeEvents(homeRows, { waveFilter: w }), packs, };
 }
-
 async function main() {
   const args = parseArgs(process.argv.slice(2));
   const homeBase = process.env.LIMINAL_TELEMETRY_HOME || DEFAULT_HOME;
   let report;
-  if (args.packDir) {
-    report = await reportPackDir(args.packDir);
-  } else if (args.wave) {
-    report = await reportWave(homeBase, args.wave);
-  } else if (args.day) {
-    report = await reportHomeDay(homeBase, args.day, args.lanes);
-  } else if (args.home) {
-    // last 3 days of seat if present
+  if (args.packDir) { report = await reportPackDir(args.packDir); } else if (args.wave) { report = await reportWave(homeBase, args.wave); } else if (args.day) { report = await reportHomeDay(homeBase, args.day, args.lanes); } else if (args.home) {
     const seatDir = path.join(homeBase, 'seat');
     const days = fsSync.existsSync(seatDir)
       ? fsSync.readdirSync(seatDir).filter((f) => f.endsWith('.jsonl')).map((f) => f.replace(/\.jsonl$/, '')).sort().slice(-3)
       : [];
     report = { schema: 'sinter-tour-telemetry-report-v1', source: 'home-multi', days: {} };
-    for (const d of days) {
-      report.days[d] = await reportHomeDay(homeBase, d, args.lanes);
-    }
+    for (const d of days) { report.days[d] = await reportHomeDay(homeBase, d, args.lanes); }
   } else {
     console.error('Usage: --day YYYY-MM-DD | --wave N | --pack-dir PATH | --home');
     process.exit(2);
   }
   console.log(JSON.stringify(report, null, 2));
 }
-
-const isMain = process.argv[1] && path.resolve(process.argv[1]).endsWith('tour-telemetry-report.mjs');
-if (isMain) {
-  main().catch((err) => {
-    console.error('[tour-telemetry-report] FATAL', err);
-    process.exit(1);
-  });
-}
+const isMain = isMainModule(import.meta.url, process.argv[1]);
+if (isMain) { main().catch((err) => { console.error('[tour-telemetry-report] FATAL', err); process.exit(1); }); }

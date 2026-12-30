@@ -1,6 +1,5 @@
 import { Domain } from '../types/domains.js';
 import { isEvaluationDegraded } from './fitnessHonesty.js';
-
 export interface CreativeIterationGateInput {
   iteration: number;
   prompt: string;
@@ -14,7 +13,6 @@ export interface CreativeIterationGateInput {
   collabDomain?: Domain;
   disableIterationExtension?: boolean;
 }
-
 export interface CreativeIterationGateDecision {
   shouldBreak: boolean;
   completed: boolean;
@@ -24,36 +22,22 @@ export interface CreativeIterationGateDecision {
   maxIterations: number;
   logMessage?: string;
   thought?: string;
-  /** Structured provenance when evaluation is degraded (Reason prose is display-only). */
   evaluationDegraded?: boolean;
   evaluationFailureClass?: string;
   evaluationConfidence?: number;
 }
-
-/**
- * Owns the creative loop's quality and continuation gate.
- *
- * RalphLoop still orchestrates persistence, evolution, and progress events;
- * this seam decides whether the current creative iteration should stop,
- * continue, or extend the loop budget based on observable iteration facts.
- */
 export class CreativeIterationGate {
   decide(input: CreativeIterationGateInput): CreativeIterationGateDecision {
     const domain = this.detectDomain(input.prompt, input.collabDomain);
     const qualityThreshold = input.domainQualityThresholds[domain] ?? input.minQualityScore;
     const evaluationFailureClass = input.evaluationFailureClass ?? 'none';
     const evaluationConfidence = input.evaluationConfidence ?? 1;
-
-    // Same structured predicate as CLI formatScoreLine / isDegradedResult.
     if (isEvaluationDegraded(input.evaluationConfidence, input.evaluationFailureClass)) {
-      const fc = evaluationFailureClass === 'none' && evaluationConfidence <= 0
-        ? 'unknown'
-        : evaluationFailureClass;
+      const fc = evaluationFailureClass === 'none' && evaluationConfidence <= 0 ? 'unknown' : evaluationFailureClass;
       const conf = input.evaluationConfidence ?? 0;
       return {
         shouldBreak: true,
         completed: false,
-        // Human-readable only — ledger MUST use the machine score-line contract.
         reason: `evaluation evidence degraded (${fc}, confidence ${conf.toFixed(2)})`,
         domain,
         qualityThreshold,
@@ -63,7 +47,6 @@ export class CreativeIterationGate {
         evaluationConfidence: conf,
       };
     }
-
     if (input.iteration >= 2 && input.score < qualityThreshold) {
       return {
         shouldBreak: true,
@@ -74,7 +57,6 @@ export class CreativeIterationGate {
         maxIterations: input.maxIterations,
       };
     }
-
     if (input.score >= 0.90 && input.isComplete) {
       return {
         shouldBreak: true,
@@ -85,11 +67,9 @@ export class CreativeIterationGate {
         maxIterations: input.maxIterations,
       };
     }
-
     const incompleteLog = !input.isComplete && input.iteration < input.maxIterations
       ? `Code incomplete after iteration ${input.iteration}, forcing another iteration`
       : undefined;
-
     if (input.iteration === 3 && !input.disableIterationExtension) {
       const isWorkingWell = input.score >= 0.70 && input.isComplete;
       if (!isWorkingWell) {
@@ -108,22 +88,11 @@ export class CreativeIterationGate {
         }
       }
     }
-
-    return {
-      shouldBreak: false,
-      completed: false,
-      reason: '',
-      domain,
-      qualityThreshold,
-      maxIterations: input.maxIterations,
-      logMessage: incompleteLog,
-    };
+    return { shouldBreak: false, completed: false, reason: '', domain, qualityThreshold, maxIterations: input.maxIterations, logMessage: incompleteLog, };
   }
-
   private detectDomain(prompt: string, collabDomain?: Domain): string {
     const domain = collabDomain || Domain.P5;
     if (domain !== Domain.P5) return domain;
-
     const promptLower = prompt.toLowerCase();
     if (promptLower.includes('ascii') || promptLower.includes('text art')) return 'ascii';
     if (promptLower.includes('music') || promptLower.includes('strudel') || promptLower.includes('hydra')) return 'music';

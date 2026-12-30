@@ -14,21 +14,8 @@ export type SinterObjectKind =
   | 'archive-entry'
   | 'preference-event'
   | 'taste-model';
-
-export interface SinterObjectRef {
-  uri: string;
-  hash?: string;
-  kind: SinterObjectKind;
-  path?: string;
-}
-
-export interface WriteArtifactInput {
-  kind: SinterObjectKind;
-  content: string | Buffer;
-  filename: string;
-  metadata?: Record<string, unknown>;
-}
-
+export interface SinterObjectRef { uri: string; hash?: string; kind: SinterObjectKind; path?: string; }
+export interface WriteArtifactInput { kind: SinterObjectKind; content: string | Buffer; filename: string; metadata?: Record<string, unknown>; }
 export interface SinterRunRecord {
   runId: string;
   prompt: string;

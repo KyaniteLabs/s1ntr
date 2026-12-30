@@ -128,7 +128,7 @@ describe('KineticValidator', () => {
     const result = KineticValidator.validate(pale);
 
     expect(result.valid).toBe(false);
-    expect(result.errors).toContain('Kinetic background color #eef2f8 is too near-white; a pale background washes out the frame and kills luminous-text contrast. Use a deep dark scene background with bright, glowing animated text');
+    expect(result.errors.some((e) => e.includes('#eef2f8') && e.includes('4.5:1'))).toBe(true);
   });
 
   it('rejects near-white proof backgrounds resolved through CSS variables', () => {
@@ -139,7 +139,7 @@ describe('KineticValidator', () => {
     const result = KineticValidator.validate(pale);
 
     expect(result.valid).toBe(false);
-    expect(result.errors).toContain('Kinetic background color #f0f4fb is too near-white; a pale background washes out the frame and kills luminous-text contrast. Use a deep dark scene background with bright, glowing animated text');
+    expect(result.errors.some((e) => e.includes('#f0f4fb') && e.includes('4.5:1'))).toBe(true);
   });
 
   it('rejects invalid HTML, CSS, and JavaScript syntax', () => {

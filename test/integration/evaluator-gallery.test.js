@@ -198,9 +198,9 @@ describe('Evaluator-Gallery Integration Tests', () => {
 
       // Verify each iteration has required metadata
       history.forEach(iteration => {
-        expect(iteration.version).not.toBeNull();
+        expect(typeof iteration.version).toBe('number');
 
-        expect(iteration.timestamp).not.toBeNull();
+        expect(typeof iteration.timestamp).toBe('string');
         expect(iteration.code?.length).toBeGreaterThan(0);
 
         // Verify code is valid when re-evaluated
@@ -726,7 +726,7 @@ describe('Evaluator-Gallery Integration Tests', () => {
 
       const evaluation = CreativeEvaluator.assess(unicodeCode);
 
-      expect(evaluation).not.toBeNull();
+      expect(evaluation).toMatchObject({ passed: expect.any(Boolean), score: expect.any(Number) });
 
       if (evaluation.passed) {
         await gallery.saveIteration(projectName, 1, unicodeCode);

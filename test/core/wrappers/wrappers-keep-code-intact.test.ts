@@ -91,8 +91,8 @@ describe('wrappers hand the browser the code the model wrote', () => {
     const fragment = '#define WAVE(x) sin(x) \\\n  * 0.5\n// ${t} `q` </script> <!-- <script>\nvoid main() { gl_FragColor = vec4(WAVE(1.0)); }';
     const scripts = inlineScripts(GenericWrapper.wrap(fragment, { domain: 'shader' }));
     const line = scripts.flatMap((s) => s.split('\n')).find((l) => l.includes('const fsSource ='))!;
-    const normalized = (GenericWrapper as unknown as { normalizeShaderForWebGL1(code: string): string })
-      .normalizeShaderForWebGL1(fragment);
+    const normalized = (GenericWrapper as unknown as { normalizeShaderForWebGL(code: string): string })
+      .normalizeShaderForWebGL(fragment);
     expect(vm.runInNewContext(`${line}; fsSource`)).toBe(normalized);
   });
 

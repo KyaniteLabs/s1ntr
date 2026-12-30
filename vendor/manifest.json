@@ -9,7 +9,8 @@
       "version": "1.9.0",
       "sha256": "726ac96626b93f5bcaff83a910b6c60d3a9728f063e0eb73b5d0819ffc356915",
       "bytes": 1029097,
-      "license": "LGPL-2.1"
+      "license": "LGPL-2.1",
+      "source": "source/p5.js-37d3324.tar.gz"
     },
     {
       "id": "p5.sound",
@@ -18,7 +19,8 @@
       "version": "1.0.1 (p5 1.9.0 addon)",
       "sha256": "f067ef7cf80b3561327e7b14661ec980fbd34b2baf1e0a9d529a120132ba0107",
       "bytes": 200064,
-      "license": "LGPL-2.1"
+      "license": "MIT",
+      "source": "source/p5.js-37d3324.tar.gz"
     },
     {
       "id": "three.global",
@@ -63,7 +65,8 @@
       "version": "1.3.10",
       "sha256": "e15f6daa96526ce1ae46f0c859c80412822756090b0d1ff1b255330d42cdfbe0",
       "bytes": 218942,
-      "license": "AGPL-3.0"
+      "license": "AGPL-3.0",
+      "source": "source/hydra-synth-3dda975.tar.gz"
     },
     {
       "id": "strudel-web",
@@ -72,7 +75,8 @@
       "version": "1.3.0",
       "sha256": "265cae9cf769a7dc2c1ac253784fce80fef5062db9a1aac5be7fa5f205af5e86",
       "bytes": 655936,
-      "license": "AGPL-3.0-or-later"
+      "license": "AGPL-3.0-or-later",
+      "source": "source/strudel-f610965.tar.gz"
     },
     {
       "id": "strudel-web.clockworker",
@@ -82,7 +86,8 @@
       "sha256": "effd682665d000035c72c378e9b6338ab996c0a13d847910caaaef0fec20984a",
       "bytes": 1251,
       "license": "AGPL-3.0-or-later",
-      "$comment": "Loaded relatively by strudel-web.js (new Worker(new URL('assets/clockworker-...', scriptURL))) — must sit next to the bundle."
+      "$comment": "Loaded relatively by strudel-web.js (new Worker(new URL('assets/clockworker-...', scriptURL))) — must sit next to the bundle.",
+      "source": "source/strudel-f610965.tar.gz"
     },
     {
       "id": "d3",
@@ -160,6 +165,7 @@
       "sha256": "d0bcafce53275b1f4524a1ed5ea337ac158b18453524e62ff80de10f0c9bcc8a",
       "bytes": 64037,
       "license": "MIT",
+      "licenseFile": "holospot/0.1.0/LICENSE",
       "load": "module",
       "build": "esbuild 0.24.2 bundle of the npm package (browser-loadable; the raw CJS dist cannot load in a page)"
     },
@@ -262,6 +268,7 @@
       "sha256": "9deb9cc8943f215f77c27b2cc86bacb83dbd5ab92ef8a7e172437a9e2dff819c",
       "bytes": 667861,
       "license": "MIT",
+      "licenseFile": "holospot/0.1.0/LICENSE",
       "load": "module",
       "note": "three@0.185.1 bytes (build/); additive opt-in; default three stays 0.160.0 for the legacy byte-tie"
     },
@@ -273,6 +280,7 @@
       "sha256": "05b2609338c76cd65daf74f3ac515bc9a5045e1b3b33edc07d8c9bd55250fa90",
       "bytes": 385386,
       "license": "MIT",
+      "licenseFile": "holospot/0.1.0/LICENSE",
       "load": "module",
       "note": "three@0.185.1 bytes (build/); imported by three.webgpu.min.js / three.tsl.min.js"
     },
@@ -284,6 +292,7 @@
       "sha256": "86bcee248b64f44bcfc23c331ae74619061957d59cab040171dcb6fb5900beb6",
       "bytes": 365552,
       "license": "MIT",
+      "licenseFile": "holospot/0.1.0/LICENSE",
       "load": "module",
       "note": "three@0.185.1 bytes (build/); imported by three.webgpu.min.js / three.tsl.min.js"
     },
@@ -295,6 +304,7 @@
       "sha256": "93e864a9adf5eea21fe35ac7fe69403bdd35ad7dc8e393248ee214ba3a815a65",
       "bytes": 23676,
       "license": "MIT",
+      "licenseFile": "holospot/0.1.0/LICENSE",
       "load": "module",
       "note": "three@0.185.1 bytes (build/); additive opt-in; default three stays 0.160.0 for the legacy byte-tie"
     },
@@ -306,6 +316,7 @@
       "sha256": "89ccfc7adbac65030d5df5cbe31ef5d09b397e14a201da2775bfce04f13ef231",
       "bytes": 223073,
       "license": "MIT",
+      "licenseFile": "holospot/0.1.0/LICENSE",
       "load": "module",
       "note": "peer three via importmap (0.160.0 default); studio-still renders need the SwiftShader/WebGL renderer lane to verify",
       "peers": {
@@ -323,6 +334,7 @@
       "sha256": "e8c12b3fda7faaac846e069749a5562ac25dc1633a41c0d263883dcd8f651552",
       "bytes": 72499,
       "license": "MIT",
+      "licenseFile": "holospot/0.1.0/LICENSE",
       "load": "module",
       "note": "pathtracer companion peer"
     },
@@ -345,6 +357,7 @@
       "sha256": "4a1f29ae93208d5f97a1652182c2d3133ce9cf51a6ffffc04f4d20255bf21afe",
       "bytes": 290630,
       "license": "MIT",
+      "licenseFile": "holospot/0.1.0/LICENSE",
       "load": "module",
       "note": "pathtracer companion peer"
     },
@@ -356,6 +369,7 @@
       "sha256": "183ce8515c4e0aadd1eb147c93664c7adc39863081a0233dd6b65697a174fb02",
       "bytes": 1284228,
       "license": "MIT",
+      "licenseFile": "holospot/0.1.0/LICENSE",
       "load": "module",
       "note": "holographic foils for three.js meshes; peer three >=0.170 — pair with three-webgpu so bare three remaps to 0.185.1; assets load from /vendor/holospot/0.1.0/assets/, which is holo.js default ../assets/ (keep dist/ layout)",
       "peers": {
@@ -1113,9 +1127,9 @@
       "file": "sinter-kits/1.0.0/sinter-look.js",
       "url": "in-repo:vendor/sinter-kits/1.0.0/sinter-look.js",
       "version": "1.0.0",
-      "sha256": "e42265cf5e0b4db20014b3808dc61e40b88fdbca28e6c2e6aa95a6471cf4b568",
-      "bytes": 3326,
-      "license": "BUSL-1.1 (own code)",
+      "sha256": "039d045709bc60841e319370b89e8466e2a5e305e73867a42f5daf86c4f845a2",
+      "bytes": 7794,
+      "license": "AGPL-3.0-only (own code)",
       "load": "script",
       "note": "CRT/phosphor/grain overlay ported from the launch-reel look"
     },
@@ -1124,9 +1138,9 @@
       "file": "sinter-kits/1.0.0/sinter-flow.js",
       "url": "in-repo:vendor/sinter-kits/1.0.0/sinter-flow.js",
       "version": "1.0.0",
-      "sha256": "0349959e7026b6f9b83bee9fd715d9ec0e855f2047f050c80b13b0c64909e01b",
-      "bytes": 3417,
-      "license": "BUSL-1.1 (own code)",
+      "sha256": "5c8040daa1ede95bef4d00330bec20266a02db08e6e112a07d9ea7d83dc224c9",
+      "bytes": 5282,
+      "license": "AGPL-3.0-only (own code)",
       "load": "script",
       "note": "seeded noise, curl fields, canvas flow particles"
     },
@@ -1135,11 +1149,22 @@
       "file": "sinter-kits/1.0.0/sinter-music.js",
       "url": "in-repo:vendor/sinter-kits/1.0.0/sinter-music.js",
       "version": "1.0.0",
-      "sha256": "608e4bc9bd35703a4fbbc958bb040dbb78bd60d07bdc3b8baa1abbb2b0af118f",
-      "bytes": 2693,
-      "license": "BUSL-1.1 (own code)",
+      "sha256": "8b3720d40fa20920850da3f9c0953dd9f1d41502159af82263928a48f3f5de2a",
+      "bytes": 4807,
+      "license": "AGPL-3.0-only (own code)",
       "load": "script",
       "note": "Euclid/arp/Markov/structure pattern helpers"
+    },
+    {
+      "id": "sinter-cinema",
+      "file": "sinter-kits/1.0.0/sinter-cinema.js",
+      "url": "in-repo:vendor/sinter-kits/1.0.0/sinter-cinema.js",
+      "version": "1.0.0",
+      "sha256": "cc9fb3b8019dfbe9fcaf406bc5e09c9b4ca61aee3f1fe19a49f6b24966cf30d3",
+      "bytes": 96897,
+      "license": "AGPL-3.0-only (own code)",
+      "load": "script",
+      "note": "Deterministic multi-act pure-code cinema timeline, continuous optics, OKLCH palette tools, composable 3D/contour/field/plate/kinetic-type operators, 12 optional era presets, and parametric FM/pluck/Euclidean WAV synth"
     }
   ],
   "notVendored": [

@@ -37,7 +37,7 @@ describe('NamingOrgan (SINTER x Elixis)', () => {
     const r1 = await nameChampions(cwd, { fetchImpl });
     expect(r1.named).toHaveLength(1);
     expect(r1.named[0].plate.name).toBe('Inkfall');
-    expect(r1.named[0].plate.discipline_pass).toBe(true);
+    expect(r1.named[0].plate.discipline_pass).toBe(false);
     const stored = JSON.parse(readFileSync(join(cwd, '.omx', 'atelier', 'game', 'plates.json'), 'utf8'));
     expect(stored).toHaveLength(1);
 

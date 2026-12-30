@@ -102,7 +102,8 @@ describe('Anthropic wire: thinking never eats the answer budget (#1652)', () => 
       .generate({ systemPrompt: '', userPrompt: 'draw', maxTokens: 0, thinking: { enabled: false } } as ProviderRequest);
     const body = sentBody() as Record<string, unknown>;
     expect(body.model).toBe('glm-5.2');
-    expect(body.max_tokens).toBe(4096);
+    // An invalid answer budget is unset: the model's own ceiling is the default (#1652).
+    expect(body.max_tokens).toBe(131_072);
     expect(body.temperature).toBeUndefined();
 
     fetchSpy.mockClear();

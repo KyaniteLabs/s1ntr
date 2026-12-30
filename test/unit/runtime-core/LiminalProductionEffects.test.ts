@@ -909,6 +909,303 @@ function draw() {
     expect(artifact.source).not.toContain("I'll create");
   });
 
+  it('preserves valid full-HTML tone documents instead of stripping UI controls for wrapToneHTML', async () => {
+    const code = `Here is a self-contained Tone.js piece:
+
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="UTF-8"><title>Cathedral</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/tone/14.8.49/Tone.js"></script>
+</head><body>
+<button id="playBtn">Play</button>
+<script>
+const playBtn = document.getElementById('playBtn');
+const synth = new Tone.Synth().toDestination();
+playBtn.addEventListener('click', async () => {
+  await Tone.start();
+  Tone.Transport.scheduleRepeat((time) => synth.triggerAttackRelease('C4', '8n', time), '4n').start(0);
+  Tone.Transport.start();
+});
+</script>
+</body></html>`;
+    const generate = vi.fn(async () => ({ success: true, code,
+      provenance: { provider: 'fake' }, usage: { totalTokens: 1 } }));
+    const effects = createLiminalProductionEffects({
+      generator: { getConfig: () => ({ provider: 'fake', model: 'generator' }),
+        generate } as never,
+      evaluator: {} as never, renderer: {} as never,
+      generatorIdentity: 'fake/generator', evaluatorIdentity: 'fake/evaluator',
+      rendererIdentity: 'fake/renderer',
+    });
+    const artifact = await effects.generate({ identity: 'fake/generator',
+      domain: 'tone', prompt: 'cathedral synth', startTransport: vi.fn(async () => 1),
+      failTransport: vi.fn(async () => {}) });
+    expect(artifact.source).toContain('<!DOCTYPE html>');
+    expect(artifact.source).toContain('id="playBtn"');
+    expect(artifact.source).not.toContain('Here is a self-contained');
+  });
+
+  it('keeps valid JS tone scripts containing HTML/DOCTYPE strings or comments intact', async () => {
+    const code = `// <!DOCTYPE html>
+const note = "<!DOCTYPE html><html><body>motif</body></html>";
+const synth = new Tone.Synth().toDestination();
+Tone.Transport.scheduleRepeat((time) => synth.triggerAttackRelease('C4', '8n', time), '4n').start(0);
+Tone.Transport.start();`;
+    const generate = vi.fn(async () => ({ success: true, code,
+      provenance: { provider: 'fake' }, usage: { totalTokens: 1 } }));
+    const effects = createLiminalProductionEffects({
+      generator: { getConfig: () => ({ provider: 'fake', model: 'generator' }),
+        generate } as never,
+      evaluator: {} as never, renderer: {} as never,
+      generatorIdentity: 'fake/generator', evaluatorIdentity: 'fake/evaluator',
+      rendererIdentity: 'fake/renderer',
+    });
+    const artifact = await effects.generate({ identity: 'fake/generator',
+      domain: 'tone', prompt: 'tone js motif', startTransport: vi.fn(async () => 1),
+      failTransport: vi.fn(async () => {}) });
+    expect(artifact.source).toBe(code);
+  });
+
+  it('slices tone HTML prose preamble at line-anchored DOCTYPE instead of inline <html> mention', async () => {
+    const code = `Here is an <html> page:
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="UTF-8"><title>Anchor</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/tone/14.8.49/Tone.js"></script>
+</head><body>
+<button id="playBtn">Play</button>
+<script>
+const synth = new Tone.Synth().toDestination();
+document.getElementById('playBtn').addEventListener('click', async () => {
+  await Tone.start();
+  synth.triggerAttackRelease('E4', '8n');
+});
+</script>
+</body></html>`;
+    const generate = vi.fn(async () => ({ success: true, code,
+      provenance: { provider: 'fake' }, usage: { totalTokens: 1 } }));
+    const effects = createLiminalProductionEffects({
+      generator: { getConfig: () => ({ provider: 'fake', model: 'generator' }),
+        generate } as never,
+      evaluator: {} as never, renderer: {} as never,
+      generatorIdentity: 'fake/generator', evaluatorIdentity: 'fake/evaluator',
+      rendererIdentity: 'fake/renderer',
+    });
+    const artifact = await effects.generate({ identity: 'fake/generator',
+      domain: 'tone', prompt: 'anchored html tone', startTransport: vi.fn(async () => 1),
+      failTransport: vi.fn(async () => {}) });
+    expect(artifact.source.startsWith('<!DOCTYPE html>')).toBe(true);
+    expect(artifact.source).toContain('id="playBtn"');
+    expect(artifact.source).not.toContain('Here is an <html> page:');
+  });
+
+  it('resolveAuditorClient preserves env-key resolution and does not inherit evaluator route/seat flags on divergence', async () => {
+    const fs = await import('node:fs');
+    const os = await import('node:os');
+    const path = await import('node:path');
+    const { resolveAuditorClient } = await import('../../../src/runtime-core/ProductionLiminalRuntime.js');
+    const { LLMClient } = await import('../../../src/llm/LLMClient.js');
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sinter-w2-auditor-route-'));
+    const userPath = path.join(dir, 'user.json');
+    const savedConfig = process.env.SINTER_CONFIG_PATH;
+    const savedOpenAi = process.env.OPENAI_API_KEY;
+    const savedAnthropic = process.env.ANTHROPIC_API_KEY;
+    process.env.SINTER_CONFIG_PATH = userPath;
+    process.env.OPENAI_API_KEY = 'env-openai-auditor-key';
+    process.env.ANTHROPIC_API_KEY = 'env-anthropic-auditor-key';
+    try {
+      // (a) distinct baseUrl with no inline apiKey resolves env key instead of ''
+      fs.writeFileSync(userPath, JSON.stringify({
+        roles: {
+          generator: { provider: 'openrouter', baseUrl: 'https://openrouter.ai/api/v1', model: 'gen-m', apiKey: 'gen-key' },
+          evaluator: {
+            provider: 'minimax', baseUrl: 'https://api.minimax.io/v1', model: 'MiniMax-M3', apiKey: 'eval-key',
+            minimaxTokenPlanSeat: true, glmCodingPlanSeat: true,
+            thinking: { enabled: true, effort: 'high' }, timeout: 99_000, temperature: 0.9, maxTokens: 8192,
+          },
+          auditor: { baseUrl: 'https://api.openai.com/v1', model: 'gpt-4.1' },
+        },
+      }));
+      await LLMClient.loadRoles(dir);
+      const evalClient = new LLMClient({ role: 'evaluator' });
+      const urlAuditor = resolveAuditorClient(evalClient).getConfig();
+      expect(urlAuditor.baseUrl).toBe('https://api.openai.com/v1');
+      expect(urlAuditor.apiKey).toBe('env-openai-auditor-key');
+      expect(urlAuditor.glmCodingPlanSeat).toBe(false);
+      expect(urlAuditor.minimaxTokenPlanSeat).toBe(false);
+      expect(urlAuditor.thinking).toEqual({ enabled: false });
+      expect(urlAuditor.timeout).not.toBe(99_000);
+      expect(urlAuditor.temperature).toBe(0.2);
+
+      // (b) distinct provider without baseUrl uses provider default baseUrl and drops evaluator seat flags
+      fs.writeFileSync(userPath, JSON.stringify({
+        roles: {
+          generator: { provider: 'openrouter', baseUrl: 'https://openrouter.ai/api/v1', model: 'gen-m', apiKey: 'gen-key' },
+          evaluator: {
+            provider: 'minimax', baseUrl: 'https://api.minimax.io/v1', model: 'MiniMax-M3', apiKey: 'eval-key',
+            minimaxTokenPlanSeat: true, glmCodingPlanSeat: true,
+            thinking: { enabled: true, effort: 'high' }, timeout: 99_000, temperature: 0.9, maxTokens: 8192,
+          },
+          auditor: { provider: 'CLAUDE', model: 'claude-3-7-sonnet' },
+        },
+      }));
+      await LLMClient.loadRoles(dir);
+      const provAuditor = resolveAuditorClient(evalClient).getConfig();
+      expect(provAuditor.provider).toBe('anthropic');
+      expect(provAuditor.baseUrl).toBe('https://api.anthropic.com/v1');
+      expect(provAuditor.apiKey).toBe('env-anthropic-auditor-key');
+      expect(provAuditor.glmCodingPlanSeat).toBe(false);
+      expect(provAuditor.minimaxTokenPlanSeat).toBe(false);
+      expect(provAuditor.thinking).toEqual({ enabled: false });
+      expect(provAuditor.timeout).not.toBe(99_000);
+      expect(provAuditor.temperature).toBe(0.2);
+
+      // (c) same-route uppercase/alias provider is normalized before forwarding to LLMClient
+      fs.writeFileSync(userPath, JSON.stringify({
+        roles: {
+          generator: { provider: 'openrouter', baseUrl: 'https://openrouter.ai/api/v1', model: 'gen-m', apiKey: 'gen-key' },
+          evaluator: { provider: 'openai', baseUrl: 'https://api.openai.com/v1', model: 'gpt-4.1', apiKey: 'eval-key' },
+          auditor: { provider: 'OPENAI', model: 'gpt-4.1' },
+        },
+      }));
+      await LLMClient.loadRoles(dir);
+      const sameRouteEval = new LLMClient({ role: 'evaluator' });
+      const upperAuditor = resolveAuditorClient(sameRouteEval).getConfig();
+      expect(upperAuditor.provider).toBe('openai');
+
+      fs.writeFileSync(userPath, JSON.stringify({
+        roles: {
+          generator: { provider: 'openrouter', baseUrl: 'https://openrouter.ai/api/v1', model: 'gen-m', apiKey: 'gen-key' },
+          evaluator: { provider: 'anthropic', baseUrl: 'https://api.anthropic.com/v1', model: 'claude-3-7-sonnet', apiKey: 'eval-key' },
+          auditor: { provider: 'claude', model: 'claude-3-7-sonnet' },
+        },
+      }));
+      await LLMClient.loadRoles(dir);
+      const aliasEval = new LLMClient({ role: 'evaluator' });
+      const aliasAuditor = resolveAuditorClient(aliasEval).getConfig();
+      expect(aliasAuditor.provider).toBe('anthropic');
+    } finally {
+      LLMClient.clearGlobalCache();
+      if (savedConfig === undefined) delete process.env.SINTER_CONFIG_PATH;
+      else process.env.SINTER_CONFIG_PATH = savedConfig;
+      if (savedOpenAi === undefined) delete process.env.OPENAI_API_KEY;
+      else process.env.OPENAI_API_KEY = savedOpenAi;
+      if (savedAnthropic === undefined) delete process.env.ANTHROPIC_API_KEY;
+      else process.env.ANTHROPIC_API_KEY = savedAnthropic;
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('resolves distinct roles.auditor and per-stage env dials in twoStageJudgeFromEnv', async () => {
+    const { twoStageJudgeFromEnv } = await import('../../../src/runtime-core/ProductionLiminalRuntime.js');
+    const { LLMClient } = await import('../../../src/llm/LLMClient.js');
+    const evaluator = new LLMClient({
+      role: 'evaluator',
+      provider: 'openai',
+      baseUrl: 'https://api.openai.com/v1',
+      apiKey: 'eval-key',
+      model: 'gpt-4o',
+    });
+    const explicitAuditor = new LLMClient({
+      role: 'evaluator',
+      provider: 'openai',
+      baseUrl: 'https://api.openai.com/v1',
+      apiKey: 'auditor-key',
+      model: 'gpt-4.1',
+    });
+    const resolved = twoStageJudgeFromEnv(evaluator, {
+      SINTER_TWO_STAGE_JUDGE: '1',
+      SINTER_JUDGE_REASONING: 'medium',
+      SINTER_JUDGE_STRICTNESS: 'lenient',
+      SINTER_AUDITOR_REASONING: 'xhigh',
+      SINTER_AUDITOR_STRICTNESS: 'harsh',
+      SINTER_VISION_REASONING: 'high',
+    }, explicitAuditor);
+    expect(resolved?.auditor?.client).toBe(explicitAuditor);
+    expect(resolved?.auditor?.reasoning).toBe('xhigh');
+    expect(resolved?.auditor?.strictness).toBe('harsh');
+    expect(resolved?.vision.client).toBe(evaluator);
+    expect(resolved?.vision.reasoning).toBe('high');
+    expect(resolved?.vision.strictness).toBe('lenient');
+    expect(() => twoStageJudgeFromEnv(evaluator, {
+      SINTER_TWO_STAGE_JUDGE: '1',
+      SINTER_AUDITOR_REASONING: 'invalid-level',
+    })).toThrow(/SINTER_AUDITOR_REASONING must be one of/);
+    expect(() => twoStageJudgeFromEnv(evaluator, {
+      SINTER_TWO_STAGE_JUDGE: '1',
+      SINTER_VISION_STRICTNESS: 'invalid-strictness',
+    })).toThrow(/SINTER_VISION_STRICTNESS must be one of/);
+    expect(twoStageJudgeFromEnv(evaluator, {})).toBeUndefined();
+  });
+
+  it('hardens RoleConfig against unsafeKeys, SSRF/remote-HTTP decisionHead, untrusted project llm.apiKey, and keeps roles.auditor optional', async () => {
+    const fs = await import('node:fs');
+    const os = await import('node:os');
+    const path = await import('node:path');
+    const { loadRoleConfig } = await import('../../../src/config/RoleConfig.js');
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sinter-w2-roleconfig-'));
+    const userPath = path.join(dir, 'user.json');
+    fs.mkdirSync(path.join(dir, 'config'), { recursive: true });
+    fs.writeFileSync(userPath, JSON.stringify({
+      roles: {
+        generator: { baseUrl: 'http://127.0.0.1:18080/v1', model: 'gen-m' },
+        auditor: { baseUrl: 'http://127.0.0.1:18081/v1', model: 'auditor-m' },
+      },
+    }));
+    const savedConfigPath = process.env.SINTER_CONFIG_PATH;
+    const savedTrust = process.env.SINTER_TRUST_PROJECT_API_KEY;
+    const savedAllowRemote = process.env.SINTER_DECISION_ALLOW_REMOTE_HTTP;
+    process.env.SINTER_CONFIG_PATH = userPath;
+    delete process.env.SINTER_TRUST_PROJECT_API_KEY;
+    delete process.env.SINTER_DECISION_ALLOW_REMOTE_HTTP;
+    try {
+      const mergedList: Array<import('../../../src/config/RoleConfig.js').RoleConfigFile | null> = [];
+      fs.writeFileSync(path.join(dir, 'config', 'sinter.json'), JSON.stringify({
+        llm: { baseUrl: 'http://127.0.0.1:18080/v1', model: 'proj-gen', apiKey: 'untrusted-proj-key' },
+        fallbacks: JSON.parse('{"__proto__":{"polluted":true},"constructor":{"bad":1},"evaluator":[]}'),
+        capabilities: JSON.parse('{"__proto__":{"polluted":true},"m1":{"__proto__":{"bad":1},"maxOutputTokens":1024}}'),
+        evolution: JSON.parse('{"__proto__":{"polluted":true},"enabled":false,"temperatureRange":{"prototype":{"bad":1},"min":0.1,"max":0.9}}'),
+      }));
+      const roles = await loadRoleConfig(dir, (cfg) => mergedList.push(cfg));
+      expect(roles.generator.apiKey).toBeUndefined();
+      expect(mergedList[0]?.roles.auditor?.model).toBe('auditor-m');
+      expect(Object.prototype.hasOwnProperty.call(mergedList[0]?.fallbacks ?? {}, '__proto__')).toBe(false);
+      expect(Object.prototype.hasOwnProperty.call(mergedList[0]?.fallbacks ?? {}, 'constructor')).toBe(false);
+      expect(Object.prototype.hasOwnProperty.call(mergedList[0]?.capabilities?.m1 ?? {}, '__proto__')).toBe(false);
+      expect(mergedList[0]?.capabilities?.m1?.maxOutputTokens).toBe(1024);
+      expect(Object.prototype.hasOwnProperty.call(mergedList[0]?.evolution?.temperatureRange ?? {}, 'prototype')).toBe(false);
+      expect(({} as Record<string, unknown>).polluted).toBeUndefined();
+
+      fs.writeFileSync(path.join(dir, 'config', 'sinter.json'), JSON.stringify({
+        roles: {
+          evaluator: {
+            baseUrl: 'http://127.0.0.1:18082/v1',
+            model: 'eval-m',
+            decisionHead: { baseUrl: 'http://169.254.169.254/latest/meta-data', model: 'LiquidAI/d1-2B' },
+          },
+        },
+      }));
+      await expect(loadRoleConfig(dir)).rejects.toThrow(/DECISION_HEAD_INVALID.*rejected/);
+
+      fs.writeFileSync(path.join(dir, 'config', 'sinter.json'), JSON.stringify({
+        roles: {
+          evaluator: {
+            baseUrl: 'http://127.0.0.1:18082/v1',
+            model: 'eval-m',
+            decisionHead: { baseUrl: 'http://d1.example:9931', model: 'LiquidAI/d1-2B' },
+          },
+        },
+      }));
+      await expect(loadRoleConfig(dir)).rejects.toThrow(/DECISION_HEAD_INVALID.*not loopback/);
+    } finally {
+      if (savedConfigPath === undefined) delete process.env.SINTER_CONFIG_PATH;
+      else process.env.SINTER_CONFIG_PATH = savedConfigPath;
+      if (savedTrust === undefined) delete process.env.SINTER_TRUST_PROJECT_API_KEY;
+      else process.env.SINTER_TRUST_PROJECT_API_KEY = savedTrust;
+      if (savedAllowRemote === undefined) delete process.env.SINTER_DECISION_ALLOW_REMOTE_HTTP;
+      else process.env.SINTER_DECISION_ALLOW_REMOTE_HTTP = savedAllowRemote;
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it('recovers the final code block from design-prose emissions (glm seat shape)', async () => {
     // Prose contains semicolons, so the prose-preamble slice refuses — the
     // final-code-block stage must extract the balanced trailing code block.

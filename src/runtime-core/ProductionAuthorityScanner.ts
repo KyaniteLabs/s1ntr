@@ -1,9 +1,42 @@
 import { existsSync } from 'node:fs';
-import { readdir, readFile } from 'node:fs/promises';
+import { readdir, readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { readProductionAuthorityStamp } from './ProductionPackageStamp.js';
 import { readCurrentGitCommit } from './ProofReceiptValidator.js';
-
+interface CachedFileScan {
+  mtimeMs: number;
+  ctimeMs: number;
+  size: number;
+  ino: number;
+  runtimeSource?: string;
+  importMatches?: ReadonlyArray<{ raw: string; specifier: string }>;
+  locators?: readonly string[];
+}
+const MAX_FILE_SCAN_CACHE = 2_048;
+const fileScanCache = new Map<string, CachedFileScan>();
+async function getOrInitFileScan(absPath: string): Promise<CachedFileScan | null> {
+  try {
+    const info = await stat(absPath);
+    const cached = fileScanCache.get(absPath);
+    if (
+      cached
+      && cached.mtimeMs === info.mtimeMs
+      && cached.ctimeMs === info.ctimeMs
+      && cached.size === info.size
+      && cached.ino === info.ino
+    ) return cached;
+    if (fileScanCache.size >= MAX_FILE_SCAN_CACHE) {
+      const oldest = fileScanCache.keys().next().value;
+      if (oldest !== undefined) fileScanCache.delete(oldest);
+    }
+    const fresh: CachedFileScan = { mtimeMs: info.mtimeMs, ctimeMs: info.ctimeMs, size: info.size, ino: info.ino };
+    fileScanCache.set(absPath, fresh);
+    return fresh;
+  } catch {
+    fileScanCache.delete(absPath);
+    return null;
+  }
+}
 const SENSITIVE_PATTERNS = Object.freeze([
   { kind: 'provider', pattern: /(?:new\s+LLMClient|createProvider)\s*\(/ },
   { kind: 'evaluator', pattern: /evaluator:\s*new\s+LLMClient\s*\(/ },
@@ -42,35 +75,24 @@ const SENSITIVE_PATTERNS = Object.freeze([
   { kind: 'product-surface', pattern: /export\s+class\s+CompoundCreateProofPort\b/ },
   { kind: 'product-surface', pattern: /export\s+class\s+TuiBridgeService\b/ },
 ] as const);
-
 async function filesBelow(root: string, relative = ''): Promise<string[]> {
   const absolute = path.join(root, relative);
   const entries = await readdir(absolute, { withFileTypes: true });
-  const nested = await Promise.all(entries.map(async entry => {
-    const child = path.join(relative, entry.name);
-    if (entry.isDirectory()) return filesBelow(root, child);
-    return entry.isFile() ? [child] : [];
-  }));
+  const nested = await Promise.all(entries.map(async entry => { const child = path.join(relative, entry.name); if (entry.isDirectory()) return filesBelow(root, child); return entry.isFile() ? [child] : []; }));
   return nested.flat();
 }
-
 function executableSource(source: string): string {
   return source.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');
 }
-
 const IMPORT = /(?:from\s*|import\s*\(?|require\s*\()\s*['"]([^'"]+)['"]/g;
-
 function runtimeImports(source: string): string {
   return source
     .replace(/^\s*import\s+type\b[\s\S]*?from\s*['"][^'"]+['"];?\s*$/gm, '')
     .replace(/^\s*export\s+type\b[\s\S]*?from\s*['"][^'"]+['"];?\s*$/gm, '');
 }
-
 function isGovernedSafeExport(source: string, specifier: string, resolved: string): boolean {
   if (resolved !== 'src/core/ScoringEngine.ts') return false;
   const escaped = specifier.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  // Every import/export referencing this specifier must be a named import of
-  // `scoreRenderedEvidence` only (no default, namespace, dynamic, or extra named imports).
   const allRefs = [...source.matchAll(new RegExp(
     `(?:import|export)[^;\\n]*['"]${escaped}['"]|(?:import|require)\\s*\\(\\s*['"]${escaped}['"]\\s*\\)`, 'gm',
   ))];
@@ -84,7 +106,6 @@ function isGovernedSafeExport(source: string, specifier: string, resolved: strin
     return names.length === 1 && names[0] === 'scoreRenderedEvidence';
   });
 }
-
 async function resolveImport(
   from: string, specifier: string, readSource: (file: string) => Promise<string>,
 ): Promise<string | null> {
@@ -104,10 +125,7 @@ async function resolveImport(
   }
   return null;
 }
-
-async function reachableFiles(root: string, entries: readonly string[]): Promise<{
-  files: string[]; readSource: (file: string) => Promise<string>;
-}> {
+async function reachableFiles(root: string, entries: readonly string[]): Promise<{ files: string[]; readSource: (file: string) => Promise<string>; }> {
   const sources = new Map<string, Promise<string>>();
   const readSource = (file: string): Promise<string> => {
     let source = sources.get(file);
@@ -122,43 +140,55 @@ async function reachableFiles(root: string, entries: readonly string[]): Promise
   while (queue.length) {
     const file = queue.shift()!;
     if (seen.has(file)) continue;
-    const source = runtimeImports(await readSource(file));
+    const scanEntry = await getOrInitFileScan(path.join(root, file));
+    let source: string;
+    let importMatches: ReadonlyArray<{ raw: string; specifier: string }>;
+    if (scanEntry && scanEntry.runtimeSource !== undefined && scanEntry.importMatches !== undefined) {
+      source = scanEntry.runtimeSource;
+      importMatches = scanEntry.importMatches;
+    } else {
+      source = runtimeImports(await readSource(file));
+      importMatches = [...source.matchAll(IMPORT)].map(match => ({ raw: match[0], specifier: match[1]! }));
+      if (scanEntry) {
+        scanEntry.runtimeSource = source;
+        scanEntry.importMatches = importMatches;
+      }
+    }
     seen.add(file);
-    const imports = [...source.matchAll(IMPORT)];
-    const resolved = await Promise.all(imports.map(match =>
-      resolveImport(file, match[1]!, readSource)));
-    for (let index = 0; index < imports.length; index++) {
+    const resolved = await Promise.all(importMatches.map(match => resolveImport(file, match.specifier, readSource)));
+    for (let index = 0; index < importMatches.length; index++) {
       const target = resolved[index];
-      if (target && !seen.has(target)
-        && !isGovernedSafeExport(source, imports[index]![1]!, target)) queue.push(target);
+      if (target && !seen.has(target) && !isGovernedSafeExport(source, importMatches[index]!.specifier, target)) queue.push(target);
     }
   }
   return { files: [...seen], readSource };
 }
-
 async function locatorsForFiles(
-  root: string, files: readonly string[],
-  readSource = (file: string) => readFile(path.join(root, file), 'utf8'),
+  root: string, files: readonly string[], readSource = (file: string) => readFile(path.join(root, file), 'utf8'),
 ): Promise<string[]> {
   const locators = new Set<string>();
   for (const file of files) {
-    const source = executableSource(await readSource(file));
-    for (const marker of SENSITIVE_PATTERNS) {
-      if (marker.pattern.test(source)) locators.add(`${file}:${marker.kind}`);
+    const scanEntry = await getOrInitFileScan(path.join(root, file));
+    if (scanEntry?.locators !== undefined) {
+      for (const hit of scanEntry.locators) locators.add(hit);
+      continue;
     }
+    const source = executableSource(await readSource(file));
+    const found: string[] = [];
+    for (const marker of SENSITIVE_PATTERNS) {
+      if (marker.pattern.test(source)) {
+        const hit = `${file}:${marker.kind}`;
+        found.push(hit);
+        locators.add(hit);
+      }
+    }
+    if (scanEntry) scanEntry.locators = Object.freeze(found);
   }
   return [...locators];
 }
-
-/** Discover production-reachable effect construction; unknown additions fail registry sealing. */
 export async function scanProductionAuthorityLocators(root: string): Promise<readonly string[]> {
   const roots = ['src', 'bin', 'scripts'];
-  const files = (await Promise.all(roots.map(async relative => {
-    try { return await filesBelow(root, relative); } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return [];
-      throw error;
-    }
-  }))).flat().filter(file => /\.(?:ts|js|mjs)$/.test(file) || file === 'bin/sinter');
+  const files = (await Promise.all(roots.map(async relative => { try { return await filesBelow(root, relative); } catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return []; throw error; } }))).flat().filter(file => /\.(?:ts|js|mjs)$/.test(file) || file === 'bin/sinter');
   const locators = await locatorsForFiles(root, files);
   try {
     await readdir(path.join(root, '.quality'));
@@ -168,20 +198,13 @@ export async function scanProductionAuthorityLocators(root: string): Promise<rea
   }
   return Object.freeze(locators.sort());
 }
-
-/** Trace actual source imports from governed entrypoints, excluding unrelated scripts. */
 export async function scanProductionEntrypointAuthorityLocators(
   root: string, entries: readonly string[],
 ): Promise<readonly string[]> {
-  // A packed install ships dist only (no src, no git); use the census taken from the real
-  // tree at pack time. A git checkout missing src fails the real scan instead of trusting dist.
-  if (!existsSync(path.join(root, 'src')) && readCurrentGitCommit(root) === null) {
-    return stampedEntrypointLocators(root, entries);
-  }
+  if (!existsSync(path.join(root, 'src')) && readCurrentGitCommit(root) === null) { return stampedEntrypointLocators(root, entries); }
   const { files, readSource } = await reachableFiles(root, entries);
   return Object.freeze((await locatorsForFiles(root, files, readSource)).sort());
 }
-
 function stampedEntrypointLocators(root: string, entries: readonly string[]): readonly string[] {
   const stamp = readProductionAuthorityStamp(root);
   if (!stamp) throw new Error('PRODUCTION_AUTHORITY_STAMP_MISSING');
@@ -193,8 +216,6 @@ function stampedEntrypointLocators(root: string, entries: readonly string[]): re
   }
   return Object.freeze([...locators].sort());
 }
-
-/** Direct shipped-surface guard for regressions hidden inside monolithic entrypoints. */
 export async function scanShippedEntrypointViolations(root: string): Promise<readonly string[]> {
   const checks = [
     ['bin/sinter', /CreativeJudgmentCalibration|persistCreativeJudgmentProfile/, null],
@@ -211,9 +232,7 @@ export async function scanShippedEntrypointViolations(root: string): Promise<rea
   const violations: string[] = [];
   for (const [file, forbidden, required] of checks) {
     const source = executableSource(await readFile(path.join(root, file), 'utf8'));
-    if (forbidden?.test(source) || (required && !required.test(source))) {
-      violations.push(file);
-    }
+    if (forbidden?.test(source) || (required && !required.test(source))) { violations.push(file); }
   }
   return Object.freeze(violations);
 }

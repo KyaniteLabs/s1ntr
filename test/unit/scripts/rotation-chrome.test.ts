@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   ensureRotationBrowserEnv,
-  puppeteerLaunchOptions,
+  playwrightLaunchOptions,
   resolveChromeExecutable,
 } from '../../../scripts/rotation/chrome.mjs';
 
@@ -32,13 +32,13 @@ describe('rotation chrome.mjs (F23)', () => {
     expect(resolveChromeExecutable(env)).toBe(self);
   });
 
-  it('puppeteerLaunchOptions includes executablePath when resolvable', () => {
+  it('playwrightLaunchOptions includes executablePath when resolvable', () => {
     const self = new URL(import.meta.url).pathname;
     const prev = process.env.PUPPETEER_EXECUTABLE_PATH;
     process.env.PUPPETEER_EXECUTABLE_PATH = self;
     try {
-      const opts = puppeteerLaunchOptions({ args: ['--no-sandbox'] });
-      expect(opts.headless).toBe('new');
+      const opts = playwrightLaunchOptions({ args: ['--no-sandbox'] });
+      expect(opts.headless).toBe(true);
       expect(opts.executablePath).toBe(self);
       expect(opts.args).toContain('--no-sandbox');
     } finally {

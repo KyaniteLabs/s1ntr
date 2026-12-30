@@ -1,11 +1,6 @@
-/**
- * Extracted from TuiBridgeService.ts: product command ports, Studio composition and session creation.
- * Pure move: behavior is unchanged. TuiBridgeService keeps a delegating method for each
- * function here and passes itself as `host`.
- */
 import { SessionGraph } from '../../agent/SessionGraph.js';
 import type { GardenerDreamProposal } from '../../autonomy/AutonomousGardener.js';
-import { ConversationManager } from '../../chat/ConversationManager.js';
+import { ConversationManager } from '../../conversation/ConversationManager.js';
 import type { CompositionRequest } from '../../composition/CompositionGraph.js';
 import type { CompositionResult, CompositionSpec } from '../../composition/CompositionOrchestrator.js';
 import { createCoupledStudioArtifact, detectWave6Lane, type Wave6Lane } from '../../composition/StudioControlRecipe.js';
@@ -23,62 +18,37 @@ import { continueCampaignStudioJourney, runGovernedCampaignStudioJourney } from 
 import type { TuiBridgeService } from '../TuiBridgeService.js';
 import type { TuiSessionStatus } from '../types.js';
 import { createHash } from 'node:crypto';
-
-export async function submitLiminalCreate(host: TuiBridgeService, surface: 'studio' | 'chat', command: LiminalCreativeCommand): Promise<LiminalProductProjection> {
-    return host.productCommandPort().submitCreate(surface, command);
-  }
-
-export async function submitStudioCreate(host: TuiBridgeService, intent: { prompt: string; domain: string;
-    layers: readonly string[] }): Promise<LiminalProductProjection> {
-    if (!intent || typeof intent !== 'object' || Array.isArray(intent)
-      || Object.keys(intent).some(key => !['prompt', 'domain', 'layers'].includes(key))
+export async function submitLiminalCreate(host: TuiBridgeService, surface: 'studio' | 'chat', command: LiminalCreativeCommand): Promise<LiminalProductProjection> { return host.productCommandPort().submitCreate(surface, command); }
+export async function submitStudioCreate(host: TuiBridgeService, intent: { prompt: string; domain: string; layers: readonly string[] }): Promise<LiminalProductProjection> {
+    if (!intent || typeof intent !== 'object' || Array.isArray(intent) || Object.keys(intent).some(key => !['prompt', 'domain', 'layers'].includes(key))
       || typeof intent.prompt !== 'string' || !intent.prompt.trim()
       || typeof intent.domain !== 'string' || !intent.domain.trim()
       || !Array.isArray(intent.layers) || intent.layers.length === 0
-      || intent.layers.some(layer => typeof layer !== 'string' || !layer.trim())) {
-      throw new Error('STUDIO_CREATE_INTENT_INVALID');
-    }
-    if (!host.productCreateCommand) {
-      throw new Error('LIMINAL_PRODUCT_COMMAND_FACTORY_REQUIRED');
-    }
-    const command = await host.productCreateCommand({ prompt: intent.prompt,
-      domain: intent.domain, layers: [...intent.layers], maxTransportAttempts: 2 });
+      || intent.layers.some(layer => typeof layer !== 'string' || !layer.trim())) { throw new Error('STUDIO_CREATE_INTENT_INVALID'); }
+    if (!host.productCreateCommand) { throw new Error('LIMINAL_PRODUCT_COMMAND_FACTORY_REQUIRED'); }
+    const command = await host.productCreateCommand({ prompt: intent.prompt, domain: intent.domain, layers: [...intent.layers], maxTransportAttempts: 2 });
     return host.productCommandPort().submitCreate('studio', command);
   }
-
 export function submitDreamResearch(host: TuiBridgeService, command: DreamProductCommand): Promise<DreamProductProjection> {
-    if (!host.dreamCommands) {
-      return Promise.reject(new Error('DREAM_PRODUCT_RUNTIME_NOT_CONFIGURED'));
-    }
+    if (!host.dreamCommands) { return Promise.reject(new Error('DREAM_PRODUCT_RUNTIME_NOT_CONFIGURED')); }
     return host.dreamCommands.run(command);
   }
-
 export function submitDreamTransfer(host: TuiBridgeService, command: DreamTransferCommand): Promise<DreamTransferProjection> {
-    if (!host.dreamTransferCommands) {
-      return Promise.reject(new Error('DREAM_TRANSFER_RUNTIME_NOT_CONFIGURED'));
-    }
+    if (!host.dreamTransferCommands) { return Promise.reject(new Error('DREAM_TRANSFER_RUNTIME_NOT_CONFIGURED')); }
     return host.dreamTransferCommands.run(command);
   }
-
 export function submitDreamActivation(host: TuiBridgeService, command: DreamActivationCommand): Promise<DreamActivationProjection> {
-    if (!host.dreamActivationCommands) {
-      return Promise.reject(new Error('DREAM_ACTIVATION_RUNTIME_NOT_CONFIGURED'));
-    }
+    if (!host.dreamActivationCommands) { return Promise.reject(new Error('DREAM_ACTIVATION_RUNTIME_NOT_CONFIGURED')); }
     return host.dreamActivationCommands.run(command);
   }
-
 export function submitCompoundCreate(host: TuiBridgeService, command: CompoundCreateCommand): Promise<CompoundCreateProjection> {
-    if (!host.compoundCreateCommands) {
-      return Promise.reject(new Error('COMPOUND_CREATE_RUNTIME_NOT_CONFIGURED'));
-    }
+    if (!host.compoundCreateCommands) { return Promise.reject(new Error('COMPOUND_CREATE_RUNTIME_NOT_CONFIGURED')); }
     return host.compoundCreateCommands.run(command);
   }
-
 export function productCommandPort(host: TuiBridgeService): LiminalProductCommandPort {
     if (!host.productCommands) throw new Error('LIMINAL_PRODUCT_COMMAND_PORT_REQUIRED');
     return host.productCommands;
   }
-
 export function proposeGardenerDream(host: TuiBridgeService, proposal: GardenerDreamProposal): void {
     const briefDigest = createHash('sha256').update(JSON.stringify(proposal)).digest('hex');
     void host.productCommandPort().propose('gardener', {
@@ -86,23 +56,12 @@ export function proposeGardenerDream(host: TuiBridgeService, proposal: GardenerD
       idempotencyKey: `studio-gardener:${proposal.key}:${briefDigest}`,
       requestedKind: 'generate-candidate', briefDigest,
       authorityDigest: createHash('sha256').update('studio-gardener-v1').digest('hex'),
-    }).catch((error: unknown) => {
-      Logger.warn('TuiBridgeService', 'Gardener proposal failed closed:', error);
-    });
+    }).catch((error: unknown) => { Logger.warn('TuiBridgeService', 'Gardener proposal failed closed:', error); });
   }
-
-export function readLiminalProjection(host: TuiBridgeService, idempotencyKey: string): Promise<LiminalProductProjection | null> {
-    return host.productCommandPort().projection(idempotencyKey);
-  }
-
-/** Studio composition is one governed Create, observed as a complete rendered work. */
+export function readLiminalProjection(host: TuiBridgeService, idempotencyKey: string): Promise<LiminalProductProjection | null> { return host.productCommandPort().projection(idempotencyKey); }
 export async function composeStudioLayersGoverned(host: TuiBridgeService, spec: CompositionSpec) {
-    if (!host.productCreateCommand) {
-      throw new Error('LIMINAL_PRODUCT_COMMAND_FACTORY_REQUIRED');
-    }
-    const layers = spec.layers.map((layer, index) => ({ index, domain: layer.domain,
-      prompt: layer.prompt, ...(layer.code ? { immutableBaseCode: layer.code } : {}),
-      blendMode: layer.blendMode ?? 'normal', opacity: layer.opacity ?? 1 }));
+    if (!host.productCreateCommand) { throw new Error('LIMINAL_PRODUCT_COMMAND_FACTORY_REQUIRED'); }
+    const layers = spec.layers.map((layer, index) => ({ index, domain: layer.domain, prompt: layer.prompt, ...(layer.code ? { immutableBaseCode: layer.code } : {}), blendMode: layer.blendMode ?? 'normal', opacity: layer.opacity ?? 1 }));
     const prompt = ['Create one cohesive playable layered composition.',
       'Preserve any immutableBaseCode exactly and integrate every declared layer.',
       JSON.stringify({ title: spec.title, background: spec.background, layers })].join('\n');
@@ -112,14 +71,12 @@ export async function composeStudioLayersGoverned(host: TuiBridgeService, spec: 
     const projection = await host.productCommandPort().submitCreate('studio', command);
     if (projection.kind !== 'create') throw new Error('LIMINAL_COMPOSITION_CREATE_INVALID');
     const artifact = await host.productCommandPort().verifiedArtifact(command.idempotencyKey);
-    return { html: artifact.playable, title: spec.title ?? 'Liminal composition',
+    return { html: artifact.playable, title: spec.title ?? 'S1NTR composition',
       successCount: layers.length, coupled: layers.length > 1,
-      lineageId: projection.result.lineageId, creativeRun: { readiness: {
-        state: 'product-rendered', evidenceDigest: projection.result.evidence.evidenceDigest } },
+      lineageId: projection.result.lineageId, creativeRun: { readiness: { state: 'product-rendered', evidenceDigest: projection.result.evidence.evidenceDigest } },
       layers: layers.map(layer => ({ ...layer, generated: true })),
       renderGate: { verdict: 'ok' as const }, productProjection: projection };
   }
-
 export async function composeStudioLayers(host: TuiBridgeService, spec: CompositionRequest, options: {
       sessionId?: string;
       provider?: string;
@@ -132,11 +89,7 @@ export async function composeStudioLayers(host: TuiBridgeService, spec: Composit
         readonly ownerReviewBriefIds: readonly string[];
         readonly ownerReviews: Parameters<typeof runGovernedCampaignStudioJourney>[4]['ownerReviews'];
         readonly ownerDecisionClosures?: Parameters<typeof runGovernedCampaignStudioJourney>[4]['ownerDecisionClosures'];
-        /** Host-held durable learning evidence locator; never an owner capability. */
-        readonly continuation?: {
-          readonly learningEvidenceId: string;
-          readonly target: CampaignTransferTarget;
-        };
+        readonly continuation?: { readonly learningEvidenceId: string; readonly target: CampaignTransferTarget; };
       };
     } = {}): Promise<CompositionResult & {
     coupled: boolean;
@@ -151,19 +104,15 @@ export async function composeStudioLayers(host: TuiBridgeService, spec: Composit
     campaignClosure?: Awaited<ReturnType<typeof runGovernedCampaignStudioJourney>>['closure'];
     campaignContinuation?: Awaited<ReturnType<typeof continueCampaignStudioJourney>>;
   }> {
-    const runOptions = { entryPoint: 'studio-layers' as const, sessionId: options.sessionId,
-      provider: options.provider, model: options.model, requestKey: options.requestKey };
+    const runOptions = { entryPoint: 'studio-layers' as const, sessionId: options.sessionId, provider: options.provider, model: options.model, requestKey: options.requestKey };
     let result: Awaited<ReturnType<CreativeRunCoordinator['compose']>>;
     let campaignResult: Awaited<ReturnType<typeof runGovernedCampaignStudioJourney>>['result'] | undefined;
     let ownerReviews: readonly OwnerReviewLifecycleResult[] | undefined;
     let campaignClosure: Awaited<ReturnType<typeof runGovernedCampaignStudioJourney>>['closure'];
     let campaignContinuation: Awaited<ReturnType<typeof continueCampaignStudioJourney>> | undefined;
     if (options.governedCampaign) {
-      if (!options.governedCampaign.input
-        || !Array.isArray(options.governedCampaign.ownerReviewBriefIds)
-        || typeof options.governedCampaign.ownerReviews !== 'function') {
-        throw new Error('GOVERNED_STUDIO_OWNER_REVIEW_REQUIRED');
-      }
+      if (!options.governedCampaign.input || !Array.isArray(options.governedCampaign.ownerReviewBriefIds)
+        || typeof options.governedCampaign.ownerReviews !== 'function') { throw new Error('GOVERNED_STUDIO_OWNER_REVIEW_REQUIRED'); }
       const governed = await runGovernedCampaignStudioJourney(host.campaignService, runOptions,
         options.governedCampaign.manifest, options.governedCampaign.plan,
         options.governedCampaign, host.campaignPreSpendInstaller);
@@ -171,15 +120,11 @@ export async function composeStudioLayers(host: TuiBridgeService, spec: Composit
       ownerReviews = governed.ownerReviews;
       if (governed.ownerReviews.length === options.governedCampaign.manifest.briefs.length
         && governed.ownerReviews.every((review) => Boolean(review.closureContext))) {
-        host.registerGovernedOwnerReviewResults(governed.admission, options.governedCampaign.manifest,
-          governed.ownerReviews, Boolean(governed.closure));
+        host.registerGovernedOwnerReviewResults(governed.admission, options.governedCampaign.manifest, governed.ownerReviews, Boolean(governed.closure));
       }
       campaignClosure = governed.closure;
       if (options.governedCampaign.continuation) {
-        if (!host.campaignDreamGovernance || !campaignResult.campaignEvidenceCheckpoint
-          || !host.governedContinuations) {
-          throw new Error('GOVERNED_STUDIO_CAMPAIGN_DREAM_CONTEXT_REQUIRED');
-        }
+        if (!host.campaignDreamGovernance || !campaignResult.campaignEvidenceCheckpoint || !host.governedContinuations) { throw new Error('GOVERNED_STUDIO_CAMPAIGN_DREAM_CONTEXT_REQUIRED'); }
         await host.persistGovernedCampaignContinuation({
           manifest: options.governedCampaign.manifest,
           plan: options.governedCampaign.plan,
@@ -199,26 +144,16 @@ export async function composeStudioLayers(host: TuiBridgeService, spec: Composit
       const first = campaignResult.executions[0]?.composition;
       if (!first) throw new Error('GOVERNED_STUDIO_CAMPAIGN_RESULT_EMPTY');
       result = { ...first };
-    } else {
-      result = await host.creativeRunCoordinator.compose(spec, runOptions);
-    }
+    } else { result = await host.creativeRunCoordinator.compose(spec, runOptions); }
     const lane = detectWave6Lane(result.layers.map((layer) => layer.domain));
     const coupled = lane ? createCoupledStudioArtifact(lane, result) : undefined;
     const lineageId = result.creativeRun.rootRunId;
     const sessionId = options.sessionId ?? `studio-compose-${Date.now()}`;
     const displaySpec = options.governedCampaign?.input.slotGraphs[0]?.graph ?? spec;
-    const composedLayers = 'nodes' in displaySpec
-      ? displaySpec.nodes.map(node => node.layer) : displaySpec.layers;
+    const composedLayers = 'nodes' in displaySpec ? displaySpec.nodes.map(node => node.layer) : displaySpec.layers;
     const userText = composedLayers.map((layer) => `${layer.domain}: ${layer.prompt}`).join('\n');
     const html = coupled?.html ?? result.html;
-
-    await host.cognitiveWriter.beginGenerationLineage({
-      sessionId,
-      lineageId,
-      userText,
-      domain: 'html',
-      executionMode: 'prove',
-    });
+    await host.cognitiveWriter.beginGenerationLineage({ sessionId, lineageId, userText, domain: 'html', executionMode: 'prove', });
     await host.cognitiveWriter.writeBackGeneration({
       sessionId,
       lineageId,
@@ -236,20 +171,9 @@ export async function composeStudioLayers(host: TuiBridgeService, spec: Composit
       evaluationDetail: result.renderGate
         ? `composition render gate: ${result.renderGate.verdict}`
         : 'composition render gate was unavailable',
-      evaluationAdmission: result.renderGate?.verdict === 'ok' ? host.evaluationAuthority.issue({
-        artifactDigest: createHash('sha256').update(html).digest('hex'),
-        identity: 'valid', confidence: 1, failureClass: 'none',
-      }) : undefined,
+      evaluationAdmission: result.renderGate?.verdict === 'ok' ? host.evaluationAuthority.issue({ artifactDigest: createHash('sha256').update(html).digest('hex'), identity: 'valid', confidence: 1, failureClass: 'none', }) : undefined,
     });
-    if (coupled && lane) {
-      await host.cognitiveWriter.recordCompositionContract({
-        lineageId,
-        lane,
-        recipeDigest: coupled.recipeDigest,
-        coupled: true,
-      });
-    }
-
+    if (coupled && lane) { await host.cognitiveWriter.recordCompositionContract({ lineageId, lane, recipeDigest: coupled.recipeDigest, coupled: true, }); }
     return {
       ...result,
       html,
@@ -265,26 +189,21 @@ export async function composeStudioLayers(host: TuiBridgeService, spec: Composit
       ...(campaignContinuation ? { campaignContinuation } : {}),
     };
   }
-
 export function createSession(host: TuiBridgeService, patch: Partial<Pick<TuiSessionStatus, 'provider' | 'model' | 'roles' | 'evaluation'>> = {}, artistReviewGrant?: string): TuiSessionStatus {
     const sessionId = `tui-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-    const artistReviewSurface = artistReviewGrant
-      ? host.claimArtistReviewBootstrap(artistReviewGrant, sessionId) : undefined;
+    const artistReviewSurface = artistReviewGrant ? host.claimArtistReviewBootstrap(artistReviewGrant, sessionId) : undefined;
     const ownerSession = host.ownerReactions.openSession(sessionId);
-
-    // Initialize conversation manager for this session
     const conversation = new ConversationManager();
     conversation.startNewSession();
     host.conversations.set(sessionId, conversation);
-
-    // Initialize session graph for turn persistence. Pass SinterFS so turns
-    // persist to disk and survive restarts (read back by SessionResumer.hydrate).
-    const graph = new SessionGraph(sessionId, host.getSinterFS() ?? undefined);
+    const sinterFs = host.getSinterFS();
+    if (!sinterFs) {
+      host.emit(sessionId, { type: 'activity.updated', sessionId,
+        message: `Sessions are not persisted: ${host.memoryOnlyNotice ?? 'the project .sinter folder could not be opened'}` });
+    }
+    const graph = new SessionGraph(sessionId, sinterFs ?? undefined);
     host.sessionGraphs.set(sessionId, graph);
-
-    // Register with session resumer for /sessions command
     host.sessionResumer.register(sessionId, graph);
-
     const status = host.sessions.create({
       sessionId,
       ownerSession,

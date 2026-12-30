@@ -4,7 +4,7 @@
  */
 
 import { describe, it, expect, beforeEach, vi } from 'vitest';
-import { ConversationManager } from '../../src/chat/ConversationManager.js';
+import { ConversationManager } from '../../src/conversation/ConversationManager.js';
 import { RalphLoop } from '../../src/core/RalphLoop.js';
 
 // Mock RalphLoop to avoid requiring LLM configuration in tests

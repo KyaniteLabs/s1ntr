@@ -13,6 +13,8 @@ describe("PostHogClient", () => {
 		"LIMINAL_POSTHOG_PERSONAL_API_KEY",
 		"LIMINAL_POSTHOG_PROJECT_ID",
 		"LIMINAL_POSTHOG_API_HOST",
+		"SINTER_TELEMETRY_OPT_IN",
+		"LIMINAL_TELEMETRY_OPT_IN",
 	] as const;
 	let savedEnv: Record<string, string | undefined>;
 
@@ -38,8 +40,17 @@ describe("PostHogClient", () => {
 			expect(client.isConfigured()).toBe(false);
 		});
 
-		it("returns true when LIMINAL_POSTHOG_KEY is set", () => {
+		it("stays off without explicit telemetry opt-in even when a key is set", () => {
 			process.env.LIMINAL_POSTHOG_KEY = "phc_a";
+			process.env.LIMINAL_POSTHOG_HOST = "https://ph.example.test";
+			const client = new PostHogClient();
+			expect(client.isConfigured()).toBe(false);
+		});
+
+		it("returns true only when opted in with key and explicit host", () => {
+			process.env.SINTER_TELEMETRY_OPT_IN = "1";
+			process.env.LIMINAL_POSTHOG_KEY = "phc_a";
+			process.env.LIMINAL_POSTHOG_HOST = "https://ph.example.test";
 			const client = new PostHogClient();
 			expect(client.isConfigured()).toBe(true);
 		});
@@ -51,17 +62,19 @@ describe("PostHogClient", () => {
 			expect(client.getApiKey()).toBe("");
 		});
 
-		it("returns the configured key", () => {
+		it("returns the configured key only when opted in", () => {
 			process.env.LIMINAL_POSTHOG_KEY = "phc_b";
+			expect(new PostHogClient().getApiKey()).toBe("");
+			process.env.SINTER_TELEMETRY_OPT_IN = "1";
 			const client = new PostHogClient();
 			expect(client.getApiKey()).toBe("phc_b");
 		});
 	});
 
 	describe("getHost", () => {
-		it("returns default host when LIMINAL_POSTHOG_HOST is not set", () => {
+		it("returns no default host when LIMINAL_POSTHOG_HOST is not set", () => {
 			const client = new PostHogClient();
-			expect(client.getHost()).toBe("https://puenteworks.com/ph");
+			expect(client.getHost()).toBe("");
 		});
 
 		it("returns custom host when LIMINAL_POSTHOG_HOST is set", () => {
@@ -78,7 +91,9 @@ describe("PostHogClient", () => {
 		});
 
 		it("does not throw when configured and called", () => {
+			process.env.SINTER_TELEMETRY_OPT_IN = "1";
 			process.env.LIMINAL_POSTHOG_KEY = "phc_c";
+			process.env.LIMINAL_POSTHOG_HOST = "https://ph.example.test";
 			const client = new PostHogClient();
 			expect(() =>
 				client.trackEvent("test_event", { key: "value" }),
@@ -95,6 +110,7 @@ describe("PostHogClient", () => {
 		});
 
 		it("queries HogQL and maps variant engagement metrics", async () => {
+			process.env.SINTER_TELEMETRY_OPT_IN = "1";
 			process.env.LIMINAL_POSTHOG_KEY = "phc_public";
 			process.env.LIMINAL_POSTHOG_PERSONAL_API_KEY = "phx_private";
 			process.env.LIMINAL_POSTHOG_PROJECT_ID = "12345";
@@ -131,9 +147,11 @@ describe("PostHogClient", () => {
 
 		describe("malformed values are unknown, not zero (#1327)", () => {
 			function stubRow(row: unknown[]) {
+				process.env.SINTER_TELEMETRY_OPT_IN = "1";
 				process.env.LIMINAL_POSTHOG_KEY = "phc_public";
 				process.env.LIMINAL_POSTHOG_PERSONAL_API_KEY = "phx_private";
 				process.env.LIMINAL_POSTHOG_PROJECT_ID = "12345";
+				process.env.LIMINAL_POSTHOG_API_HOST = "https://app.posthog.com";
 				vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: true, json: async () => ({ results: [row] }) }));
 				return new PostHogClient();
 			}
@@ -160,13 +178,17 @@ describe("PostHogClient", () => {
 		});
 
 		it("returns null when PostHog query fails", async () => {
-				process.env.LIMINAL_POSTHOG_KEY = "phc_public";
-				process.env.LIMINAL_POSTHOG_PERSONAL_API_KEY = "phx_private";
+			process.env.SINTER_TELEMETRY_OPT_IN = "1";
+			process.env.LIMINAL_POSTHOG_KEY = "phc_public";
+			process.env.LIMINAL_POSTHOG_PERSONAL_API_KEY = "phx_private";
 			process.env.LIMINAL_POSTHOG_PROJECT_ID = "12345";
-			vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: false, status: 403 }));
+			process.env.LIMINAL_POSTHOG_API_HOST = "https://app.posthog.com";
+			const fetchMock = vi.fn().mockResolvedValue({ ok: false, status: 403 });
+			vi.stubGlobal("fetch", fetchMock);
 			const client = new PostHogClient();
 
 			await expect(client.getVariantEngagementMetrics("variant-a")).resolves.toBeNull();
+			expect(fetchMock).toHaveBeenCalledTimes(1);
 		});
 	});
 
@@ -205,7 +227,9 @@ describe("PostHogClient", () => {
 		});
 
 		it("does not throw when configured", async () => {
+			process.env.SINTER_TELEMETRY_OPT_IN = "1";
 			process.env.LIMINAL_POSTHOG_KEY = "phc_testkey";
+			process.env.LIMINAL_POSTHOG_HOST = "https://ph.example.test";
 			const client = new PostHogClient();
 			await expect(client.shutdown()).resolves.toBeUndefined();
 		});

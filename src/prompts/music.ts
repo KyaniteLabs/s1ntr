@@ -1,5 +1,4 @@
 import { PromptLibrary } from './PromptLibrary.js';
-
 PromptLibrary.register({
   id: 'music.strudel',
   version: '3.0.0',
@@ -21,51 +20,40 @@ OUTPUT FORMAT:
 DOMAIN RULES:
 - MUST use Strudel mini-notation syntax (JavaScript-based)
 - MUST include at least one sound source (s, sound, or samples)
-- MUST prefix patterns with $: (e.g., $: s("bd*4"))
-- Use rich patterns: stack, s, n, sometimes, every, struct, fast, slow, rev, chop
-- SHOULD use effects: gain, speed, pan, room, delay, distort, shape
-- SHOULD use layering for depth: multiple concurrent patterns
+- Set tempo with setcpm(bpm/4) — never call bpm() or .bpm()
+- Use colon-separated Strudel scale names ("C:harmonic:minor", "C:melodic:minor", "C:major:pentatonic", "C:minor:pentatonic", "C:lydian:dominant", "C:whole:tone", "C:hirajoshi") — NEVER spaces (spaces split the mini-notation cycle in half and drop notes) and NEVER camelCase like "C:harmonicMinor" (it silences playback)
+- End with ONE bare stack(...) or single pattern expression (NO .out() and NO $: inside stack(...))
+- Use rich patterns: stack, s, n, note, scale, sometimes, every, struct, fast, slow, rev, chop
+- SHOULD use effects: gain, speed, pan, room, delay, lpf, distort, shape
+- SHOULD use layering for depth: multiple concurrent patterns inside stack(...)
 
 WORKING EXAMPLES:
 
-// Basic drum pattern
-$: s("bd*4, sd*2, hh*8")
-
-// Using stack for layering
+// Layered drums and bass
+setcpm(30)
 stack(
-  $: s("bd*4"),
-  $: s("~ sd ~ sd"),
-  $: s("hh*8")
-).gain(0.8)
+  s("bd(3,8), ~ sd ~ sd, hh*8").gain(0.8).room(0.25),
+  note("c2 c2 eb2 g2").s("sawtooth").lpf(420).gain(0.55)
+)
 
-// With effects and variation
-$: s("bd*4").gain(0.8).room(0.5)
-$: s("~ cp ~ cp").delay(0.3).every(4, rev)
-
-// Note patterns (melodic)
-$: note("c4 e4 g4 c5").s("sawtooth")
-
-// Combining drum and melodic
+// Melodic chordal texture with variation
+setcpm(24)
 stack(
-  $: s("bd*4, sd*2, hh*8"),
-  $: note("c4, e4, g4, b4").s("sine").gain(0.3)
+  note("c4 e4 g4 b4").scale("C:major").s("triangle").slow(2).room(0.5).gain(0.45),
+  s("~ cp ~ cp").delay(0.3).every(4, rev).gain(0.4)
 )
 
 ANTI-PATTERNS (NEVER DO):
 - NEVER use Haskell $ or # operators — these don't exist in Strudel
 - NEVER write "d1 $" — Strudel doesn't use d1, d2, etc.
-- NEVER use bare s("bd") without $: prefix
-- NEVER write patterns like "s1 [c4, c3]" — this is not valid syntax
-- NEVER use TidalCycles syntax like "sound" without proper structure`,
+- NEVER place $: labels inside stack(...) — that is invalid JavaScript syntax
+- NEVER append .out() to a Strudel pattern (it silences playback)`,
   userPromptTemplate: 'Generate Strudel music at ${bpm} BPM: ${prompt}',
   tags: ['generator', 'music', 'strudel', 'code-only', 'no-markdown'],
   created: '2026-03-20',
   updated: '2026-03-20',
-  metadata: {
-    description: 'Generate Strudel mini-notation music code',
-  },
+  metadata: { description: 'Generate Strudel mini-notation music code', },
 });
-
 PromptLibrary.register({
   id: 'music.p5-webaudio',
   version: '2.0.0',
@@ -97,7 +85,5 @@ DOMAIN RULES:
   tags: ['generator', 'music', 'p5', 'webaudio', 'code-only', 'no-markdown'],
   created: '2026-03-20',
   updated: '2026-03-20',
-  metadata: {
-    description: 'Generate p5.js sketches with Web Audio API for generative music',
-  },
+  metadata: { description: 'Generate p5.js sketches with Web Audio API for generative music', },
 });

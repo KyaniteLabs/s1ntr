@@ -97,42 +97,38 @@ describe('threeConfidence', () => {
 // htmlConfidence
 // ---------------------------------------------------------------------------
 describe('htmlConfidence', () => {
-  it('returns 0.95 for portfolio keyword', () => {
-    expect(htmlConfidence('portfolio site for an artist')).toBe(0.95);
+  it('returns 0.95 for creative web-art cues', () => {
+    expect(htmlConfidence('a net.art optical chamber')).toBe(0.95);
+    expect(htmlConfidence('interactive css sculpture')).toBe(0.95);
+    expect(htmlConfidence('hypertext garden of light')).toBe(0.95);
+    expect(htmlConfidence('dom installation reacting to pointer')).toBe(0.95);
   });
 
-  it('returns 0.95 for landing page keyword', () => {
-    expect(htmlConfidence('a landing page for a product')).toBe(0.95);
+  it('returns 0.90 for explicit html, css, webpage, and creative observatory cues', () => {
+    expect(htmlConfidence('html kinetic chamber')).toBe(0.90);
+    expect(htmlConfidence('css light study')).toBe(0.90);
+    expect(htmlConfidence('a webpage specimen')).toBe(0.90);
+    expect(htmlConfidence('interactive observatory')).toBe(0.90);
   });
 
-  it('returns 0.95 for dashboard keyword', () => {
-    expect(htmlConfidence('analytics dashboard')).toBe(0.95);
+  it('returns 0.75 for web piece or web experiment', () => {
+    expect(htmlConfidence('a playful web experiment')).toBe(0.75);
   });
 
-  it('returns 0.95 for web app keyword', () => {
-    expect(htmlConfidence('interactive web app')).toBe(0.95);
+  it('returns 0 for corporate landing page, portfolio, and dashboard prompts', () => {
+    expect(htmlConfidence('portfolio site for an artist')).toBe(0);
+    expect(htmlConfidence('a landing page for a product')).toBe(0);
+    expect(htmlConfidence('analytics dashboard')).toBe(0);
+    expect(htmlConfidence('interactive web app')).toBe(0);
+    expect(htmlConfidence('web component for ratings')).toBe(0);
+    expect(htmlConfidence('a website for my band')).toBe(0);
   });
 
-  it('returns 0.90 for explicit HTML/CSS mention', () => {
-    expect(htmlConfidence('html form with validation')).toBe(0.90);
-    expect(htmlConfidence('css design system')).toBe(0.90);
-  });
-
-  it('returns 0.90 for web component/web page/web widget', () => {
-    expect(htmlConfidence('web component for ratings')).toBe(0.90);
-    expect(htmlConfidence('web page layout')).toBe(0.90);
-    expect(htmlConfidence('web widget calendar')).toBe(0.90);
-  });
-
-  it('returns 0.75 for website/webpage/css design', () => {
-    expect(htmlConfidence('a website for my band')).toBe(0.75);
-  });
-
-  it('returns 0.65 for web dev / ui component / form / spa', () => {
-    expect(htmlConfidence('web dev project')).toBe(0.65);
-    expect(htmlConfidence('ui component library')).toBe(0.65);
-    expect(htmlConfidence('contact form')).toBe(0.65);
-    expect(htmlConfidence('spa with routing')).toBe(0.65);
+  it('returns 0 for SaaS/dev-template prompts (web dev / ui component / form / spa)', () => {
+    expect(htmlConfidence('web dev project')).toBe(0);
+    expect(htmlConfidence('ui component library')).toBe(0);
+    expect(htmlConfidence('contact form')).toBe(0);
+    expect(htmlConfidence('spa with routing')).toBe(0);
   });
 
   it('returns 0 for unrelated prompt', () => {

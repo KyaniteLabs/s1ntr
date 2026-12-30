@@ -1,15 +1,5 @@
 import { Tool, type ToolResult } from './types.js';
-
-export type ToolCatalogPhase =
-  | 'inspect'
-  | 'edit'
-  | 'validate'
-  | 'render'
-  | 'evaluate'
-  | 'verify'
-  | 'recover'
-  | 'general';
-
+export type ToolCatalogPhase = | 'inspect' | 'edit' | 'validate' | 'render' | 'evaluate' | 'verify' | 'recover' | 'general';
 export interface ToolCatalogEntry {
   name: string;
   purpose: string;
@@ -21,28 +11,9 @@ export interface ToolCatalogEntry {
   prerequisites?: string[];
   example: string;
 }
-
-export interface ToolSearchParams {
-  query: string;
-  domain?: string;
-  phase?: ToolCatalogPhase | string;
-  maxResults?: number;
-  includeSelf?: boolean;
-  allowedTools?: string[];
-}
-
-export interface ToolSearchResult {
-  query: string;
-  domain?: string;
-  phase?: string;
-  results: Array<ToolCatalogEntry & {
-    confidence: number;
-    reason: string;
-  }>;
-}
-
+export interface ToolSearchParams { query: string; domain?: string; phase?: ToolCatalogPhase | string; maxResults?: number; includeSelf?: boolean; allowedTools?: string[]; }
+export interface ToolSearchResult { query: string; domain?: string; phase?: string; results: Array<ToolCatalogEntry & { confidence: number; reason: string; }>; }
 const CATALOG: ToolCatalogEntry[] = [
-
   {
     name: 'listSkills',
     purpose: 'Enumerate discoverable harness skills with short descriptions.',
@@ -202,39 +173,24 @@ const CATALOG: ToolCatalogEntry[] = [
     example: 'search_tools({ query: "validate three code", domain: "three" })',
   },
 ];
-
 const cache = new Map<string, ToolSearchResult>();
-
 export function searchToolCatalog(params: ToolSearchParams): ToolSearchResult {
   const normalized = normalizeParams(params);
   const cacheKey = JSON.stringify(normalized);
   const cached = cache.get(cacheKey);
   if (cached) return cached;
-
   const tokens = tokenize(normalized.query);
-  const scored = CATALOG
-    .filter((entry) => normalized.includeSelf || entry.name !== 'search_tools')
+  const scored = CATALOG .filter((entry) => normalized.includeSelf || entry.name !== 'search_tools')
     .filter((entry) => normalized.allowedTools.length === 0 || normalized.allowedTools.includes(entry.name))
     .map((entry) => scoreEntry(entry, tokens, normalized))
     .filter((entry) => entry.score > 0)
     .sort((a, b) => b.score - a.score || a.entry.name.localeCompare(b.entry.name))
     .slice(0, normalized.maxResults)
-    .map(({ entry, score, reasons }) => ({
-      ...entry,
-      confidence: Math.min(0.99, Number((score / 10).toFixed(2))),
-      reason: reasons.join('; '),
-    }));
-
-  const result: ToolSearchResult = {
-    query: normalized.query,
-    domain: normalized.domain,
-    phase: normalized.phase,
-    results: scored,
-  };
+    .map(({ entry, score, reasons }) => ({ ...entry, confidence: Math.min(0.99, Number((score / 10).toFixed(2))), reason: reasons.join('; '), }));
+  const result: ToolSearchResult = { query: normalized.query, domain: normalized.domain, phase: normalized.phase, results: scored, };
   cache.set(cacheKey, result);
   return result;
 }
-
 function normalizeParams(params: ToolSearchParams): Required<Pick<ToolSearchParams, 'query' | 'maxResults' | 'includeSelf'>> & Pick<ToolSearchParams, 'domain' | 'phase'> & { allowedTools: string[] } {
   return {
     query: String(params.query || '').trim(),
@@ -245,15 +201,11 @@ function normalizeParams(params: ToolSearchParams): Required<Pick<ToolSearchPara
     allowedTools: Array.isArray(params.allowedTools) ? params.allowedTools.map(String) : [],
   };
 }
-
 function scoreEntry(
-  entry: ToolCatalogEntry,
-  tokens: string[],
-  params: ReturnType<typeof normalizeParams>,
+  entry: ToolCatalogEntry, tokens: string[], params: ReturnType<typeof normalizeParams>,
 ): { entry: ToolCatalogEntry; score: number; reasons: string[] } {
   let score = 0;
   const reasons: string[] = [];
-
   if (params.domain && entry.domains.includes(params.domain)) {
     score += 3;
     reasons.push(`matches domain ${params.domain}`);
@@ -262,70 +214,40 @@ function scoreEntry(
     score += 3;
     reasons.push(`matches phase ${params.phase}`);
   }
-
-  // Phases are scored above — do not also match phase labels as tokens
-  // (otherwise every inspect tool ties on "inspect" and alphabetical order wins).
-  const haystack = [
-    entry.name,
-    entry.purpose,
-    ...entry.keywords,
-    ...entry.domains,
-  ].join(' ').toLowerCase();
+  const haystack = [entry.name, entry.purpose, ...entry.keywords, ...entry.domains,].join(' ').toLowerCase();
   const matchedTokens = tokens.filter((token) => tokenMatchesHaystack(token, haystack));
   if (matchedTokens.length > 0) {
     score += matchedTokens.length;
     reasons.push(`matched ${matchedTokens.slice(0, 4).join(', ')}`);
   }
-
   if (entry.boostKeywords?.some((keyword) => tokens.includes(keyword))) {
     score += 2;
     reasons.push('matched boost keywords');
   }
-
   return { entry, score, reasons };
 }
-
-/** Drop stopwords so purpose prose ("by name and description") does not outrank real tools. */
-const STOPWORDS = new Set([
-  'a', 'an', 'and', 'or', 'the', 'to', 'of', 'in', 'on', 'for', 'with', 'from',
-  'by', 'is', 'are', 'be', 'as', 'at', 'it', 'its', 'this', 'that', 'into',
-  'next', 'via', 'per', 'vs',
-]);
-
+const STOPWORDS = new Set([ 'a', 'an', 'and', 'or', 'the', 'to', 'of', 'in', 'on', 'for', 'with', 'from', 'by', 'is', 'are', 'be', 'as', 'at', 'it', 'its', 'this', 'that', 'into', 'next', 'via', 'per', 'vs', ]);
 function tokenize(value: string): string[] {
   return [...new Set(
-    value
-      .toLowerCase()
+    value .toLowerCase()
       .replace(/[^a-z0-9_.-]+/g, ' ')
       .split(/\s+/)
       .map((token) => token.replace(/\.js$/, ''))
       .filter((token) => token.length >= 2 && !STOPWORDS.has(token)),
   )];
 }
-
-/** Match token or simple singular (files→file) so file tools rank for "find files". */
 function tokenMatchesHaystack(token: string, haystack: string): boolean {
   if (haystack.includes(token)) return true;
-  if (token.length > 3 && token.endsWith('s') && haystack.includes(token.slice(0, -1))) {
-    return true;
-  }
+  if (token.length > 3 && token.endsWith('s') && haystack.includes(token.slice(0, -1))) { return true; }
   return false;
 }
-
 export class ToolCatalogTool extends Tool {
   readonly name = 'searchTools';
   readonly description = 'Search the local tool catalog without using an LLM';
-
   execute(params: unknown): Promise<ToolResult<ToolSearchResult>> {
     const raw = params as Partial<ToolSearchParams> | null | undefined;
-    if (!raw?.query || typeof raw.query !== 'string') {
-      return Promise.resolve({ success: false, error: 'searchTools requires params.query to be a non-empty string' });
-    }
-    return Promise.resolve({
-      success: true,
-      data: searchToolCatalog(raw as ToolSearchParams),
-    });
+    if (!raw?.query || typeof raw.query !== 'string') { return Promise.resolve({ success: false, error: 'searchTools requires params.query to be a non-empty string' }); }
+    return Promise.resolve({ success: true, data: searchToolCatalog(raw as ToolSearchParams), });
   }
 }
-
 export const toolCatalogTool = new ToolCatalogTool();

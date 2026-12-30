@@ -37,14 +37,22 @@ describe('DreamQueue persistence', () => {
     expect(tasks[0].sources).toEqual(sources);
   });
 
-  it('reclaims a persisted running task back to queued (consumer crash recovery)', () => {
+  it('reclaims a persisted running task when the owner process is dead (consumer crash recovery)', () => {
     const writer = new DreamQueue({ persistPath: queueFile });
     const id = writer.enqueue('cross-modal', sources, 0.5);
     const running = writer.dequeue();
     expect(running?.id).toBe(id);
     expect(running?.status).toBe('running');
 
-    // Simulate the consumer process dying: a fresh instance must see it queued again.
+    // A live instance in the same process must NOT steal the active running task (W1-04).
+    const observer = new DreamQueue({ persistPath: queueFile });
+    expect(observer.getStatus()).toEqual({ queued: 0, running: 1, completed: 0, failed: 0 });
+    expect(observer.dequeue()).toBeUndefined();
+
+    // Simulate the owning consumer process dying (dead PID on disk): fresh instance reclaims it.
+    const raw = JSON.parse(fs.readFileSync(queueFile, 'utf-8')) as { version: number; tasks: Array<Record<string, unknown>> };
+    raw.tasks[0]!.ownerPid = 2147483000;
+    fs.writeFileSync(queueFile, JSON.stringify(raw, null, 2), 'utf-8');
     const reader = new DreamQueue({ persistPath: queueFile });
     expect(reader.getStatus()).toEqual({ queued: 1, running: 0, completed: 0, failed: 0 });
     expect(reader.dequeue()?.id).toBe(id);

@@ -11,7 +11,8 @@ vi.mock('node:fs/promises', async () => {
   return {
     ...actual,
     stat: async (path: string) => {
-      if (race.disappearOnStat && path === race.path) {
+      const stripPrivate = (p: string) => p.replace(/^\/private(?=\/var\/)/, '');
+      if (race.disappearOnStat && stripPrivate(path) === stripPrivate(race.path)) {
         race.disappearOnStat = false;
         await actual.rm(path, { recursive: true, force: true });
       }

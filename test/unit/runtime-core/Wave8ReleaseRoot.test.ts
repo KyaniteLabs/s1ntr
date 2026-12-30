@@ -1,10 +1,15 @@
 import { describe, expect, it } from 'vitest';
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { generateKeyPairSync } from 'node:crypto';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import {
   WAVE8_PLANTED_NEGATIVE_IDS,
   WAVE8_PLANTED_NEGATIVES,
   WAVE8_RELEASE_CONJUNCT_IDS,
   auditWave8CurrentAuthority,
+  collectWave8ReleaseRootTruth,
   compareWave8ReleaseRootTruth,
   createWave8EvidenceReceipt,
   createWave8ReleaseRoot,
@@ -15,6 +20,7 @@ import {
   type Wave8ReleaseRoot,
 } from '../../../src/runtime-core/Wave8ReleaseRoot.js';
 import { createCampaignAuthority, createCampaignReleaseRoot, InMemoryCampaignAdmissionStore } from '../../../src/runtime-core/CampaignOrigin.js';
+import { computeProofSourceFingerprint, readCurrentGitCommit } from '../../../src/runtime-core/ProofReceiptValidator.js';
 
 const SOURCE = 'a'.repeat(64);
 const SCHEMA_DIGEST = 'c'.repeat(64);
@@ -192,6 +198,42 @@ describe('Wave8ReleaseRoot', () => {
     const report = validateWave8ReleaseRoot(validRoot(), { requireCampaignOrigin: true });
     expect(report.ownerReleaseReady).toBe(false);
     expect(report.blockers).toContain('product-complete: product-campaign-origin-invalid');
+  });
+
+  it('does not report source drift for a root frozen and committed at its own tracked path', () => {
+    const repoRoot = mkdtempSync(join(tmpdir(), 'sinter-wave8-root-'));
+    const git = (args: string[]): string => execFileSync('git',
+      ['-c', 'user.name=Sinter Test', '-c', 'user.email=liminal@example.test', '-c', 'commit.gpgsign=false', ...args],
+      { cwd: repoRoot, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+    try {
+      git(['init', '-q']);
+      git(['config', 'core.hooksPath', '']);
+      writeFileSync(join(repoRoot, 'src.ts'), 'export const value = 1;\n');
+      git(['add', 'src.ts']);
+      git(['commit', '-qm', 'source']);
+      const sourceFingerprint = computeProofSourceFingerprint(repoRoot)?.replace(/^sha256:/, '') ?? '';
+      const releaseHead = readCurrentGitCommit(repoRoot) ?? '';
+      // Rebind every receipt to the real tree fingerprint, as a re-proof would.
+      const receipts = validRoot().receipts.map(item => {
+        const { schema: _schema, schemaVersion: _version, resultDigest: _digest, ...body } = item;
+        return createWave8EvidenceReceipt({ ...body, sourceFingerprint,
+          payload: item.kind === 'wave7-reproof' ? { ...item.payload, sourceFingerprint } : item.payload });
+      });
+      const root = createWave8ReleaseRoot({ generatedAt: '2026-08-01T00:00:00.000Z', releaseHead,
+        sourceFingerprint, activeDigests: { schema: SCHEMA_DIGEST, implementation: IMPLEMENTATION_DIGEST }, receipts });
+      mkdirSync(join(repoRoot, '.quality', 'wave-8', 'release'), { recursive: true });
+      writeFileSync(join(repoRoot, '.quality', 'wave-8', 'release', 'release-root.json'), JSON.stringify(root));
+      git(['add', '-f', '.quality/wave-8/release/release-root.json']);
+      git(['commit', '-qm', 'freeze release root']);
+
+      const report = collectWave8ReleaseRootTruth(repoRoot);
+
+      expect(report.sourceFingerprint).toBe(sourceFingerprint);
+      expect(report.conjuncts.find(c => c.id === 'source-fingerprint')?.passed).toBe(true);
+      expect(report.blockers).not.toContain('source-fingerprint: source-fingerprint-drift');
+    } finally {
+      rmSync(repoRoot, { recursive: true, force: true });
+    }
   });
 
   it('promotes the final root only when it anchors a trusted campaign bound to the bootstrap root', async () => {

@@ -1,107 +1,57 @@
-/**
- * SlotManager — manages named site regions (slots) for the living website.
- *
- * Each slot represents a region on example.internal where Sinter injects
- * creative output. Slots track an active variant and an optional challenger.
- * State is persisted to a JSON file on disk.
- */
-
-import { readFile, writeFile, mkdir } from 'node:fs/promises';
-import { dirname } from 'node:path';
+import { readValidatedJson, writeValidatedJson } from '../utils/safeJsonStore.js';
 import type { Domain } from '../types/domains.js';
-
-export interface SlotVariant {
-  /** Path to the HTML file served by nginx */
-  htmlPath: string;
-  /** PostHog experiment/feature flag key */
-  experimentId: string;
-  /** Combined fitness score (0-1) */
-  fitness: number;
-  /** ISO timestamp when deployed */
-  deployedAt: string;
-  /** LLM model used for generation */
-  model: string;
-  /** Creative domain (p5, three, glsl, etc.) */
-  domain: Domain;
+export interface SlotVariant { htmlPath: string; experimentId: string; fitness: number; deployedAt: string; model: string; domain: Domain; }
+export interface SiteSlot { id: string; page: string; domains: Domain[]; active: SlotVariant; challenger: SlotVariant | null; }
+function isSlotVariant(raw: unknown): raw is SlotVariant {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return false;
+  const v = raw as Partial<SlotVariant>;
+  return typeof v.htmlPath === 'string' && typeof v.experimentId === 'string'
+    && typeof v.fitness === 'number' && Number.isFinite(v.fitness)
+    && typeof v.deployedAt === 'string' && typeof v.model === 'string' && typeof v.domain === 'string';
 }
-
-export interface SiteSlot {
-  /** Unique slot identifier, e.g. 'home-hero' */
-  id: string;
-  /** Page path on the site, e.g. '/' */
-  page: string;
-  /** Which creative domains can fill this slot */
-  domains: Domain[];
-  /** Currently active (live) variant */
-  active: SlotVariant;
-  /** Optional challenger variant (A/B test in progress) */
-  challenger: SlotVariant | null;
-}
-
-export class SlotManager {
-  private slots: Map<string, SiteSlot> = new Map();
-
-  constructor(private readonly statePath: string) {}
-
-  /** Load slot state from disk */
-  async load(): Promise<void> {
-    try {
-      const raw = await readFile(this.statePath, 'utf-8');
-      const data = JSON.parse(raw) as SiteSlot[];
-      this.slots.clear();
-      for (const slot of data) {
-        this.slots.set(slot.id, slot);
-      }
-    } catch {
-      // File doesn't exist yet — start empty
-      this.slots.clear();
+function parseSiteSlots(raw: unknown): SiteSlot[] {
+  if (!Array.isArray(raw)) throw new SyntaxError('slots.json must be an array');
+  for (const item of raw) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) throw new SyntaxError('invalid slot entry');
+    const s = item as Partial<SiteSlot>;
+    if (typeof s.id !== 'string' || !s.id.trim() || typeof s.page !== 'string' || !Array.isArray(s.domains)
+      || !s.domains.every((d) => typeof d === 'string') || !isSlotVariant(s.active)
+      || (s.challenger !== null && !isSlotVariant(s.challenger))) {
+      throw new SyntaxError('invalid slot fields');
     }
   }
-
-  /** Save slot state to disk */
+  return raw as SiteSlot[];
+}
+export class SlotManager {
+  private slots: Map<string, SiteSlot> = new Map();
+  constructor(private readonly statePath: string) {}
+  async load(): Promise<void> {
+    const data = await readValidatedJson(this.statePath, parseSiteSlots, () => [], { tag: 'SlotManager' });
+    this.slots.clear();
+    for (const slot of data) { this.slots.set(slot.id, slot); }
+  }
   async save(): Promise<void> {
     const data = Array.from(this.slots.values());
-    await mkdir(dirname(this.statePath), { recursive: true });
-    await writeFile(this.statePath, JSON.stringify(data, null, 2), 'utf-8');
+    await writeValidatedJson(this.statePath, data, parseSiteSlots, { indent: 2 });
   }
-
-  /** Get a slot by ID */
-  getSlot(id: string): SiteSlot | undefined {
-    return this.slots.get(id);
-  }
-
-  /** Get all slots */
-  getAllSlots(): SiteSlot[] {
-    return Array.from(this.slots.values());
-  }
-
-  /** Add or replace a slot */
-  setSlot(slot: SiteSlot): void {
-    this.slots.set(slot.id, slot);
-  }
-
-  /** Set the active variant for a slot */
+  getSlot(id: string): SiteSlot | undefined { return this.slots.get(id); }
+  getAllSlots(): SiteSlot[] { return Array.from(this.slots.values()); }
+  setSlot(slot: SiteSlot): void { this.slots.set(slot.id, slot); }
   setActive(slotId: string, variant: SlotVariant): void {
     const slot = this.slots.get(slotId);
     if (!slot) throw new Error(`Slot not found: ${slotId}`);
     slot.active = variant;
   }
-
-  /** Set the challenger variant for a slot */
   setChallenger(slotId: string, variant: SlotVariant): void {
     const slot = this.slots.get(slotId);
     if (!slot) throw new Error(`Slot not found: ${slotId}`);
     slot.challenger = variant;
   }
-
-  /** Clear the challenger for a slot */
   clearChallenger(slotId: string): void {
     const slot = this.slots.get(slotId);
     if (!slot) throw new Error(`Slot not found: ${slotId}`);
     slot.challenger = null;
   }
-
-  /** Promote the challenger to active. Clears challenger after promotion. */
   promoteChallenger(slotId: string): void {
     const slot = this.slots.get(slotId);
     if (!slot) throw new Error(`Slot not found: ${slotId}`);
@@ -109,8 +59,6 @@ export class SlotManager {
     slot.active = slot.challenger;
     slot.challenger = null;
   }
-
-  /** Returns true if the slot has no challenger and needs one generated */
   needsChallenger(slotId: string): boolean {
     const slot = this.slots.get(slotId);
     if (!slot) return false;

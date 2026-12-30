@@ -64,11 +64,12 @@ const CLASH_KINETIC = '<div id="k" style="position:fixed;inset:0;display:flex;al
   + 'font:700 14vw monospace">DRIFT</div>';
 
 describe('layered switch spellings', () => {
-  it('SINTER_LAYERED and the old SINTER_HYBRID_LAYERS both turn it on; neither is the default', async () => {
+  it('layered hybrid mode is on by default; SINTER_LAYERED=0 or SINTER_HYBRID_LAYERS=0 disables it', async () => {
     const { hybridEnabled } = await import('../../../../src/composition/hybrid/HybridPlan.js');
-    expect(hybridEnabled({})).toBe(false);
+    expect(hybridEnabled({})).toBe(true);
     expect(hybridEnabled({ SINTER_LAYERED: '1' })).toBe(true);
-    expect(hybridEnabled({ SINTER_HYBRID_LAYERS: '1' })).toBe(true);
+    expect(hybridEnabled({ SINTER_LAYERED: '0' })).toBe(false);
+    expect(hybridEnabled({ SINTER_HYBRID_LAYERS: '0' })).toBe(false);
   });
 });
 

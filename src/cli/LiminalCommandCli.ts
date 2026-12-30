@@ -1,15 +1,7 @@
-import {
-  LiminalCommandService,
-  type LiminalCommandResult,
-  type LiminalCreativeCommand,
-} from '../runtime-core/LiminalCommandService.js';
-import { LiminalProductCommandPort }
-  from '../runtime-core/LiminalProductCommandPort.js';
-
-/** Public CLI adapter over the authoritative Liminal command composition root. */
+import { LiminalCommandService, type LiminalCommandResult, type LiminalCreativeCommand, } from '../runtime-core/LiminalCommandService.js';
+import { LiminalProductCommandPort } from '../runtime-core/LiminalProductCommandPort.js';
 export function runLiminalCommandJourney(
-  service: LiminalCommandService,
-  command: LiminalCreativeCommand,
+  service: LiminalCommandService, command: LiminalCreativeCommand,
 ): Promise<LiminalCommandResult> {
   return new LiminalProductCommandPort(service).submitCreate('cli', command)
     .then(projection => {

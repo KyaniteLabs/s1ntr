@@ -1,21 +1,9 @@
-/** Deterministic feature cards for SVG diagrams and text/markdown. No model calls. */
 import { round, type ArcSection } from './Arc.js';
-
 export interface CurvePoint { x: number; energy: number }
-
-export interface DiagramFeatures {
-  labels: string[];
-  shapes: Record<string, number>;
-  /** Polyline/path read as an energy curve (low y = high energy); null when none. */
-  curve: CurvePoint[] | null;
-}
-
+export interface DiagramFeatures { labels: string[]; shapes: Record<string, number>; curve: CurvePoint[] | null; }
 const SHAPE_TAGS = ['rect', 'circle', 'ellipse', 'line', 'polyline', 'polygon', 'path'];
 const ENTITIES: Record<string, string> = { '&amp;': '&', '&lt;': '<', '&gt;': '>', '&quot;': '"', '&apos;': "'" };
-
 const PARAMS: Record<string, number> = { m: 2, l: 2, h: 1, v: 1, c: 6, s: 4, q: 4, t: 2, a: 7, z: 0 };
-
-/** Endpoints of each segment of an SVG path `d` attribute. */
 export function pathPoints(d: string): Array<[number, number]> {
   const tokens = d.match(/[a-zA-Z]|-?\d*\.?\d+(?:e[-+]?\d+)?/g) ?? [];
   const pts: Array<[number, number]> = [];
@@ -43,7 +31,6 @@ export function pathPoints(d: string): Array<[number, number]> {
   }
   return pts;
 }
-
 function toCurve(points: Array<[number, number]>): CurvePoint[] | null {
   if (points.length < 3) return null;
   const xs = points.map((p) => p[0]);
@@ -51,12 +38,8 @@ function toCurve(points: Array<[number, number]>): CurvePoint[] | null {
   const [minX, maxX, minY, maxY] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
   if (!points.every((p) => Number.isFinite(p[0]) && Number.isFinite(p[1]))) return null;
   const stride = Math.max(1, Math.ceil(points.length / 32));
-  return points.filter((_, i) => i % stride === 0 || i === points.length - 1).map(([px, py]) => ({
-    x: round(maxX > minX ? (px - minX) / (maxX - minX) : 0),
-    energy: round(maxY > minY ? (maxY - py) / (maxY - minY) : 0.5),
-  }));
+  return points.filter((_, i) => i % stride === 0 || i === points.length - 1).map(([px, py]) => ({ x: round(maxX > minX ? (px - minX) / (maxX - minX) : 0), energy: round(maxY > minY ? (maxY - py) / (maxY - minY) : 0.5), }));
 }
-
 export function analyzeSvg(text: string): DiagramFeatures {
   if (!/<svg\b/i.test(text)) throw new Error('no <svg> root element');
   const labels = [...text.matchAll(/<text\b[^>]*>([\s\S]*?)<\/text>/gi)]
@@ -83,8 +66,6 @@ export function analyzeSvg(text: string): DiagramFeatures {
   }
   return { labels, shapes, curve };
 }
-
-/** Sections from a diagram curve: one per label when labelled, else up to 8 even slices. */
 export function curveToArcSections(curve: readonly CurvePoint[], labels: readonly string[], duration: number): ArcSection[] {
   const at = (x: number) => {
     for (let i = 1; i < curve.length; i++) {
@@ -107,13 +88,7 @@ export function curveToArcSections(curve: readonly CurvePoint[], labels: readonl
     };
   });
 }
-
-export interface TextFeatures {
-  headings: Array<{ level: number; text: string }>;
-  words: number;
-  lines: number;
-}
-
+export interface TextFeatures { headings: Array<{ level: number; text: string }>; words: number; lines: number; }
 export function analyzeText(text: string): TextFeatures {
   const lines = text.replace(/\r\n/g, '\n').split('\n');
   if (lines[lines.length - 1] === '') lines.pop();

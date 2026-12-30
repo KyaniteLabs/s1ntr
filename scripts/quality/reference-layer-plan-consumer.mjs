@@ -1,16 +1,11 @@
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { dirname, isAbsolute, relative, resolve } from 'node:path';
-import { pathToFileURL } from 'node:url';
-
+import { isMainModule } from '../lib/isMainModule.mjs';
 const ID = /^[a-z][a-z0-9-]*$/;
 const HASH = /^[a-f0-9]{64}$/;
-const DOMAINS = new Set([
-  'p5', 'glsl', 'three', 'hydra', 'strudel', 'tone', 'revideo',
-  'hyperframes', 'ascii', 'textgen', 'instrument',
-]);
+const DOMAINS = new Set(['p5', 'glsl', 'three', 'hydra', 'strudel', 'tone', 'revideo', 'hyperframes', 'ascii', 'textgen', 'instrument',]);
 const ROLES = new Set(['background', 'foreground', 'audio']);
-
 function inside(bundleDir, artifactPath) {
   if (!artifactPath || isAbsolute(artifactPath) || /^[a-z][a-z0-9+.-]*:/i.test(artifactPath)) {
     throw new Error(`non-portable artifact path: ${artifactPath}`);
@@ -22,15 +17,10 @@ function inside(bundleDir, artifactPath) {
   }
   return path;
 }
-
 export async function consumeLayerPlan(planPath) {
   const plan = JSON.parse(await readFile(planPath, 'utf8'));
-  if (plan.schema !== 'sinter.layer-plan' || plan.schemaVersion !== '1.0') {
-    throw new Error('unsupported layer-plan major version');
-  }
-  if (!ID.test(plan.id) || !plan.title || !plan.canvas?.backgroundColor || !plan.provenance?.sinterVersion) {
-    throw new Error('invalid layer-plan root fields');
-  }
+  if (plan.schema !== 'sinter.layer-plan' || plan.schemaVersion !== '1.0') { throw new Error('unsupported layer-plan major version'); }
+  if (!ID.test(plan.id) || !plan.title || !plan.canvas?.backgroundColor || !plan.provenance?.sinterVersion) { throw new Error('invalid layer-plan root fields'); }
   if (!Array.isArray(plan.layers) || plan.layers.length === 0) throw new Error('empty layer plan');
   const ids = new Set();
   const resolved = [];
@@ -38,10 +28,7 @@ export async function consumeLayerPlan(planPath) {
     if (!ID.test(layer.id) || ids.has(layer.id)) throw new Error(`invalid layer id: ${layer.id}`);
     ids.add(layer.id);
     if (
-      !DOMAINS.has(layer.domain)
-      || !ROLES.has(layer.role)
-      || !Number.isInteger(layer.sourceIndex)
-      || !Number.isInteger(layer.zIndex)
+      !DOMAINS.has(layer.domain) || !ROLES.has(layer.role) || !Number.isInteger(layer.sourceIndex) || !Number.isInteger(layer.zIndex)
       || layer.opacity < 0
       || layer.opacity > 1
       || !layer.generation?.prompt
@@ -77,8 +64,7 @@ export async function consumeLayerPlan(planPath) {
   const frames = resolved.map(({ layer, bytes }) => `<iframe data-layer-id="${layer.id}" src="data:${layer.artifact.mimeType};base64,${bytes.toString('base64')}"></iframe>`);
   return { plan, order: resolved.map(item => item.layer.id), html: `<main>${frames.join('')}</main>` };
 }
-
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (isMainModule(import.meta.url, process.argv[1])) {
   const result = await consumeLayerPlan(process.argv[2]);
   process.stdout.write(`${JSON.stringify({ id: result.plan.id, order: result.order })}\n`);
 }

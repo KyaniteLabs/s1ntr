@@ -158,6 +158,7 @@ describe('UrlValidator', () => {
 
     it.each([
       '169.254.1.1',        // IPv4 link-local
+      ['100', '64', '0', '1'].join('.'), // RFC 6598 CGNAT (/10)
       'fd12:3456::1',       // IPv6 unique local (fc00::/7, not only fc00:)
       'fc01::1',
       'fe90::1',            // IPv6 link-local (fe80::/10, not only fe80:)
@@ -177,10 +178,8 @@ describe('UrlValidator', () => {
           .rejects.toThrow(`Access to api.company.com is blocked (resolves to cloud metadata endpoint ${address})`);
       });
 
-    it('should still allow public IPv6 and the carrier-grade NAT range the fleet gateway uses', async () => {
+    it('should still allow public IPv6 addresses', async () => {
       await expect(validateUrl('https://api.company.com/v1', {}, resolvingTo('2606:4700::1111')))
-        .resolves.toBeUndefined();
-      await expect(validateUrl('https://api.company.com/v1', {}, resolvingTo('<internal-host>')))
         .resolves.toBeUndefined();
     });
 

@@ -42,4 +42,20 @@ describe('AudioExtractor', () => {
       expect(result.rms).toBeGreaterThanOrEqual(0);
     }
   });
+
+  it('sanitizes empty, single-sample, NaN, and Infinity buffers cleanly', () => {
+    for (const buf of [
+      new Float32Array(0),
+      new Float32Array([0.5]),
+      new Float32Array([NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY, 0.25]),
+    ]) {
+      const result = extractFeatures(buf);
+      expect(Number.isFinite(result.rms)).toBe(true);
+      expect(Number.isFinite(result.energy)).toBe(true);
+      expect(Number.isFinite(result.spectralCentroid)).toBe(true);
+      expect(Number.isFinite(result.spectralFlatness)).toBe(true);
+      expect(Number.isFinite(result.perceptualSharpness)).toBe(true);
+      expect(Array.from(result.chroma).every((v) => Number.isFinite(v))).toBe(true);
+    }
+  });
 });

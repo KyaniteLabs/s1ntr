@@ -12,7 +12,6 @@ const PROVIDER_ENV_KEYS = [
   'LIMINAL_LLM_BASE_URL',
   'LIMINAL_LLM_MODEL',
   'LIMINAL_LLM_API_KEY',
-  'LIMINAL_LLM_API_STYLE',
   'OPENAI_API_KEY',
   'MINIMAX_API_KEY',
   'GLM_API_KEY',
@@ -27,7 +26,6 @@ const GENERIC_LLM_ENV_KEYS = [
   'LIMINAL_LLM_BASE_URL',
   'LIMINAL_LLM_MODEL',
   'LIMINAL_LLM_API_KEY',
-  'LIMINAL_LLM_API_STYLE',
 ] as const;
 
 export function backupProviderEnv(extraKeys: string[] = []): EnvBackup {
@@ -57,7 +55,6 @@ export function applyProviderEnv(provider: ProviderType, modelOverride?: string)
   process.env.LIMINAL_LLM_PROVIDER = provider;
   process.env.LIMINAL_LLM_BASE_URL = config.baseUrl;
   process.env.LIMINAL_LLM_MODEL = modelOverride ?? config.model;
-  process.env.LIMINAL_LLM_API_STYLE = config.apiStyle;
   if (config.apiKey) process.env.LIMINAL_LLM_API_KEY = config.apiKey;
   else delete process.env.LIMINAL_LLM_API_KEY;
 

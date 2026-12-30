@@ -1,77 +1,45 @@
-/**
- * Engine settings contract, shared by every engine domain (nbe, and the next-release
- * reaction-diffusion / physarum / particle-life / lenia).
- *
- * An engine domain is deterministic code that always renders. The model's only job is to
- * pick the engine's settings from the brief, so a settings object is:
- *   - schema-checked (a wrong type or an unknown enum value is an error with the field named),
- *   - clamped (a number outside its range is pulled in and the clamp is recorded),
- *   - defaulted (a missing field takes the spec default and is recorded),
- *   - and carries one sentence saying why S1NTR chose it (`reason`, required).
- * An invalid reply returns every error at once, which the caller feeds back to the model as
- * one repair round.
- */
 import { answerJson } from '../../llm/ModelOutput.js';
-
 export type FieldSpec =
   | { readonly kind: 'number'; readonly min: number; readonly max: number; readonly default: number; readonly integer?: boolean; readonly about: string }
   | { readonly kind: 'enum'; readonly values: readonly string[]; readonly default: string; readonly about: string }
   | { readonly kind: 'color'; readonly default: string; readonly about: string }
   | { readonly kind: 'palette'; readonly min: number; readonly max: number; readonly default: readonly string[]; readonly about: string };
-
 export type SettingsSpec = Readonly<Record<string, FieldSpec>>;
 export type SettingValue = number | string | string[];
-
 export interface EngineChoice<S extends object = Record<string, SettingValue>> {
   readonly engine: string;
   readonly settings: S;
-  /** One sentence: why S1NTR chose these settings for this brief. */
   readonly reason: string;
-  /** Fields pulled into range, as `field: from -> to`. */
   readonly clamped: readonly string[];
-  /** Fields the model left out, filled from the spec default. */
   readonly defaulted: readonly string[];
 }
-
 export class EngineSettingsError extends Error {
   constructor(readonly engine: string, readonly problems: readonly string[]) {
     super(`${engine} settings invalid: ${problems.join('; ')}`);
     this.name = 'EngineSettingsError';
   }
 }
-
 export const MAX_REASON_CHARS = 280;
 const HEX = /^#(?:[0-9a-f]{3}|[0-9a-f]{6})$/i;
-
-export function isHexColor(value: unknown): value is string {
-  return typeof value === 'string' && HEX.test(value.trim());
-}
-
-/** `#abc` or `#aabbcc` to 0..255 channels. */
+export function isHexColor(value: unknown): value is string { return typeof value === 'string' && HEX.test(value.trim()); }
 export function hexToRgb(hex: string): [number, number, number] {
   const h = hex.trim().replace('#', '');
   const full = h.length === 3 ? h.split('').map((c) => c + c).join('') : h;
   return [parseInt(full.slice(0, 2), 16), parseInt(full.slice(2, 4), 16), parseInt(full.slice(4, 6), 16)];
 }
-
-/** Evenly spaced colour stops, dark to bright, as the [t, rgb] pairs the renderers interpolate. */
 export function paletteStops(colors: readonly string[]): Array<[number, [number, number, number]]> {
   const last = Math.max(1, colors.length - 1);
   return colors.map((c, i): [number, [number, number, number]] => [i / last, hexToRgb(c)]);
 }
-
 function clampNumber(raw: number, spec: Extract<FieldSpec, { kind: 'number' }>): number {
   const bounded = Math.min(spec.max, Math.max(spec.min, raw));
   return spec.integer ? Math.round(bounded) : Math.round(bounded * 1e6) / 1e6;
 }
-
 export function validateEngineSettings<S extends object>(
   engine: string, spec: SettingsSpec, raw: unknown,
 ): EngineChoice<S> {
   const problems: string[] = [];
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
-    throw new EngineSettingsError(engine, ['the reply must be one JSON object of settings']);
-  }
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) { throw new EngineSettingsError(engine, ['the reply must be one JSON object of settings']); }
   const input = raw as Record<string, unknown>;
   const settings: Record<string, SettingValue> = {};
   const clamped: string[] = [];
@@ -107,18 +75,12 @@ export function validateEngineSettings<S extends object>(
   if (problems.length > 0) throw new EngineSettingsError(engine, problems);
   return { engine, settings: settings as S, reason: reason.slice(0, MAX_REASON_CHARS), clamped, defaulted };
 }
-
-/** Pull the settings object out of raw model text (fences and think blocks tolerated). */
 export function parseEngineReply(engine: string, text: string): unknown {
   const json = answerJson(text);
   try {
     return JSON.parse(json);
-  } catch {
-    throw new EngineSettingsError(engine, ['the reply was not valid JSON; return only the settings object']);
-  }
+  } catch { throw new EngineSettingsError(engine, ['the reply was not valid JSON; return only the settings object']); }
 }
-
-/** The contract text the model sees: one line per field, then the reply rule. */
 export function describeSettingsSpec(engine: string, spec: SettingsSpec): string {
   const lines = Object.entries(spec).map(([name, f]) => {
     if (f.kind === 'number') return `- ${name}: ${f.integer ? 'integer' : 'number'} ${f.min}..${f.max} (default ${f.default}). ${f.about}`;

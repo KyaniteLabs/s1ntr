@@ -1,10 +1,3 @@
-/**
- * Error types for Sinter
- *
- * Provides domain-specific error classes for better error handling
- * and debugging across the codebase.
- */
-
 export { SinterError } from './base.js';
 export { ConfigError } from './ConfigError.js';
 export { ValidationError } from './ValidationError.js';

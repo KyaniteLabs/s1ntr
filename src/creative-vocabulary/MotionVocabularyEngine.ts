@@ -1,15 +1,12 @@
 import type { CreativeQuestion, CreativeTerm, CreativeVocabularyEngine } from './types.js';
-
 export interface MotionPreferences extends Record<string, unknown> {
   pacing?: 'slow' | 'steady' | 'snappy';
   easing?: 'linear' | 'organic' | 'springy';
   loopability?: 'seamless' | 'evolving';
   density?: 'calm' | 'busy';
 }
-
 export class MotionVocabularyEngine implements CreativeVocabularyEngine<MotionPreferences> {
   readonly domain = 'motion' as const;
-
   describeTerms(): CreativeTerm[] {
     return [
       term('pacing', 'Pacing', 'How quickly motion evolves over time.'),
@@ -20,7 +17,6 @@ export class MotionVocabularyEngine implements CreativeVocabularyEngine<MotionPr
       term('temporal-density', 'Temporal density', 'How much movement happens at once.'),
     ];
   }
-
   inferPreferences(text: string): Partial<MotionPreferences> {
     const lower = text.toLowerCase();
     return {
@@ -31,14 +27,9 @@ export class MotionVocabularyEngine implements CreativeVocabularyEngine<MotionPr
       ...(/(busy|chaotic|jitter)/.test(lower) ? { density: 'busy' as const } : {}),
     };
   }
-
   suggestQuestions(): CreativeQuestion[] {
-    return [
-      { id: 'motion.pacing', question: 'Should motion feel slow and drifting, steady, or snappy?', terms: ['pacing', 'easing'], optional: true },
-      { id: 'motion.loopability', question: 'Should this be a seamless loop or an evolving motion system?', terms: ['loopability'], optional: true },
-    ];
+    return [ { id: 'motion.pacing', question: 'Should motion feel slow and drifting, steady, or snappy?', terms: ['pacing', 'easing'], optional: true }, { id: 'motion.loopability', question: 'Should this be a seamless loop or an evolving motion system?', terms: ['loopability'], optional: true }, ];
   }
-
   buildPromptHints(preferences: Partial<MotionPreferences>): string[] {
     const hints: string[] = [];
     if (preferences.pacing) hints.push(`Prefer ${preferences.pacing} motion pacing.`);
@@ -48,7 +39,4 @@ export class MotionVocabularyEngine implements CreativeVocabularyEngine<MotionPr
     return hints;
   }
 }
-
-function term(id: string, label: string, description: string): CreativeTerm {
-  return { id, label, description, layer: 'creative-preference' };
-}
+function term(id: string, label: string, description: string): CreativeTerm { return { id, label, description, layer: 'creative-preference' }; }

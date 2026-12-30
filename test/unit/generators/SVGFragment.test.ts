@@ -153,18 +153,19 @@ describe('standalone output is unchanged', () => {
   });
 });
 
-describe('routeFragmentDomain (meta/custom routing, #1162)', () => {
+describe('routeFragmentDomain (freeform/custom routing, #1162)', () => {
   it('keeps an explicit svg domain as-is', () => {
     expect(routeFragmentDomain('svg')).toEqual({ ok: true, route: { domain: 'svg', notice: '' } });
   });
 
-  it('routes custom (formerly meta) to svg with a notice', () => {
-    const r = routeFragmentDomain('custom');
+  it.each(['freeform', 'custom', 'meta'])('routes %s to svg with a notice', (alias) => {
+    const r = routeFragmentDomain(alias);
     expect(r.ok).toBe(true);
     if (r.ok) {
       expect(r.route.domain).toBe('svg');
-      expect(r.route.reroutedFrom).toBe('custom');
+      expect(r.route.reroutedFrom).toBe('freeform');
       expect(r.route.notice).toContain('svg');
+      expect(r.route.notice).not.toContain('meta');
     }
   });
 

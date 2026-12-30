@@ -18,7 +18,7 @@ name: Public CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, candidate]
   pull_request:
   workflow_dispatch:
 
@@ -255,3 +255,28 @@ jobs:
         run: |
           echo "build-lint fast coverage slow: $RESULTS"
           for r in $RESULTS; do [ "$r" = success ] || { echo "::error::a public CI job ended '$r'"; exit 1; }; done
+
+  promote:
+    name: promote candidate to main
+    needs: [public-gate]
+    if: github.repository == 'KyaniteLabs/s1ntr' && github.event_name == 'push' && github.ref == 'refs/heads/candidate'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          ref: main
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Fast-forward main to green candidate
+        env:
+          CANDIDATE_SHA: ${{ github.sha }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          auth=$(printf 'x-access-token:%s' "$GITHUB_TOKEN" | base64 -w0)
+          git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $auth" fetch origin "$CANDIDATE_SHA"
+          git merge --ff-only "$CANDIDATE_SHA"
+          git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $auth" push origin HEAD:refs/heads/main

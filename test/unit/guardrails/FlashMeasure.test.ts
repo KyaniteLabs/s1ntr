@@ -1,7 +1,7 @@
 import { EventEmitter } from 'node:events';
 import sharp from 'sharp';
 import { describe, expect, it } from 'vitest';
-import type { Page } from 'puppeteer';
+import type { Page } from 'playwright';
 import {
   judgePhotosensitivity,
   measureFlashes,
@@ -189,7 +189,9 @@ function screencastPage(pngs: Buffer[], opts: { start?: () => Promise<void>; tim
     return {};
   };
   session.detach = async () => undefined;
-  const page = Object.assign(new EventEmitter(), { createCDPSession: async () => session });
+  const page = Object.assign(new EventEmitter(), {
+    context: () => ({ newCDPSession: async () => session }),
+  });
   return { page: page as unknown as Page, emit: page.emit.bind(page), acked };
 }
 

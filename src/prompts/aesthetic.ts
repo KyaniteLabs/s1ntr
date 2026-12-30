@@ -1,5 +1,4 @@
 import { PromptLibrary } from './PromptLibrary.js';
-
 PromptLibrary.register({
   id: 'aesthetic.constraints',
   version: '2.2.0',

@@ -2,45 +2,26 @@ import { createHash } from 'node:crypto';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { chromium, type Page } from 'playwright';
-import {
-  createMemoryFeedForwardGateReceipt,
-  type MemoryFeedForwardCondition,
-} from '../../src/runtime-core/Wave5GateReceipt.js';
-import {
-  migrateStudioLineageRecord,
-  type StudioLineageRecord,
-} from '../../src/tui-bridge/StudioLineage.js';
-
+import { createMemoryFeedForwardGateReceipt, type MemoryFeedForwardCondition, } from '../../src/runtime-core/Wave5GateReceipt.js';
+import { migrateStudioLineageRecord, type StudioLineageRecord, } from '../../src/tui-bridge/StudioLineage.js';
 const url = process.env.GUI_URL ?? 'http://localhost:5673';
-const ledgerPath = process.env.SINTER_STUDIO_LINEAGE_PATH
-  ?? path.join(process.cwd(), '.omx', 'lineage', 'studio-lineage.jsonl');
+const ledgerPath = process.env.SINTER_STUDIO_LINEAGE_PATH ?? path.join(process.cwd(), '.omx', 'lineage', 'studio-lineage.jsonl');
 const prompt = process.env.STUDIO_PROMPT
   ?? 'Create a p5.js sketch of pale blue tidal rings orbiting one amber seed; use slow breathing motion and leave a short code comment naming the motion rule.';
 const stamp = new Date().toISOString().replace(/[:.]/g, '-');
 const outDir = path.join(process.cwd(), '.omx', 'proof', `wave5-memory-feed-forward-${stamp}`);
 await fs.mkdir(outDir, { recursive: true });
-
-function sha256(value: string): string {
-  return createHash('sha256').update(value).digest('hex');
-}
-
+function sha256(value: string): string { return createHash('sha256').update(value).digest('hex'); }
 async function readRecords(): Promise<StudioLineageRecord[]> {
   try {
     const text = await fs.readFile(ledgerPath, 'utf8');
-    return text.split('\n').filter(Boolean).map((line) =>
-      migrateStudioLineageRecord(JSON.parse(line))
-    );
+    return text.split('\n').filter(Boolean).map((line) => migrateStudioLineageRecord(JSON.parse(line)));
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return [];
     throw error;
   }
 }
-
-async function readPreview(page: Page): Promise<{
-  ready: boolean;
-  error: boolean;
-  artifactDigest: string;
-}> {
+async function readPreview(page: Page): Promise<{ ready: boolean; error: boolean; artifactDigest: string; }> {
   const state = await page.evaluate(() => {
     const iframe = document.querySelector('.sinter-preview-panel iframe');
     const srcdoc = iframe?.getAttribute('srcdoc') ?? '';
@@ -51,45 +32,27 @@ async function readPreview(page: Page): Promise<{
       error: /Preview unavailable|generation failed|disconnected/i.test(body),
     };
   });
-  return {
-    ready: state.ready,
-    error: state.error,
-    artifactDigest: sha256(state.srcdoc),
-  };
+  return { ready: state.ready, error: state.error, artifactDigest: sha256(state.srcdoc), };
 }
-
 async function waitForCondition(
-  page: Page,
-  sessionId: () => string | undefined,
-  existingRecordIds: Set<string>,
+  page: Page, sessionId: () => string | undefined, existingRecordIds: Set<string>,
 ): Promise<{ preview: Awaited<ReturnType<typeof readPreview>>; records: StudioLineageRecord[] }> {
   const deadline = Date.now() + 330_000;
   let preview = await readPreview(page);
   while (Date.now() < deadline) {
     preview = await readPreview(page);
     const id = sessionId();
-    const records = (await readRecords()).filter((record) =>
-      !existingRecordIds.has(record.recordId) && record.sessionId === id
-    );
+    const records = (await readRecords()).filter((record) => !existingRecordIds.has(record.recordId) && record.sessionId === id);
     const request = records.find((record) => record.origin === 'studio-generator-request');
-    const writeBack = records.find((record) =>
-      record.origin === 'cognitive-memory'
-      && record.payload.phase === 'write-back'
-      && typeof record.payload.episodeId === 'string'
-    );
-    if (preview.ready && !preview.error && request && writeBack) {
-      return { preview, records };
-    }
+    const writeBack = records.find((record) => record.origin === 'cognitive-memory' && record.payload.phase === 'write-back' && typeof record.payload.episodeId === 'string');
+    if (preview.ready && !preview.error && request && writeBack) { return { preview, records }; }
     if (preview.error) throw new Error(`Studio reported a generation error for ${id ?? 'unknown session'}`);
     await page.waitForTimeout(1_000);
   }
   throw new Error(`Timed out waiting for preview and lineage write-back for ${sessionId() ?? 'unknown session'}`);
 }
-
 function conditionFrom(
-  sessionId: string,
-  preview: Awaited<ReturnType<typeof readPreview>>,
-  records: StudioLineageRecord[],
+  sessionId: string, preview: Awaited<ReturnType<typeof readPreview>>, records: StudioLineageRecord[],
 ): MemoryFeedForwardCondition {
   const request = records.find((record) => record.origin === 'studio-generator-request');
   if (!request) throw new Error(`Missing generator request receipt for ${sessionId}`);
@@ -100,26 +63,14 @@ function conditionFrom(
     requestDigest: String(request.payload.requestDigest ?? ''),
     artifactDigest: preview.artifactDigest,
     injected: request.payload.injected === true,
-    sourceEpisodeIds: Array.isArray(request.payload.sourceEpisodeIds)
-      ? request.payload.sourceEpisodeIds.map(String)
-      : [],
+    sourceEpisodeIds: Array.isArray(request.payload.sourceEpisodeIds) ? request.payload.sourceEpisodeIds.map(String) : [],
     tainted: request.taint === 'tainted',
   };
 }
-
 async function runCondition(
-  label: 'control' | 'treatment',
-  existingRecordIds: Set<string>,
-): Promise<{
-  condition: MemoryFeedForwardCondition;
-  episodeId: string;
-  digestStamped: boolean;
-  recordIds: string[];
-}> {
-  const context = await browser.newContext({
-    viewport: { width: 1440, height: 1000 },
-    deviceScaleFactor: 1,
-  });
+  label: 'control' | 'treatment', existingRecordIds: Set<string>,
+): Promise<{ condition: MemoryFeedForwardCondition; episodeId: string; digestStamped: boolean; recordIds: string[]; }> {
+  const context = await browser.newContext({ viewport: { width: 1440, height: 1000 }, deviceScaleFactor: 1, });
   const page = await context.newPage();
   let submittedSessionId: string | undefined;
   let hasPriorRunReceipt = false;
@@ -139,9 +90,7 @@ async function runCondition(
     if (!submittedSessionId) throw new Error(`${label} submission session was not captured`);
     if (hasPriorRunReceipt) throw new Error(`${label} was confounded by a prior-run revision receipt`);
     const request = result.records.find((record) => record.origin === 'studio-generator-request');
-    const writeBack = result.records.find((record) =>
-      record.origin === 'cognitive-memory' && typeof record.payload.episodeId === 'string'
-    );
+    const writeBack = result.records.find((record) => record.origin === 'cognitive-memory' && typeof record.payload.episodeId === 'string');
     if (!request || !writeBack) throw new Error(`${label} lineage receipts are incomplete`);
     return {
       condition: conditionFrom(submittedSessionId, result.preview, result.records),
@@ -153,7 +102,6 @@ async function runCondition(
     await context.close();
   }
 }
-
 const before = await readRecords();
 const existingRecordIds = new Set(before.map((record) => record.recordId));
 const browser = await chromium.launch({ headless: true });

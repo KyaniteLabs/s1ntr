@@ -22,4 +22,9 @@ describe('PitchExtractor', () => {
     const result = detectPitch(buffer, 44100);
     expect(result!.frequency).toBeCloseTo(261.63, -1);
   });
+
+  it('returns null on empty and non-finite buffers', () => {
+    expect(detectPitch(new Float32Array(0), 44100)).toBeNull();
+    expect(detectPitch(new Float32Array([NaN, Number.POSITIVE_INFINITY, 0]), 44100)).toBeNull();
+  });
 });

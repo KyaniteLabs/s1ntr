@@ -35,8 +35,8 @@ describe('governed generated-code containment', () => {
     })).resolves.toBe(true);
     expect(addInitScript).toHaveBeenCalledOnce();
     const content = addInitScript.mock.calls[0]![0].content as string;
-    expect(content).toContain('root.WebSocket');
-    expect(content).toContain('root.EventSource');
+    expect(content).toMatch(/['"]WebSocket['"]/);
+    expect(content).toMatch(/['"]EventSource['"]/);
     expect(content).toContain('LIMINAL_NETWORK_DENIED');
   });
 

@@ -8,7 +8,7 @@ import { DEFAULT_CONFIG, mergeConfig } from '../../src/compost/defaults.js';
 describe('DEFAULT_CONFIG', () => {
   it('has exactly the documented fields', () => {
     expect(Object.keys(DEFAULT_CONFIG).sort()).toEqual([
-      'digestDayOfWeek', 'digestDir', 'digestSchedule', 'heapDir', 'lirBatchSize', 'lirEnabled',
+      'digestDayOfWeek', 'digestDir', 'digestSchedule', 'heapDir', 'intakeFilter', 'lirBatchSize', 'lirEnabled',
       'lirMaxSymbolsPerFile', 'lirSummaryBudget', 'llm', 'maxHeapSizeBytes', 'maxSeedsPerDigest',
       'nuggetRetentionDays', 'seedDir', 'seedPromotionThreshold', 'soupCycleIntervalMs', 'soupEnabled',
       'soupMaxStepsPerCycle', 'soupPopulationSize', 'soupSeedPromotionThreshold',
@@ -33,17 +33,9 @@ describe('DEFAULT_CONFIG', () => {
   });
 
   it('has correct LLM defaults', () => {
-    // New model-agnostic defaults
     expect(DEFAULT_CONFIG.llm.baseUrl).toBe('http://localhost:1234/v1');
     expect(DEFAULT_CONFIG.llm.model).toBe('auto');
     expect(DEFAULT_CONFIG.llm.timeoutMs).toBe(30000);
-    // Deprecated fields retained for backward compatibility
-    expect(DEFAULT_CONFIG.llm.provider).toBe('auto');
-    expect(DEFAULT_CONFIG.llm.localBaseUrl).toBe('http://localhost:1234/v1');
-    expect(DEFAULT_CONFIG.llm.localModel).toBe('auto');
-    expect(DEFAULT_CONFIG.llm.cloudApiKeyEnvVar).toBe('ANTHROPIC_API_KEY');
-    expect(DEFAULT_CONFIG.llm.cloudModel).toBe('claude-sonnet-4-20250514');
-    expect(DEFAULT_CONFIG.llm.localTimeoutMs).toBe(30000);
   });
 });
 
@@ -66,21 +58,19 @@ describe('mergeConfig()', () => {
   it('deep-merges LLM config', () => {
     const config = mergeConfig({
       llm: {
-        provider: 'cloud',
-        cloudModel: 'gpt-4o',
+        model: 'gpt-4o',
       },
     });
-    expect(config.llm.provider).toBe('cloud');
-    expect(config.llm.cloudModel).toBe('gpt-4o');
-    expect(config.llm.localBaseUrl).toBe(DEFAULT_CONFIG.llm.localBaseUrl); // untouched
+    expect(config.llm.model).toBe('gpt-4o');
+    expect(config.llm.baseUrl).toBe(DEFAULT_CONFIG.llm.baseUrl); // untouched
   });
 
   it('does not mutate defaults', () => {
     const originalHeapDir = DEFAULT_CONFIG.heapDir;
-    const originalProvider = DEFAULT_CONFIG.llm.provider;
-    mergeConfig({ heapDir: 'mutated/', llm: { provider: 'cloud' } });
+    const originalModel = DEFAULT_CONFIG.llm.model;
+    mergeConfig({ heapDir: 'mutated/', llm: { model: 'gpt-4o' } });
     expect(DEFAULT_CONFIG.heapDir).toBe(originalHeapDir);
-    expect(DEFAULT_CONFIG.llm.provider).toBe(originalProvider);
+    expect(DEFAULT_CONFIG.llm.model).toBe(originalModel);
   });
 
   it('handles undefined gracefully', () => {

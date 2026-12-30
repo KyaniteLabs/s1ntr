@@ -19,6 +19,15 @@ runner = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(runner)
 
 
+def _pid_alive(pid):
+    if not pid or not psutil.pid_exists(pid):
+        return False
+    try:
+        return psutil.Process(pid).status() != psutil.STATUS_ZOMBIE
+    except psutil.NoSuchProcess:
+        return False
+
+
 class BudgetedArtRegression(unittest.TestCase):
     def test_exit_during_final_sample_preserves_real_status(self):
         for status in (0, 7):
@@ -82,9 +91,7 @@ class BudgetedArtRegression(unittest.TestCase):
                                      stdout + stderr)
                     self.assertLess(time.monotonic() - started, 7)
                     time.sleep(0.2)
-                    alive = (child_pid and psutil.pid_exists(child_pid)
-                             and psutil.Process(child_pid).status() != psutil.STATUS_ZOMBIE)
-                    self.assertFalse(alive, f"nested child {child_pid} survived {mode}")
+                    self.assertFalse(_pid_alive(child_pid), f"nested child {child_pid} survived {mode}")
                 finally:
                     if process.poll() is None:
                         process.send_signal(signal.SIGTERM)
@@ -117,8 +124,7 @@ class BudgetedArtRegression(unittest.TestCase):
                 self.assertEqual(result.returncode, 124, result.stderr)
                 self.assertIn("unique_mib=", result.stderr)
                 time.sleep(0.3)
-                self.assertFalse(psutil.pid_exists(pid) and
-                                 psutil.Process(pid).is_running())
+                self.assertFalse(_pid_alive(pid), f"nested child {pid} survived memory stop")
             finally:
                 if pid and psutil.pid_exists(pid):
                     try:

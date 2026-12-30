@@ -77,26 +77,34 @@ describe('RecursiveImprovementContract W5-01', () => {
     'sealed-evaluator-dependency',
   ])('rejects direct or indirect judge mutation: %s', (pathClass) => {
     expect(() => assertMutationAuthority({
-      contract: contract(),
+      contract: contract({ state: 'mutate' }),
       pathClass,
       activeExperiment: true,
     })).toThrow(/JUDGE_MUTATION_DENIED/);
   });
 
+  it('rejects mutation outside the mutate state', () => {
+    expect(() => assertMutationAuthority({
+      contract: contract({ state: 'observe' }),
+      pathClass: 'candidate-source',
+      activeExperiment: true,
+    })).toThrow(/MUTATION_AUTHORITY_DENIED/);
+  });
+
   it('permits only declared candidate and generated-owned mutations', () => {
     expect(assertMutationAuthority({
-      contract: contract(),
+      contract: contract({ state: 'mutate' }),
       pathClass: 'candidate-source',
       activeExperiment: true,
     })).toBe('candidate-source');
     expect(assertMutationAuthority({
-      contract: contract(),
+      contract: contract({ state: 'mutate' }),
       pathClass: 'generated-owned',
       activeExperiment: true,
       declaredGeneratedOwner: true,
     })).toBe('generated-owned');
     expect(() => assertMutationAuthority({
-      contract: contract(),
+      contract: contract({ state: 'mutate' }),
       pathClass: 'secret-config-git',
       activeExperiment: true,
     })).toThrow(/MUTATION_PATH_DENIED/);

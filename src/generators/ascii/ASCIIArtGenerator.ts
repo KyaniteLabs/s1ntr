@@ -1,27 +1,10 @@
-/**
- * ASCIIArtGenerator - Generates text-based ASCII art via LLM
- * 
- * Uses TierBasedGenerator for model-aware prompt adaptation
- * NO TEMPLATES - Everything goes through the LLM
- */
-
 import { TierBasedGenerator, type TierBasedGeneratorOptions } from '../TierBasedGenerator.js';
 import { ASCIIValidator } from '../../core/validators/ASCIIValidator.js';
 import { answerCode, withoutThinkTags } from '../../llm/ModelOutput.js';
-
 export type ASCIIStyle = 'simple' | 'landscape' | 'abstract';
-
-export interface ASCIIOptions extends TierBasedGeneratorOptions {
-  style?: ASCIIStyle;
-  width?: number;
-  height?: number;
-}
-
+export interface ASCIIOptions extends TierBasedGeneratorOptions { style?: ASCIIStyle; width?: number; height?: number; }
 export class ASCIIArtGenerator extends TierBasedGenerator {
-  constructor(llmOrConfig?: ConstructorParameters<typeof TierBasedGenerator>[1]) {
-    super('ascii', llmOrConfig);
-  }
-
+  constructor(llmOrConfig?: ConstructorParameters<typeof TierBasedGenerator>[1]) { super('ascii', llmOrConfig); }
   async generate(prompt: string, options?: ASCIIOptions): Promise<string> {
     const width = options?.width || 40;
     const height = options?.height || 20;
@@ -48,11 +31,8 @@ export class ASCIIArtGenerator extends TierBasedGenerator {
     const recoveredFromText = this.recoverASCIIFromModelText(code, width, height);
     if (recoveredFromText) {
       const recoveredFormatted = this.formatASCII(recoveredFromText, width, height);
-      if (!this.needsRetry(recoveredFormatted, height)) {
-        return recoveredFormatted;
-      }
+      if (!this.needsRetry(recoveredFormatted, height)) { return recoveredFormatted; }
     }
-
     const formatted = this.formatASCII(code, width, height);
     if (this.needsRetry(formatted, height)) {
       const recovered = await this.retryAsciiDirect(prompt, width, height, options);
@@ -60,39 +40,23 @@ export class ASCIIArtGenerator extends TierBasedGenerator {
     }
     return formatted;
   }
-
   protected validateOutput(code: string): { valid: boolean; error?: string } {
     const result = ASCIIValidator.validate(code);
-    if (!result.valid) {
-      return { valid: false, error: result.errors[0] ?? 'Generated code contains invalid characters for ASCII art' };
-    }
+    if (!result.valid) { return { valid: false, error: result.errors[0] ?? 'Generated code contains invalid characters for ASCII art' }; }
     return { valid: true };
   }
-
   private formatASCII(code: string, width: number, height: number): string {
-    // The charset prompt rule alone fails ~2x/night (the model reaches for
-    // ◈/◉/◡-class glyphs); rewrite deterministically instead of discarding.
     code = ASCIIValidator.sanitize(answerCode(code));
     const lines = code.split('\n').filter(line => line.trim() !== '');
-
     const cleanLines = lines
       .filter(line => !line.startsWith('//'))
       .slice(0, height)
       .map(line => line.slice(0, width).padEnd(width, ' '));
-    
-    // Ensure exactly height lines
-    while (cleanLines.length < height) {
-      cleanLines.push(' '.repeat(width));
-    }
-    
+    while (cleanLines.length < height) { cleanLines.push(' '.repeat(width)); }
     return cleanLines.join('\n');
   }
-
   private async retryAsciiDirect(
-    prompt: string,
-    width: number,
-    height: number,
-    options?: ASCIIOptions
+    prompt: string, width: number, height: number, options?: ASCIIOptions
   ): Promise<string | null> {
     const direct = await this.llm.complete({
       systemPrompt: 'You create raw ASCII art. Output only the final ASCII art; no prose, no markdown.',
@@ -108,13 +72,11 @@ export class ASCIIArtGenerator extends TierBasedGenerator {
       signal: options?.signal,
     });
     if (!direct.success || !direct.text) return null;
-
     const raw = this.recoverASCIIFromModelText(direct.text, width, height);
     if (!raw) return null;
     const formatted = this.formatASCII(raw, width, height);
     return this.validateOutput(formatted).valid && !this.needsRetry(formatted, height) ? formatted : null;
   }
-
   private recoverASCIIFromModelText(text: string, width: number, height: number): string | null {
     const quotedLines: string[] = [];
     const linePattern = /Line\s*\d+\s*:\s*"((?:\\.|[^"])*)"/gi;
@@ -126,21 +88,15 @@ export class ASCIIArtGenerator extends TierBasedGenerator {
       }
     }
     const quotedArtLines = quotedLines.filter(line => this.looksLikeAsciiArtLine(line, width));
-    if (quotedArtLines.length >= Math.max(2, Math.min(height, 4))) {
-      return quotedArtLines.slice(-height).join('\n');
-    }
-
+    if (quotedArtLines.length >= Math.max(2, Math.min(height, 4))) { return quotedArtLines.slice(-height).join('\n'); }
     const withoutThink = withoutThinkTags(text);
-    const candidateLines = withoutThink
-      .split('\n')
+    const candidateLines = withoutThink .split('\n')
       .map(line => line.replace(/^\s*(?:Line\s*)?\d+\s*:\s*/i, '').replace(/^["'`]|["'`]$/g, ''))
       .filter(line => this.looksLikeAsciiArtLine(line, width))
       .filter(line => !/[{};=]/.test(line))
       .filter(line => (line.match(/[A-Za-z]/g) ?? []).length <= Math.max(8, width * 0.35));
-
     return candidateLines.length >= 2 ? candidateLines.slice(-height).join('\n') : null;
   }
-
   private looksLikeAsciiArtLine(line: string, width: number): boolean {
     if (line.length === 0 || line.length > width) return false;
     const artChars = line.match(/[/\\|_~^*#%+=.-]/g) ?? [];
@@ -148,12 +104,10 @@ export class ASCIIArtGenerator extends TierBasedGenerator {
     const letters = line.match(/[A-Za-z]/g) ?? [];
     return letters.length <= Math.max(8, artChars.length * 2);
   }
-
   private isSparseASCII(code: string, targetHeight: number): boolean {
     const nonEmptyLines = code.split('\n').filter(line => line.trim().length > 0);
     return nonEmptyLines.length < Math.min(targetHeight, 8);
   }
-
   private isProseHeavyASCII(code: string): boolean {
     const contentLines = code.split('\n').filter(line => line.trim().length > 0);
     if (contentLines.length === 0) return true;
@@ -162,15 +116,7 @@ export class ASCIIArtGenerator extends TierBasedGenerator {
     );
     return proseLines.length >= 2;
   }
-
-  private needsRetry(code: string, targetHeight: number): boolean {
-    return this.isSparseASCII(code, targetHeight) || this.isProseHeavyASCII(code);
-  }
-
-  /**
-   * Wrap ASCII art for gallery iframe display.
-   * Uses a monospace pre block with dark background.
-   */
+  private needsRetry(code: string, targetHeight: number): boolean { return this.isSparseASCII(code, targetHeight) || this.isProseHeavyASCII(code); }
   wrapForGallery(code: string): string {
     const escaped=code.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
     return `<!DOCTYPE html>

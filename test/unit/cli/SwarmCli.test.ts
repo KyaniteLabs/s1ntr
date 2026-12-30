@@ -152,6 +152,41 @@ describe('sinter swarm CLI (#1295)', () => {
       expect(existsSync(ledgerPath)).toBe(false);
     });
 
+    it("keeps each voter's raw reply in the session record beside the vote parsed from it", async () => {
+      // JSON votes, the form the voting prompt asks for and the live panel sent.
+      const replies: Record<string, string> = {
+        'The Architect': 'A calm grid, real restraint.\n{"first": "A", "second": "C", "reasoning": "A keeps the grid quiet."}',
+        'The Synthesizer': 'B has the most physical depth.\n{"first": "B", "second": "C", "reasoning": "B carries the most depth."}',
+        'The Improviser': 'C leads with the math itself.\n{"first": "C", "second": "A", "reasoning": "C is the most rigorous."}',
+      };
+      const caller: SwarmOllamaCaller = async (_model, systemPrompt, userPrompt) => {
+        if (!userPrompt.includes('Piece A')) return SVG_CODE;
+        const voter = PERSONAS.find(p => systemPrompt.includes(p.displayName))!;
+        return replies[voter.displayName];
+      };
+
+      const result = await invoke(['run'], { prompt: PROMPT, swarmRounds: 1 }, { callOllama: caller });
+
+      expect(result.code).toBe(0);
+      // The record is the audit surface: the reply as sent, next to what was
+      // read from it.
+      const votes = onlySession().rounds[0].votes;
+      expect(votes.kai).toEqual({
+        firstChoice: 'kai', secondChoice: 'rex', reasoning: 'A keeps the grid quiet.',
+        voteSource: 'llm', rawReply: replies['The Architect'],
+      });
+      expect(votes.nova).toEqual({
+        firstChoice: 'nova', secondChoice: 'rex', reasoning: 'B carries the most depth.',
+        voteSource: 'llm', rawReply: replies['The Synthesizer'],
+      });
+      expect(votes.rex).toEqual({
+        firstChoice: 'rex', secondChoice: 'kai', reasoning: 'C is the most rigorous.',
+        voteSource: 'llm', rawReply: replies['The Improviser'],
+      });
+      // A label never re-reads the reply: no ledger without one.
+      expect(existsSync(ledgerPath)).toBe(false);
+    });
+
     it('rejects --domain (v1 infers the domain from the prompt)', async () => {
       const result = await invoke(['run'], { prompt: PROMPT, domain: 'organic' });
       expect(result.code).toBe(1);

@@ -50,7 +50,7 @@ describe('analyzeWithLLMJudge — image forwarding', () => {
       undefined,
       true,
       [IMAGE],
-      { jsonMode: false },
+      { jsonMode: false, temperature: 0 },
     );
   });
 
@@ -69,7 +69,7 @@ describe('analyzeWithLLMJudge — image forwarding', () => {
       undefined,
       true,
       undefined,
-      { jsonMode: false },
+      { jsonMode: false, temperature: 0 },
     );
   });
 });

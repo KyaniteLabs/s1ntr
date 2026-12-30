@@ -106,7 +106,7 @@ describe('GUI config API', () => {
 
       const res = await get('/api/config');
       // effective may be overridden by project config (config/atelier.json); assert saved userConfig and loop/gallery
-      expect(res.userConfig).not.toBeNull();
+      expect(typeof res.userConfig).toBe('object');
       expect(res.userConfig.defaultProvider).toBe('ollama');
       expect(res.userConfig.providers.ollama.model).toBe('codellama');
       expect(res.userConfig.providers.ollama.baseUrl).toBe('http://localhost:11434/v1');

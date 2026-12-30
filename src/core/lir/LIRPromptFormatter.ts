@@ -1,30 +1,11 @@
-/**
- * LIRPromptFormatter — converts LIR tokens into compact, prompt-ready text.
- *
- * This is the central abstraction all consumers use when injecting seed data
- * into prompts. When a seed has LIR, structured metadata is used.
- * When it doesn't, raw content is returned unchanged.
- */
-
 import type { Seed } from '../../compost/types.js';
 import type { LIRToken, LIRCodeToken, LIRDocToken, LIRTextToken } from './types.js';
-
-/** Default token budget for prompt formatting. */
+import { truncateWithEllipsis } from '../../utils/truncate.js';
 const DEFAULT_BUDGET = 500;
-
-/**
- * Format a seed for prompt injection. Uses LIR if available, falls back to raw content.
- */
 export function formatSeedForPrompt(seed: Seed, budget = DEFAULT_BUDGET): string {
-  if (seed.lir) {
-    return formatLIRForPrompt(seed.lir, budget);
-  }
+  if (seed.lir) { return formatLIRForPrompt(seed.lir, budget); }
   return seed.content;
 }
-
-/**
- * Format an LIR token for prompt injection (compact, budget-aware).
- */
 export function formatLIRForPrompt(token: LIRToken, budget = DEFAULT_BUDGET): string {
   switch (token.type) {
     case 'code':
@@ -35,10 +16,6 @@ export function formatLIRForPrompt(token: LIRToken, budget = DEFAULT_BUDGET): st
       return formatTextToken(token, budget);
   }
 }
-
-/**
- * Format a code token — signature, kind, metrics, exports. No raw source.
- */
 function formatCodeToken(token: LIRCodeToken, budget: number): string {
   const parts: string[] = [];
   parts.push(`[${token.kind}] ${token.name}`);
@@ -58,14 +35,9 @@ function formatCodeToken(token: LIRCodeToken, budget: number): string {
     metrics.push(`lang: ${token.language}`);
   }
   parts.push(`  ${metrics.join(' | ')}`);
-
   const result = parts.join('\n');
-  return truncate(result, budget);
+  return truncateWithEllipsis(result, budget);
 }
-
-/**
- * Format a doc token — heading hierarchy, summary, key sections.
- */
 function formatDocToken(token: LIRDocToken, budget: number): string {
   const parts: string[] = [];
   const prefix = '#'.repeat(token.level);
@@ -77,35 +49,21 @@ function formatDocToken(token: LIRDocToken, budget: number): string {
   if (token.codeReferences.length > 0) {
     parts.push(`  refs: ${token.codeReferences.join(', ')}`);
   }
-
   const result = parts.join('\n');
-  return truncate(result, budget);
+  return truncateWithEllipsis(result, budget);
 }
-
-/**
- * Format a text token — headings, paragraph summaries.
- */
 function formatTextToken(token: LIRTextToken, budget: number): string {
   const parts: string[] = [];
   if (token.structure.headings.length > 0) {
     parts.push(token.structure.headings.map(h => `${'#'.repeat(h.level)} ${h.text}`).join('\n'));
   }
   parts.push(`words: ${token.metrics.wordCount}`);
-
   const result = parts.join('\n');
-  return truncate(result, budget);
+  return truncateWithEllipsis(result, budget);
 }
-
-/**
- * Format seed metadata for CLI display (rich, no budget).
- */
 export function formatSeedForDisplay(seed: Seed): string {
-  if (!seed.lir) {
-    return seed.content;
-  }
-
+  if (!seed.lir) { return seed.content; }
   const lines: string[] = [];
-
   switch (seed.lir.type) {
     case 'code': {
       const t = seed.lir as LIRCodeToken;
@@ -141,17 +99,9 @@ export function formatSeedForDisplay(seed: Seed): string {
       break;
     }
   }
-
   lines.push('');
   lines.push('(raw content below)');
   lines.push('---');
   lines.push(seed.content);
-
   return lines.join('\n');
-}
-
-/** Truncate string to budget, adding ellipsis if needed. */
-function truncate(text: string, budget: number): string {
-  if (text.length <= budget) return text;
-  return text.slice(0, budget - 3) + '...';
 }

@@ -21,7 +21,7 @@ const gen = (out: string, domain: string) => ['generate', '-o', out, '--domain',
 
 describe('config: each medium brief carries its own prompt hint (the live source of what model-routing used to hold)', () => {
   const hints: Array<[string, string]> = [
-    ['html', 'semantic HTML, CSS, and accessible interaction states'],
+    ['html', 'Keep semantic HTML and accessible interaction states'],
     ['strudel', 'Strudel-native patterns'],
     ['ascii', 'strong silhouette and careful spacing'],
     ['three', 'animation loop and resize handling'],
@@ -77,7 +77,7 @@ describe('chat reflect: distills saved sessions through the studio seat', () => 
       expect(bare.out).toMatch(/retired/i);
       expect(chatFake.calls).toHaveLength(0);
       const a = await runSinterAsync(['chat', 'reflect'], env, proj);
-      expect(a.status).toBe(0);
+      expect(a.status, a.out).toBe(0);
       expect(a.out).toMatch(/reflected 1 session/);
       expect(chatFake.generated.map(c => c.user).join('')).toContain('ORGAN_CHAT_TURN');
       const calls = chatFake.calls.length;

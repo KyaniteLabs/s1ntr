@@ -1,15 +1,6 @@
-/**
- * Reverse mode, exact-duration fit (#711). Measures a rendered buffer against the brief:
- * length (+/-50 ms), a final transient in the last 250 ms, envelope-vs-arc correlation
- * (r >= 0.6), and ending quality (decay and spectral richness of the last hit against the
- * body, or a real fade for a "phrase out" ending). On failure the caller revises exactly once
- * with a critique that quotes the measured numbers.
- */
 import { arcEnergyAt, round, type Arc, type ArcEnding } from './Arc.js';
 import { fft } from './AudioFeatures.js';
-
 export type EndingKind = ArcEnding;
-
 export const FIT_LENGTH_TOLERANCE_SEC = 0.05;
 export const FIT_END_WINDOW_SEC = 0.25;
 export const FIT_MIN_CORRELATION = 0.6;
@@ -19,17 +10,13 @@ const MIN_ENDING_BANDS = 3;
 const TRANSIENT_RISE = 2.5;
 const FRAME_SEC = 0.005;
 const FFT_SIZE = 4096;
-
 export interface RenderedAudio { readonly samples: Float32Array; readonly sampleRate: number }
-
 const peakOf = (s: Float32Array, from = 0, to = s.length) => {
   let p = 0;
   for (let i = Math.max(0, from); i < Math.min(s.length, to); i++) { const a = Math.abs(s[i]); if (a > p) p = a; }
   return p;
 };
 const toDb = (ratio: number) => 20 * Math.log10(Math.max(ratio, 1e-9));
-
-/** Pearson correlation, or null when either series has no variance. */
 export function pearson(a: readonly number[], b: readonly number[]): number | null {
   const n = Math.min(a.length, b.length);
   if (n < 2) return null;
@@ -40,8 +27,6 @@ export function pearson(a: readonly number[], b: readonly number[]): number | nu
   if (saa < 1e-12 || sbb < 1e-12) return null;
   return sab / Math.sqrt(saa * sbb);
 }
-
-/** End of the last audible sound: the last sample above `thresholdDb` relative to the peak. */
 export function measureLength(samples: Float32Array, sampleRate: number, thresholdDb = -40): number {
   const peak = peakOf(samples);
   if (peak === 0) return 0;
@@ -49,17 +34,12 @@ export function measureLength(samples: Float32Array, sampleRate: number, thresho
   for (let i = samples.length - 1; i >= 0; i--) if (Math.abs(samples[i]) > thr) return (i + 1) / sampleRate;
   return 0;
 }
-
-/** Per-frame peak levels of [fromSec, toSec). */
 function framePeaks(samples: Float32Array, sr: number, fromSec: number, toSec: number): number[] {
   const step = Math.max(1, Math.round(FRAME_SEC * sr));
   const out: number[] = [];
-  for (let i = Math.max(0, Math.round(fromSec * sr)); i < Math.min(samples.length, Math.round(toSec * sr)); i += step) {
-    out.push(peakOf(samples, i, i + step));
-  }
+  for (let i = Math.max(0, Math.round(fromSec * sr)); i < Math.min(samples.length, Math.round(toSec * sr)); i += step) { out.push(peakOf(samples, i, i + step)); }
   return out;
 }
-
 export function finalTransient(samples: Float32Array, sr: number, durationSec: number)
   : { present: boolean; riseRatio: number } {
   const global = peakOf(samples);
@@ -73,8 +53,6 @@ export function finalTransient(samples: Float32Array, sr: number, durationSec: n
   }
   return { present: best >= TRANSIENT_RISE, riseRatio: round(best, 2) };
 }
-
-/** RMS per 0.5 s bin against the arc energy at the bin centre. Null when either is flat. */
 export function correlateWithArc(samples: Float32Array, sr: number, arc: Arc, durationSec: number): number | null {
   const bin = 0.5;
   const env: number[] = [];
@@ -89,8 +67,6 @@ export function correlateWithArc(samples: Float32Array, sr: number, arc: Arc, du
   }
   return pearson(env, target);
 }
-
-/** Count of octave bands (from 62.5 Hz) holding energy within 40 dB of the strongest band. */
 function activeBands(samples: Float32Array, sr: number, start: number, end: number): number {
   const re = new Float64Array(FFT_SIZE);
   const im = new Float64Array(FFT_SIZE);
@@ -108,17 +84,14 @@ function activeBands(samples: Float32Array, sr: number, start: number, end: numb
   const max = Math.max(...bands, 0);
   return max === 0 ? 0 : bands.filter((e) => e >= max * 1e-4).length;
 }
-
 export interface EndingReport {
   readonly kind: EndingKind;
   readonly ok: boolean;
-  /** Hit: peak to end of the last 250 ms. Phrase-out: previous second to the last 40 ms. */
   readonly decayDb: number;
   readonly bands: number;
   readonly bodyBands: number;
   readonly problems: readonly string[];
 }
-
 export function endingQuality(samples: Float32Array, sr: number, durationSec: number, kind: EndingKind): EndingReport {
   const problems: string[] = [];
   if (kind === 'phrase-out') {
@@ -151,13 +124,7 @@ export function endingQuality(samples: Float32Array, sr: number, durationSec: nu
   if (bands < need) problems.push(`the last hit is spectrally thin: ${bands} octave bands active, the body has ${bodyBands}, need ${need}`);
   return { kind, ok: problems.length === 0, decayDb, bands, bodyBands, problems };
 }
-
-export interface FitOptions {
-  readonly arc: Arc | null;
-  readonly durationSec: number;
-  readonly ending: EndingKind;
-}
-
+export interface FitOptions { readonly arc: Arc | null; readonly durationSec: number; readonly ending: EndingKind; }
 export interface FitMeasure {
   readonly lengthSec: number;
   readonly lengthErrorSec: number;
@@ -168,7 +135,6 @@ export interface FitMeasure {
   readonly pass: boolean;
   readonly failures: readonly string[];
 }
-
 export function assessFit(samples: Float32Array, sampleRate: number, opts: FitOptions): FitMeasure {
   const { durationSec, ending: kind, arc } = opts;
   const lengthSec = round(measureLength(samples, sampleRate, kind === 'hit' ? -40 : -30), 3);
@@ -189,11 +155,8 @@ export function assessFit(samples: Float32Array, sampleRate: number, opts: FitOp
     failures.push(`envelope correlation r = ${correlation} is below ${FIT_MIN_CORRELATION}`);
   }
   failures.push(...ending.problems);
-  return { lengthSec, lengthErrorSec, lengthOk, finalTransient: transient, correlation, ending,
-    pass: failures.length === 0, failures };
+  return { lengthSec, lengthErrorSec, lengthOk, finalTransient: transient, correlation, ending, pass: failures.length === 0, failures };
 }
-
-/** The revision brief: every failure, with the numbers that were measured. */
 export function buildFitCritique(m: FitMeasure, durationSec: number): string {
   const lines = [
     'Your previous attempt was rendered and measured. It missed the brief:',
@@ -207,7 +170,6 @@ export function buildFitCritique(m: FitMeasure, durationSec: number): string {
     + ' ending (several octave bands, not a single bleep).');
   return lines.join('\n');
 }
-
 export interface FitRecord {
   readonly schema: 'sinter-reverse-fit-v1';
   readonly targetSec: number;
@@ -217,15 +179,7 @@ export interface FitRecord {
   readonly critique?: string;
   readonly passed: boolean;
 }
-
-/**
- * Render, measure, and if it misses, ask for exactly one revision (never more) and measure again.
- * `revise` receives the critique and must make `render` return the revised piece.
- */
-export async function fitWithOneRevision(input: FitOptions & {
-  render: () => Promise<RenderedAudio>;
-  revise: (critique: string) => Promise<void>;
-}): Promise<FitRecord> {
+export async function fitWithOneRevision(input: FitOptions & { render: () => Promise<RenderedAudio>; revise: (critique: string) => Promise<void>; }): Promise<FitRecord> {
   const { render, revise, ...opts } = input;
   const measure = async () => { const r = await render(); return assessFit(r.samples, r.sampleRate, opts); };
   const first = await measure();

@@ -1,14 +1,4 @@
-/**
- * p5.js prompt templates for PromptLibrary.
- *
- * Registers p5-specific prompts at module load time.
- */
-
 import { PromptLibrary } from './PromptLibrary.js';
-
-/**
- * p5.generate - Generate p5.js sketches from descriptions.
- */
 PromptLibrary.register({
   id: 'p5.generate',
   version: '2.2.0',
@@ -44,15 +34,8 @@ QUALITY BAR:
   tags: ['generator', 'p5', 'code-only', 'no-markdown'],
   created: '2026-03-20',
   updated: '2026-04-11',
-  metadata: {
-    description: 'Generate p5.js sketches from natural language descriptions',
-    supportsContext: true,
-  },
+  metadata: { description: 'Generate p5.js sketches from natural language descriptions', supportsContext: true, },
 });
-
-/**
- * p5.improve - Improve existing p5.js sketches.
- */
 PromptLibrary.register({
   id: 'p5.improve',
   version: '2.2.0',
@@ -88,7 +71,5 @@ IMPROVEMENT PRIORITIES:
   tags: ['generator', 'p5', 'code-only', 'no-markdown', 'improve'],
   created: '2026-03-20',
   updated: '2026-04-11',
-  metadata: {
-    description: 'Improve existing p5.js sketch code',
-  },
+  metadata: { description: 'Improve existing p5.js sketch code', },
 });

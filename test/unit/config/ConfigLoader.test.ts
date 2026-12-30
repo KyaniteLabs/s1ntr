@@ -1,5 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { loadConfig, saveConfig, updateConfig, getEffectiveConfig, loadProjectConfig } from '../../../src/config/ConfigLoader.js';
+import { FatalRoleConfigError } from '../../../src/config/RoleConfig.js';
+import { PROVIDER_ALIASES, PROVIDER_IDS } from '../../../src/config/ProviderRuntime.js';
 import { Logger } from '../../../src/utils/Logger.js';
 
 // ---------------------------------------------------------------------------
@@ -55,7 +57,8 @@ vi.mock('../../../src/utils/Logger.js', () => ({
   },
 }));
 
-vi.mock('../../../src/config/RoleConfig.js', () => ({
+vi.mock('../../../src/config/RoleConfig.js', async (importOriginal) => ({
+  ...await importOriginal<typeof import('../../../src/config/RoleConfig.js')>(),
   loadRoleConfig: vi.fn().mockResolvedValue({}),
 }));
 
@@ -580,6 +583,17 @@ describe('getEffectiveConfig', () => {
     expect(config.apiKey).toBeUndefined();
   });
 
+  it('keeps a provider the user defined under providers as the lmstudio route', async () => {
+    process.env.LIMINAL_LLM_PROVIDER = 'my-endpoint';
+    mockReadFile.mockResolvedValue(JSON.stringify({
+      defaultProvider: 'my-endpoint', providers: { 'my-endpoint': { baseUrl: 'http://file-url', model: 'file-model' } },
+    }));
+
+    const config = await getEffectiveConfig();
+    expect(config.provider).toBe('lmstudio');
+    expect(config.baseUrl).toBe('http://file-url');
+  });
+
   it('maps legacy provider name inception to lmstudio', async () => {
     process.env.LIMINAL_LLM_PROVIDER = 'inception';
     mockReadFile.mockResolvedValue('{}');
@@ -801,10 +815,32 @@ describe('getEffectiveConfig provider mappings', () => {
     }
   });
 
-  it('maps unknown provider names to lmstudio default', async () => {
+  it('fails loudly on an unknown provider name, listing the valid ids', async () => {
     process.env.LIMINAL_LLM_PROVIDER = 'unknown-provider';
+    mockReadFile.mockResolvedValue('{}');
+
+    const error = await getEffectiveConfig().catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(FatalRoleConfigError);
+    expect((error as Error).message).toContain('PROVIDER_UNKNOWN');
+    expect((error as Error).message).toContain('"unknown-provider"');
+    expect((error as Error).message).toContain('or define it under providers');
+    for (const id of [...PROVIDER_IDS, 'hybrid']) {
+      expect((error as Error).message).toContain(id);
+    }
+  });
+
+  it.each([
+    ...Object.entries(PROVIDER_ALIASES),
+    ['inception', 'lmstudio'],
+    ['google', 'lmstudio'],
+    ['GLM', 'glm'],
+    ['hybrid', 'hybrid'],
+  ])('resolves provider alias %s to %s', async (alias, expected) => {
+    process.env.LIMINAL_LLM_PROVIDER = alias;
+    mockReadFile.mockResolvedValue('{}');
+
     const config = await getEffectiveConfig();
-    expect(config.provider).toBe('lmstudio');
+    expect(config.provider).toBe(expected);
   });
 
   it.each(['glm', 'openrouter', 'moonshot', 'kimi', 'custom'] as const)(

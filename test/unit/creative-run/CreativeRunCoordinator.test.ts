@@ -5,6 +5,7 @@ import { createHash, generateKeyPairSync } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { CompositionOrchestrator } from '../../../src/composition/CompositionOrchestrator.js';
+import { CompositeRenderTimeoutError } from '../../../src/composition/CompositeRenderGate.js';
 import {
   CreativeRunCoordinator,
   FileCreativeRunPersistence,
@@ -20,7 +21,7 @@ import { NonceLedger, issueExecutorAttestation } from '../../../src/identity/exe
 import { buildRegistry, CLIPROXY_SURFACE, SOL_IDENTITY, SOL_SEAT, SOL_SUBSCRIPTION_FUNDING } from '../identity/helpers.js';
 import { ok } from 'neverthrow';
 
-afterEach(() => { vi.unstubAllEnvs(); });
+afterEach(() => { vi.unstubAllEnvs(); vi.restoreAllMocks(); });
 
 const request: CreativeRunRequest = {
   entryPoint: 'cli-compose',
@@ -360,6 +361,32 @@ describe('CreativeRunCoordinator', () => {
     expect(cli.failureProjection).toEqual(failureProjection);
     expect(studio.failureProjection).toEqual(cli.failureProjection);
     compose.mockRestore();
+  });
+
+  it('fails the CLI and Studio runs when the render gate times out after the layers exist', async () => {
+    const compose = vi.spyOn(CompositionOrchestrator, 'compose').mockRejectedValue(
+      new CompositeRenderTimeoutError(30_000, 'layer 0 (html)'),
+    );
+    const persistence = new MemoryCreativeRunPersistence();
+    const coordinator = new CreativeRunCoordinator({ persistence });
+    const spec = { layers: [{ domain: 'html' as const, prompt: 'fixture', code: '<div></div>' }] };
+    for (const [requestKey, entryPoint] of [['timeout-cli', 'cli-compose'], ['timeout-studio', 'studio-layers']] as const) {
+      await expect(coordinator.compose(spec, { requestKey, entryPoint })).rejects.toThrow(/COMPOSITE_RENDER_TIMEOUT/);
+      expect(persistence.readSync(requestKey)?.status).toBe('failed');
+    }
+    compose.mockRestore();
+  });
+
+  it('fails a prompt compose when the render gate times out after planning', async () => {
+    vi.spyOn(CompositionOrchestrator, 'decomposePrompt').mockResolvedValue({
+      title: 't', background: '#000', layers: [{ domain: 'html', prompt: 'p' }],
+    });
+    vi.spyOn(CompositionOrchestrator, 'compose').mockRejectedValue(new CompositeRenderTimeoutError(1_000, 'layer 0 (html)'));
+    const persistence = new MemoryCreativeRunPersistence();
+    const coordinator = new CreativeRunCoordinator({ persistence });
+    await expect(coordinator.composeFromPrompt('a slow study', undefined, { requestKey: 'prompt-timeout', entryPoint: 'cli-compose' }))
+      .rejects.toThrow(/COMPOSITE_RENDER_TIMEOUT/);
+    expect(persistence.readSync('prompt-timeout')?.status).toBe('failed');
   });
 
   it('keeps the CreativeRun, composition, wrapper, and audio evidence thesis identities equal', async () => {

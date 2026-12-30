@@ -193,6 +193,14 @@ describe('DreamQueue state machine — model test', () => {
   const MAX_QUEUE = 6;
 
   function reopen(w: World): void {
+    // Model a process crash + restart by clearing live owner PIDs on running tasks before reopening.
+    if (fs.existsSync(w.file)) {
+      const saved = JSON.parse(fs.readFileSync(w.file, 'utf-8')) as { version: number; tasks: Array<Record<string, unknown>> };
+      for (const task of saved.tasks) {
+        if (task.status === 'running') task.ownerPid = 2147483000;
+      }
+      fs.writeFileSync(w.file, JSON.stringify(saved, null, 2), 'utf-8');
+    }
     w.queue = new DreamQueue({ persistPath: w.file, maxConcurrent: w.maxConcurrent, maxQueueSize: MAX_QUEUE });
     for (const [id, status] of w.model) if (status === 'running') w.model.set(id, 'queued');
   }

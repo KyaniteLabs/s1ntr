@@ -1,6 +1,5 @@
 #!/usr/bin/env node
 import { buildManifest, validateManifest } from '../mece/manifest.mjs';
-
 const manifest = buildManifest();
 const v = validateManifest(manifest);
 if (!v.ok) {

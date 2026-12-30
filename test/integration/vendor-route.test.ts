@@ -11,13 +11,30 @@ import os from 'node:os';
 import path from 'node:path';
 import { TuiBridgeServer } from '../../src/tui-bridge/TuiBridgeServer.js';
 import { TuiBridgeService } from '../../src/tui-bridge/TuiBridgeService.js';
-import { VENDOR_ASSETS, vendorRoot } from '../../src/utils/vendorAssets.js';
+import { VENDOR_ASSETS, VENDOR_SOURCE_OFFERS, vendorRoot } from '../../src/utils/vendorAssets.js';
 
 const realFetch: typeof fetch =
   (globalThis as { __liminalNativeFetch?: typeof fetch }).__liminalNativeFetch ?? globalThis.fetch.bind(globalThis);
 
 const HYDRA = VENDOR_ASSETS.hydra;
 const BLOCKED = ['/vendor/hydra-synth/1.3.10/missing.js', '/vendor/../package.json', '/vendor/%2e%2e/package.json'];
+
+const HYDRA_OFFER = VENDOR_SOURCE_OFFERS[HYDRA];
+
+async function expectedBytes(urlPath: string): Promise<Buffer> {
+  return readFile(`${vendorRoot()}${urlPath.slice('/vendor/'.length)}`);
+}
+
+async function expectSourceOffer(base: string): Promise<void> {
+  const archive = await realFetch(`${base}${HYDRA_OFFER.archive}`);
+  expect(archive.status).toBe(200);
+  expect(archive.headers.get('content-type')).toBe('application/gzip');
+  expect(Buffer.from(await archive.arrayBuffer()).equals(await expectedBytes(HYDRA_OFFER.archive))).toBe(true);
+  const directions = await realFetch(`${base}${HYDRA_OFFER.directions}`);
+  expect(directions.status).toBe(200);
+  expect(await directions.text()).toContain(HYDRA_OFFER.commit);
+  expect((await realFetch(`${base}/vendor/source/SOURCES.json`)).status).toBe(404);
+}
 
 async function expectedHydra(): Promise<string> {
   return readFile(`${vendorRoot()}${HYDRA.slice('/vendor/'.length)}`, 'utf8');
@@ -42,6 +59,10 @@ describe('/vendor route on sinter serve', () => {
     expect(res.status).toBe(200);
     expect(res.headers.get('content-type')).toBe('text/javascript; charset=utf-8');
     expect(await res.text()).toBe(await expectedHydra());
+  });
+
+  it('serves the hydra source archive and directions named in the source offer', async () => {
+    await expectSourceOffer(base);
   });
 
   it.each(BLOCKED)('refuses %s with 404', async (p) => {
@@ -80,6 +101,10 @@ describe('/vendor route on Studio', () => {
     expect(res.status).toBe(200);
     expect(res.headers.get('content-type')).toBe('text/javascript; charset=utf-8');
     expect(await res.text()).toBe(await expectedHydra());
+  });
+
+  it('serves the hydra source archive and directions without a token', async () => {
+    await expectSourceOffer(base);
   });
 
   it.each(BLOCKED)('refuses %s with 404', async (p) => {

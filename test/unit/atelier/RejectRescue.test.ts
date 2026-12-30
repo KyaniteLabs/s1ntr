@@ -8,6 +8,8 @@ import {
   detectRescueDomain,
   writeRescueArtifacts,
 } from '../../../src/atelier/RejectRescue.js';
+import { Logger } from '../../../src/utils/Logger.js';
+import { vi } from 'vitest';
 
 const VALID_P5 = `
 function setup() {
@@ -138,6 +140,24 @@ describe('RejectRescue', () => {
 
       expect(report.counts['llm-salvage']).toBe(0);
       expect(report.counts['genuinely-dead']).toBe(1);
+    });
+
+    it('warns with the cause when the LLM repair call throws', async () => {
+      writeFileSync(join(poolDir, 'r0.js'), TRUNCATED_TONE);
+      const warn = vi.spyOn(Logger, 'warn').mockImplementation(() => undefined);
+
+      const report = await rescuePool(poolDir, {
+        noLlm: false,
+        buildRepairClient: () => ({
+          generate: async () => { throw new Error('401 Unauthorized: invalid api key'); },
+        }),
+      });
+
+      expect(report.counts['llm-salvage']).toBe(0);
+      expect(report.counts['genuinely-dead']).toBe(1);
+      expect(warn.mock.calls.some(([scope, ...parts]) => scope === 'RejectRescue'
+        && parts.join(' ').includes('Error: 401 Unauthorized: invalid api key'))).toBe(true);
+      warn.mockRestore();
     });
 
     it('collects recurring repair patterns as candidate lessons', async () => {

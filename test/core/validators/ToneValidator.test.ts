@@ -137,8 +137,9 @@ const pattern = new Tone.DrivingPattern();
       expect(result.errors).toContain("Tone.js: Invalid API - did you mean 'Tone.Pattern or Tone.Loop'?");
     });
 
-    it('should validate code with Transport reference', () => {
+    it('should validate code with Transport reference and connected output', () => {
       const code = `
+const synth = new Tone.Synth().toDestination();
 Tone.Transport.start();
       `;
 

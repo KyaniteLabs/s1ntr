@@ -35,9 +35,11 @@ describe('DatamoshGenerator', () => {
 });
 
 describe('datamoshConfidence', () => {
-  it('routes only on an explicit target domain, never on the word alone', () => {
+  it('routes explicit target domains and natural datamosh prompts', () => {
     expect(datamoshConfidence('Target creative domain: datamosh. melt it')).toBe(0.99);
-    expect(datamoshConfidence('a datamosh of waves')).toBe(0);
+    expect(datamoshConfidence('a datamosh of waves')).toBe(0.95);
+    expect(datamoshConfidence('codec glitch with p-frame smear')).toBe(0.95);
+    expect(datamoshConfidence('draw a calm circle')).toBe(0);
     expect(datamoshConfidence('')).toBe(0);
   });
 });

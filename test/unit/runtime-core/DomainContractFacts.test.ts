@@ -21,6 +21,7 @@ describe('domain prompt contracts carry the API facts the model got wrong', () =
     ['dataviz', /d3 has no d3\.random\(\)/],
     ['glsl', /GLSL ES 1\.0.*loop bounds must be constants/s],
     ['shader', /GLSL ES 1\.0.*loop bounds must be constants/s],
+    ['cinema', /SinterCinema\.create.*stage\.act.*stage\.score/s],
   ])('%s', async (domain, fact) => {
     expect(await systemPromptFor(domain)).toMatch(fact);
   });

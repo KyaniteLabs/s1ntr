@@ -53,6 +53,19 @@ Line 3
     expect(result.errors.some((e) => e.includes('uniform line lengths'))).toBe(true);
   });
 
+  it('passes a stepped-indent concrete shape even when line lengths repeat', () => {
+    const code = [
+      'waterfalls cascade softly',
+      '    waterfalls cascade softly',
+      '        waterfalls cascade softly',
+      '    waterfalls cascade softly',
+      'waterfalls cascade softly',
+    ].join('\n');
+    const result = TextGenValidator.validate(code);
+    expect(result.valid).toBe(true);
+    expect(result.errors).toEqual([]);
+  });
+
   it('passes a concrete-poetry receipt with varied line lengths', () => {
     const code = [
       'T',

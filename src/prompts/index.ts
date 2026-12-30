@@ -1,7 +1,5 @@
 export { PromptLibrary } from './PromptLibrary.js';
 export type { PromptTemplate, LibraryStats, TemplateValidation } from './PromptLibrary.js';
-
-// Side-effect imports to register all prompts
 import './collaboration.js';
 import './collab-internal.js';
 import './personas.js';
@@ -14,8 +12,6 @@ import './swarm.js';
 import './compost.js';
 import './audio.js';
 import './aesthetic.js';
-
-// Specialized prompt modules (Phase 4)
 export { EVALUATION_SYSTEM_PROMPT, EVALUATION_TEMPERATURE, buildEvaluationPrompt } from './specialized/evaluation.js';
 export type { EvaluationCriteria } from './specialized/evaluation.js';
 export { CHAT_SYSTEM_PROMPT, CHAT_TEMPERATURE, buildChatPrompt } from './specialized/chat.js';

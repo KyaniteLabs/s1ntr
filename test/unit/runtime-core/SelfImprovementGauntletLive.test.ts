@@ -66,6 +66,7 @@ describe('runLiveSelfImprovementGauntlet', () => {
       stepCount: 4,
       mutatedFiles: new Set(['src/runtime-core/RepoIndexLite.ts']),
       successfulMutatedFiles: new Set(['src/runtime-core/RepoIndexLite.ts']),
+      lastVerification: { passed: true, type: 'build', timestamp: '2026-12-22T00:00:00Z' },
     });
 
     const result = await runLiveSelfImprovementGauntlet({
@@ -183,6 +184,7 @@ describe('runLiveSelfImprovementGauntlet', () => {
       stepCount: 5,
       mutatedFiles: new Set(['src/runtime-core/SelfImprovementRuntime.ts']),
       successfulMutatedFiles: new Set(['src/runtime-core/SelfImprovementRuntime.ts']),
+      lastVerification: { passed: true, type: 'build', timestamp: '2026-12-22T00:00:00Z' },
     });
 
     const result = await runLiveSelfImprovementGauntlet({

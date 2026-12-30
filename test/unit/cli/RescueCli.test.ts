@@ -87,6 +87,7 @@ describe('runRescueCommand', () => {
       roles: { harness: { baseUrl: 'https://llm.example.invalid/v1', model: 'test-model', apiKey: 'k' } },
     }));
     const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
       json: async () => ({ choices: [{ message: { content: GOOD_P5 } }] }),
     });
     vi.stubGlobal('fetch', fetchMock);

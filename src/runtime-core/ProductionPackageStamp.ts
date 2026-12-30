@@ -1,38 +1,19 @@
 import { createHash } from 'node:crypto';
 import { readFileSync, readdirSync } from 'node:fs';
 import path from 'node:path';
-
-/**
- * An npm install has no TypeScript sources and no git checkout, so the two
- * runtime proofs a checkout gives (entrypoint authority census, source refs)
- * are recorded at pack time from the real tree and read back here. A missing
- * stamp is absent authority: callers fail closed, never invent a value.
- */
 export const PRODUCTION_AUTHORITY_STAMP = 'dist/production-authority.json';
-
-/** Every entrypoint that runs the authority census at runtime. */
-export const PRODUCTION_AUTHORITY_ENTRYPOINTS = Object.freeze([
-  'src/cli/LiminalAuthoritativeCreate.ts',
-  'src/cli/LiminalProductionCompose.ts',
-  'src/cli/LiminalProductionGenerate.ts',
-  'src/runtime-core/LiminalProductCommandPort.ts',
-]);
-
+export const PRODUCTION_AUTHORITY_ENTRYPOINTS = Object.freeze(['src/cli/LiminalAuthoritativeCreate.ts', 'src/cli/LiminalProductionCompose.ts', 'src/cli/LiminalProductionGenerate.ts', 'src/runtime-core/LiminalProductCommandPort.ts',]);
 export interface ProductionAuthorityStamp {
   readonly schema: 'sinter.production-authority-stamp';
   readonly schemaVersion: 1;
   readonly packageVersion: string;
   readonly sourceHeadSha: string;
   readonly canonicalMainSha: string;
-  /** sha256 over every shipped dist script, so a stale stamp never vouches for rebuilt code. */
   readonly distSha256: string;
   readonly entrypoints: Readonly<Record<string, readonly string[]>>;
 }
-
 const SHA = /^[0-9a-f]{40}$/;
 const SCRIPT = /\.[cm]?js$/;
-
-/** Digest of the dist scripts as shipped: sorted relative paths bound to their content hashes. */
 export function productionDistDigest(root: string): string {
   const dist = path.join(root, 'dist');
   const files: string[] = [];
@@ -50,18 +31,12 @@ export function productionDistDigest(root: string): string {
   }
   return digest.digest('hex');
 }
-
 function packageVersion(root: string): string {
-  const version = (JSON.parse(readFileSync(path.join(root, 'package.json'), 'utf8')) as
-    { version?: unknown }).version;
+  const version = (JSON.parse(readFileSync(path.join(root, 'package.json'), 'utf8')) as { version?: unknown }).version;
   if (typeof version !== 'string' || !version) throw new Error('PRODUCTION_AUTHORITY_STAMP_INVALID:version');
   return version;
 }
-
-export function buildProductionAuthorityStamp(root: string, input: {
-  sourceHeadSha: string; canonicalMainSha: string;
-  entrypoints: Readonly<Record<string, readonly string[]>>;
-}): ProductionAuthorityStamp {
+export function buildProductionAuthorityStamp(root: string, input: { sourceHeadSha: string; canonicalMainSha: string; entrypoints: Readonly<Record<string, readonly string[]>>; }): ProductionAuthorityStamp {
   const stamp: ProductionAuthorityStamp = {
     schema: 'sinter.production-authority-stamp', schemaVersion: 1,
     packageVersion: packageVersion(root),
@@ -72,7 +47,6 @@ export function buildProductionAuthorityStamp(root: string, input: {
   validate(stamp, stamp.packageVersion);
   return stamp;
 }
-
 function validate(value: unknown, version: string): asserts value is ProductionAuthorityStamp {
   const stamp = value as Partial<ProductionAuthorityStamp> | null;
   const fail = (why: string): never => { throw new Error(`PRODUCTION_AUTHORITY_STAMP_INVALID:${why}`); };
@@ -90,8 +64,6 @@ function validate(value: unknown, version: string): asserts value is ProductionA
     }
   }
 }
-
-/** Read the pack-time stamp; null only when the file is absent. */
 export function readProductionAuthorityStamp(root: string): ProductionAuthorityStamp | null {
   let text: string;
   try {
@@ -103,8 +75,6 @@ export function readProductionAuthorityStamp(root: string): ProductionAuthorityS
   let parsed: unknown;
   try { parsed = JSON.parse(text); } catch { throw new Error('PRODUCTION_AUTHORITY_STAMP_INVALID:json'); }
   validate(parsed, packageVersion(root));
-  if (parsed.distSha256 !== productionDistDigest(root)) {
-    throw new Error('PRODUCTION_AUTHORITY_STAMP_INVALID:dist');
-  }
+  if (parsed.distSha256 !== productionDistDigest(root)) { throw new Error('PRODUCTION_AUTHORITY_STAMP_INVALID:dist'); }
   return Object.freeze(parsed);
 }

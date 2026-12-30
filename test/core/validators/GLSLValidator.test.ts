@@ -113,7 +113,8 @@ describe('GLSLValidator', () => {
       `;
 
       const result = GLSLValidator.validate(code);
-      expect(result.errors).toContain('GLSL shader should use noise functions or multiple colors for complexity');
+      expect(result.warnings).toContain('GLSL shader should use noise functions or multiple colors for complexity');
+      expect(result.errors).not.toContain('GLSL shader should use noise functions or multiple colors for complexity');
     });
 
     it('should accept shader with noise function', () => {

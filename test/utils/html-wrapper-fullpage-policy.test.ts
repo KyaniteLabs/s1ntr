@@ -4,6 +4,7 @@
  */
 import { describe, it, expect } from 'vitest';
 import { HTMLWrapper } from '../../src/utils/htmlWrapper.js';
+import { SINTER_SHELL_MARKER } from '../../src/core/wrappers/GenericWrapper.js';
 import { Domain } from '../../src/types/domains.js';
 
 const PAGE = '<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>t</title></head>'
@@ -56,7 +57,7 @@ describe('full-page network policy', () => {
 
   it('creates a head when the page has none', () => {
     const html = HTMLWrapper.wrap('<!DOCTYPE html><html><body><p>hi</p></body></html>', { domain: 'html' });
-    expect(html).toMatch(/^<!DOCTYPE html><html><head><meta http-equiv="X-Content-Type-Options"/);
+    expect(html).toMatch(/^<!DOCTYPE html><html><head><meta name="referrer"/);
     expect(policies(html)).toHaveLength(1);
   });
 
@@ -72,9 +73,14 @@ describe('full-page network policy', () => {
     expect(HTMLWrapper.wrap(cdn, { domain: 'p5' })).toContain('<script src="https://unknown.invalid/x.js"></script>');
   });
 
-  it('leaves a page that already carries Sinter\'s shell to that shell', () => {
-    const shelled = '<!DOCTYPE html><html><head><title>t</title></head><body data-tone-preview-shell="1"></body></html>';
+  it('leaves a page that already carries Sinter\'s signed shell to that shell', () => {
+    const shelled = `<!DOCTYPE html><html><head><title>t</title></head><body ${SINTER_SHELL_MARKER}></body></html>`;
     expect(policies(HTMLWrapper.wrap(shelled, { domain: 'html' }))).toHaveLength(0);
+  });
+
+  it('does not let a forged public preview-shell attribute skip full-page policy', () => {
+    const forged = '<!DOCTYPE html><html><head><title>t</title></head><body data-tone-preview-shell="1"></body></html>';
+    expect(policies(HTMLWrapper.wrap(forged, { domain: 'html' }))).toHaveLength(1);
   });
 });
 

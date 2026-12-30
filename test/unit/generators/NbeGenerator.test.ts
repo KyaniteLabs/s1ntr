@@ -1,9 +1,11 @@
 import { describe, it, expect } from 'vitest';
 import {
   NbeGenerator,
+  validateNbeFieldLaw,
   type NbeGeneratorParams,
   type NbeWeightSet,
 } from '../../../src/generators/nbe/NbeGenerator.js';
+import { glazeChemistryToNbeField } from '../../../src/generators/nbe/NbeSettings.js';
 import { nbeConfidence } from '../../../src/generators/registerGenerators.js';
 
 /**
@@ -66,17 +68,34 @@ describe('NbeGenerator', () => {
 
     it('accepts each named weight preset', () => {
       const gen = new NbeGenerator();
-      const ids = ['aurora', 'magma', 'abyss'] as const;
+      const ids = ['aurora', 'magma', 'abyss', 'parchment', 'glacier', 'cobalt', 'vermilion', 'moss'] as const;
       for (const preset of ids) {
         const { code } = gen.generate('x', { weights: preset });
         expect(extractJson(code, 'PALETTE').id).toBe(preset);
       }
     });
 
-    it('defaults to the aurora preset when weights are omitted', () => {
+    it('selects mood-matched presets from prompt keywords when weights are omitted', () => {
+      const gen = new NbeGenerator();
+      expect(extractJson(gen.generate('molten volcanic lava embers').code, 'PALETTE').id).toBe('magma');
+      expect(extractJson(gen.generate('ink calligraphy on warm parchment paper').code, 'PALETTE').id).toBe('parchment');
+      expect(extractJson(gen.generate('arctic glacier frost currents').code, 'PALETTE').id).toBe('glacier');
+      expect(extractJson(gen.generate('deep cobalt ocean tide').code, 'PALETTE').id).toBe('cobalt');
+    });
+
+    it('builds the palette LUT using OKLab interpolation', () => {
+      const gen = new NbeGenerator();
+      const { code } = gen.generate('parchment calligraphy');
+      expect(code).toContain('function rgbToOklab');
+      expect(code).toContain('function oklabToRgb');
+      expect(code).toContain('background: rgb(244, 238, 224);');
+    });
+
+    it('hashes unmatched prompts across mineral/ink presets instead of defaulting to aurora', () => {
       const gen = new NbeGenerator();
       const { code } = gen.generate('x');
-      expect(extractJson(code, 'PALETTE').id).toBe('aurora');
+      expect(extractJson(code, 'PALETTE').id).toBe('vermilion');
+      expect(gen.generate('x').code).toBe(code);
       expect(code).toContain('var CONVERGENCE_STEPS = 600;');
     });
 
@@ -143,6 +162,31 @@ describe('NbeGenerator', () => {
       );
       expect(live).not.toContain('</script><script>');
     });
+  });
+
+  it('validates pure-math fieldLaw expressions and rejects unsafe JS', () => {
+    expect(validateNbeFieldLaw('[Math.sin(ny*6.28+t)*1.2, Math.cos(r*12)*0.9]').valid).toBe(true);
+    expect(validateNbeFieldLaw('[window.location.href, 0]').valid).toBe(false);
+    expect(validateNbeFieldLaw('[eval("1"), 0]').valid).toBe(false);
+    expect(validateNbeFieldLaw('[Math["constructor"], 0]').valid).toBe(false);
+    expect(validateNbeFieldLaw('1 + 2').valid).toBe(false);
+  });
+
+  it('maps OpenGlaze UMF regimes to validated NBE fieldLaw equations', () => {
+    const cases = [
+      { input: { sio2Al2o3: 3.72, cte: 11.59 }, expected: 'crazing-crawl' },
+      { input: { sio2Al2o3: 5.28, cte: 9.26 }, expected: 'stull-crystal-ridge' },
+      { input: { sio2Al2o3: 11.98, cte: 6.15 }, expected: 'spinodal-phase-pool' },
+      { input: { sio2Al2o3: 8.72, cte: 6.9 }, expected: 'beer-lambert-strata' },
+    ] as const;
+    for (const c of cases) {
+      const mapped = glazeChemistryToNbeField(c.input);
+      expect(mapped.regime).toBe(c.expected);
+      expect(validateNbeFieldLaw(mapped.fieldLaw).valid).toBe(true);
+      const rendered = new NbeGenerator().generate('mineral study', { fieldLaw: mapped.fieldLaw });
+      expect(rendered.model).toBe('nbe-neural-field+llm-law');
+      expect(rendered.code).toContain(mapped.fieldLaw);
+    }
   });
 
   describe('domain', () => {

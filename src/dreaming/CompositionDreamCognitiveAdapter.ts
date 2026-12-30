@@ -1,22 +1,14 @@
 import type { PostGenerationCognitiveWriter } from '../tui-bridge/PostGenerationCognitiveWriter.js';
 import type { StudioLineageLedger } from '../tui-bridge/StudioLineage.js';
 import type { CompositionDreamCognitiveSink } from './CompositionDreamRunner.js';
-
 function failureArtifact(reason: string): string {
-  const safe = reason.replace(/[&<>]/g, character => ({
-    '&': '&amp;',
-    '<': '&lt;',
-    '>': '&gt;',
-  })[character]!);
+  const safe = reason.replace(/[&<>]/g, character => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', })[character]!);
   return `<!doctype html><meta charset="utf-8"><pre>Composition dream failed: ${safe}</pre>`;
 }
-
 export class CompositionDreamCognitiveAdapter implements CompositionDreamCognitiveSink {
   constructor(
-    private readonly writer: PostGenerationCognitiveWriter,
-    private readonly lineage: StudioLineageLedger,
+    private readonly writer: PostGenerationCognitiveWriter, private readonly lineage: StudioLineageLedger,
   ) {}
-
   async record(
     input: Parameters<CompositionDreamCognitiveSink['record']>[0],
   ): ReturnType<CompositionDreamCognitiveSink['record']> {
@@ -45,7 +37,6 @@ export class CompositionDreamCognitiveAdapter implements CompositionDreamCogniti
       userText: `Dream mutation of ${input.plan.parentRecipe.id}`,
       domain: 'html',
       code: artifact,
-      // Structural PASS is diagnostic only; canonical transfer admission owns learning.
       finalScore: 0,
       iterations: 1,
       model: 'composition-dream-runner',

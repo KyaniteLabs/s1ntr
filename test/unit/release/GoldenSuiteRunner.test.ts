@@ -3,8 +3,9 @@
  *
  * Mocks EvaluationFabric to test orchestration logic independently.
  */
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { GoldenSuiteRunner } from '../../../src/release/GoldenSuiteRunner.js';
+import { Logger } from '../../../src/utils/Logger.js';
 import type { GoldenSuite } from '../../../src/evaluation/types.js';
 
 // Helper: create a mock fabric that returns a fixed score
@@ -173,9 +174,13 @@ describe('GoldenSuiteRunner', () => {
       (runner as any).fabric = {
         evaluate: async () => new Promise(resolve => setTimeout(resolve, 5000)),
       };
+      const warn = vi.spyOn(Logger, 'warn').mockImplementation(() => undefined);
 
       const suite = makeSuite([{ id: 'timeout-case', minScore: 0.7 }]);
       await expect(runner.run(suite, withCandidates(suite))).rejects.toThrow('timed out');
+      expect(warn.mock.calls.some(([scope, ...parts]) => scope === 'GoldenSuiteRunner'
+        && parts.join(' ').includes('cannot be cancelled; it keeps running'))).toBe(true);
+      warn.mockRestore();
     });
 
     it('records durationMs even for failing cases', async () => {

@@ -1,25 +1,15 @@
 #!/usr/bin/env node
-/**
- * H-TELEM-06: Extract domain/eval/harness fit tables from pack archives.
- * Writes markdown to docs/agents/waves/historical-fit-tables.md (or --out).
- *
- * Never promotes INVALID / pre-#531 packs. Marks forensic archives explicitly.
- */
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-
+import { isMainModule } from '../lib/isMainModule.mjs';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO = path.resolve(__dirname, '../..');
-
 export function loadJson(p) {
   try {
     return JSON.parse(fs.readFileSync(p, 'utf8'));
-  } catch {
-    return null;
-  }
+  } catch { return null; }
 }
-
 export function extractPack(packDir) {
   const summary = loadJson(path.join(packDir, 'summary.json'));
   if (!summary) return null;
@@ -47,8 +37,7 @@ export function extractPack(packDir) {
   }
   const fj = summary.fixedJudge || null;
   const invalid =
-    summary.mode === 'INVALID'
-    || (fj && fj.route && fj.route !== 'agy-cliproxy' && (summary.seat === 'generator' || summary.seat === 'chat'));
+    summary.mode === 'INVALID' || (fj && fj.route && fj.route !== 'agy-cliproxy' && (summary.seat === 'generator' || summary.seat === 'chat'));
   return {
     packDir,
     seat: summary.seat,
@@ -63,7 +52,6 @@ export function extractPack(packDir) {
     tasks,
   };
 }
-
 export function scanRoots(roots) {
   const packs = [];
   for (const root of roots) {
@@ -73,9 +61,7 @@ export function scanRoots(roots) {
       let entries;
       try {
         entries = fs.readdirSync(dir, { withFileTypes: true });
-      } catch {
-        return;
-      }
+      } catch { return; }
       if (fs.existsSync(path.join(dir, 'summary.json'))) {
         const p = extractPack(dir);
         if (p) packs.push(p);
@@ -91,7 +77,6 @@ export function scanRoots(roots) {
   }
   return packs;
 }
-
 export function renderMarkdown(packs, { generatedAt = new Date().toISOString() } = {}) {
   const lines = [];
   lines.push('# Historical fit tables (telemetry harvest)');
@@ -100,10 +85,8 @@ export function renderMarkdown(packs, { generatedAt = new Date().toISOString() }
   lines.push('**Rule:** Only `mode=live` + valid fixedJudge (gen/chat) are scorable. INVALID / pre-#531 = forensic.');
   lines.push('**Related:** `wave-1-FULL-HARVEST.md`, H-TELEM-06, `scripts/rotation/extract-historical-fit.mjs`.');
   lines.push('');
-
   const scorable = packs.filter((p) => p.scorable);
   const forensic = packs.filter((p) => !p.scorable);
-
   lines.push('## Scorable packs');
   lines.push('');
   lines.push('| Pack | Seat | Model | NS | Tasks |');
@@ -116,7 +99,6 @@ export function renderMarkdown(packs, { generatedAt = new Date().toISOString() }
   }
   if (!scorable.length) lines.push('| _(none found on disk)_ | | | | |');
   lines.push('');
-
   for (const p of scorable) {
     const short = p.packDir.replace(REPO + path.sep, '');
     lines.push(`### ${p.seat} · ${p.model} (\`${short}\`)`);
@@ -152,7 +134,6 @@ export function renderMarkdown(packs, { generatedAt = new Date().toISOString() }
     }
     lines.push('');
   }
-
   lines.push('## Forensic / non-scorable packs');
   lines.push('');
   lines.push('| Pack | Seat | Mode | Why |');
@@ -172,14 +153,10 @@ export function renderMarkdown(packs, { generatedAt = new Date().toISOString() }
   lines.push('');
   return `${lines.join('\n')}\n`;
 }
-
 function main() {
   const args = process.argv.slice(2);
   let out = path.join(REPO, 'docs/agents/waves/historical-fit-tables.md');
-  const roots = [
-    path.join(REPO, '.quality', 'tour', 'wave-1'),
-    path.join(REPO, '.quality', 'wave2-archives'),
-  ];
+  const roots = [path.join(REPO, '.quality', 'tour', 'wave-1'), path.join(REPO, '.quality', 'wave2-archives'),];
   for (let i = 0; i < args.length; i++) {
     if (args[i] === '--out' && args[i + 1]) out = path.resolve(args[++i]);
     if (args[i] === '--root' && args[i + 1]) roots.push(path.resolve(args[++i]));
@@ -190,6 +167,5 @@ function main() {
   fs.writeFileSync(out, md);
   console.log(JSON.stringify({ out, packCount: packs.length, scorable: packs.filter((p) => p.scorable).length }, null, 2));
 }
-
-const isMain = process.argv[1] && path.resolve(process.argv[1]).endsWith('extract-historical-fit.mjs');
+const isMain = isMainModule(import.meta.url, process.argv[1]);
 if (isMain) main();

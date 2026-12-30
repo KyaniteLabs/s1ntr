@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { existsSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { SinterFS } from '../../../src/fs/SinterFS.js';
@@ -11,11 +11,14 @@ import { createHash } from 'node:crypto';
 import { createCreativeLabelAdmission } from
   '../../../src/learning/CreativeLabelAdmission.js';
 
-function makeEntry(id: string, orderChaos: number, qualityScore: number): ArchiveEntry {
-  const artifactDigest = createHash('sha256').update(id).digest('hex');
+function makeEntry(id: string, orderChaos: number, qualityScore: number, fs?: SinterFS): ArchiveEntry {
+  const artifactRef = fs
+    ? fs.writeArtifact({ kind: 'generated-code', content: id, filename: `${id.replace(/[^a-zA-Z0-9_-]/g, '_')}.js` })
+    : { kind: 'generated-code' as const, uri: `sinter://artifact/${id}`, hash: createHash('sha256').update(id).digest('hex') };
+  const artifactDigest = artifactRef.hash!;
   return {
     id,
-    artifactRef: { kind: 'generated-code', uri: `sinter://artifact/${id}`, hash: artifactDigest },
+    artifactRef,
     creativeLabel: createCreativeLabelAdmission({ trustKind: 'owner-preference',
       allowedUses: ['evaluator-training'], artifactDigest,
       evidenceDigest: 'b'.repeat(64), decisionDigest: 'c'.repeat(64), rendered: true,
@@ -90,8 +93,8 @@ describe('TasteLearningService', () => {
 
   it('trains and reloads latest taste weights from persisted archive plus preference events', async () => {
     const archive = new ArchiveEntriesFSAdapter(sinterFs);
-    archive.writeArchiveEntry(makeEntry('liked', 0.9, 0.8));
-    archive.writeArchiveEntry(makeEntry('rejected', 0.1, 0.4));
+    archive.writeArchiveEntry(makeEntry('liked', 0.9, 0.8, sinterFs));
+    archive.writeArchiveEntry(makeEntry('rejected', 0.1, 0.4, sinterFs));
 
     const service = new TasteLearningService(sinterFs);
     await service.recordPreference({ action: 'pin', artifactId: 'liked', sessionId: 'session-a' });
@@ -104,7 +107,7 @@ describe('TasteLearningService', () => {
       preferenceEventCount: 2,
       persisted: true,
     });
-    expect(summary.pairCount).toBeGreaterThan(0);
+    expect(summary.pairCount).toBe(2);
     expect(summary.weights?.pairCount).toBe(summary.pairCount);
     expect(sinterFs.readRef('taste/model/latest')).toMatchObject({ kind: 'taste-model' });
 
@@ -118,10 +121,10 @@ describe('TasteLearningService', () => {
   it('scores the persisted model on root-held-out pairs, never only in-sample', async () => {
     const archive = new ArchiveEntriesFSAdapter(sinterFs);
     for (let r = 0; r < 5; r++) {
-      const root = makeEntry(`root-${r}`, 0.9, 0.9);
+      const root = makeEntry(`root-${r}`, 0.9, 0.9, sinterFs);
       archive.writeArchiveEntry(root);
       for (const [suffix, q] of [['mid', 0.5], ['low', 0.1]] as const) {
-        const child = makeEntry(`root-${r}-${suffix}`, q, q);
+        const child = makeEntry(`root-${r}-${suffix}`, q, q, sinterFs);
         child.lineage = { ...child.lineage, parentIds: [root.id], provenance: 'branch' };
         archive.writeArchiveEntry(child);
       }
@@ -138,8 +141,8 @@ describe('TasteLearningService', () => {
 
   it('says so when there are too few lineage roots to hold any out', async () => {
     const archive = new ArchiveEntriesFSAdapter(sinterFs);
-    archive.writeArchiveEntry(makeEntry('liked', 0.9, 0.8));
-    archive.writeArchiveEntry(makeEntry('rejected', 0.1, 0.4));
+    archive.writeArchiveEntry(makeEntry('liked', 0.9, 0.8, sinterFs));
+    archive.writeArchiveEntry(makeEntry('rejected', 0.1, 0.4, sinterFs));
 
     const summary = await new TasteLearningService(sinterFs).trainFromProject();
 
@@ -291,8 +294,8 @@ describe('TasteLearningService — NIMA aesthetic enrichment', () => {
 
   it('reports the NIMA enrichment outcome in the training summary', async () => {
     const archive = new ArchiveEntriesFSAdapter(sinterFs);
-    archive.writeArchiveEntry(makeEntry('liked', 0.9, 0.8));
-    archive.writeArchiveEntry(makeEntry('rejected', 0.1, 0.4));
+    archive.writeArchiveEntry(makeEntry('liked', 0.9, 0.8, sinterFs));
+    archive.writeArchiveEntry(makeEntry('rejected', 0.1, 0.4, sinterFs));
 
     const unavailable = new TasteLearningService(sinterFs, { nima: makeNimaStub({ available: false }), previewProvider: () => null });
     expect((await unavailable.trainFromProject()).nimaEnrichment).toEqual({ status: 'unavailable', scored: 0, missingPreview: 0, failedScore: 0 });
@@ -322,8 +325,8 @@ describe('TasteLearningService — NIMA aesthetic enrichment', () => {
 
   it('trainFromProject() persists a model using NIMA-derived quality', async () => {
     const archive = new ArchiveEntriesFSAdapter(sinterFs);
-    archive.writeArchiveEntry(makeEntry('liked', 0.9, 0.8));
-    archive.writeArchiveEntry(makeEntry('rejected', 0.1, 0.4));
+    archive.writeArchiveEntry(makeEntry('liked', 0.9, 0.8, sinterFs));
+    archive.writeArchiveEntry(makeEntry('rejected', 0.1, 0.4, sinterFs));
 
     const nima = makeNimaStub({ available: true, score: 6 });
     const previewProvider = () => Buffer.from('fake-png-bytes');
@@ -335,9 +338,106 @@ describe('TasteLearningService — NIMA aesthetic enrichment', () => {
     const summary = await service.trainFromProject();
 
     expect(summary.persisted).toBe(true);
-    expect(summary.pairCount).toBeGreaterThan(0);
+    expect(summary.pairCount).toBe(2);
     expect(nima.scoreCallCount()).toBe(2);
     // The persisted model is reloadable.
     expect(service.loadLatestModel()?.pairCount).toBe(summary.pairCount);
+  });
+
+  it('rejects entries without trainingEvidence when artifact bytes are missing', async () => {
+    const archive = new ArchiveEntriesFSAdapter(sinterFs);
+    archive.writeArchiveEntry(makeEntry('unpersisted-a', 0.9, 0.8));
+    archive.writeArchiveEntry(makeEntry('unpersisted-b', 0.1, 0.4));
+    const service = new TasteLearningService(sinterFs);
+    await service.recordPreference({ action: 'pin', artifactId: 'unpersisted-a', sessionId: 's' });
+    await service.recordPreference({ action: 'reject', artifactId: 'unpersisted-b', sessionId: 's' });
+    const summary = await service.trainFromProject();
+    expect(summary.persisted).toBe(false);
+    expect(summary.reason).toBe('no rendered admitted labels');
+  });
+
+  it('admits governed owner-preference entries bound by runId === artifactDigest without SinterFS bytes', async () => {
+    const archive = new ArchiveEntriesFSAdapter(sinterFs);
+    const a = makeEntry('owner-liked-a', 0.9, 0.8);
+    const b = makeEntry('owner-liked-b', 0.1, 0.4);
+    archive.writeArchiveEntry({ ...a, lineage: { ...a.lineage, runId: a.creativeLabel!.artifactDigest } });
+    archive.writeArchiveEntry({ ...b, lineage: { ...b.lineage, runId: b.creativeLabel!.artifactDigest } });
+    const service = new TasteLearningService(sinterFs);
+    await service.recordPreference({ action: 'pin', artifactId: 'owner-liked-a', sessionId: 's' });
+    await service.recordPreference({ action: 'reject', artifactId: 'owner-liked-b', sessionId: 's' });
+    const summary = await service.trainFromProject();
+    expect(summary.persisted).toBe(true);
+    expect(summary.pairCount).toBe(2);
+  });
+
+  it('rejects governed owner-preference entries when present SinterFS bytes mismatch artifactDigest', async () => {
+    const archive = new ArchiveEntriesFSAdapter(sinterFs);
+    const a = makeEntry('owner-tampered-a', 0.9, 0.8, sinterFs);
+    const b = makeEntry('owner-tampered-b', 0.1, 0.4, sinterFs);
+    const hashA = a.creativeLabel!.artifactDigest;
+    const hashB = b.creativeLabel!.artifactDigest;
+    const blobA = join(tmpRoot, '.sinter', 'objects', hashA.slice(0, 2), hashA.slice(2));
+    const blobB = join(tmpRoot, '.sinter', 'objects', hashB.slice(0, 2), hashB.slice(2));
+    writeFileSync(blobA, 'tampered-bytes-a');
+    writeFileSync(blobB, 'tampered-bytes-b');
+    archive.writeArchiveEntry({ ...a, lineage: { ...a.lineage, runId: hashA } });
+    archive.writeArchiveEntry({ ...b, lineage: { ...b.lineage, runId: hashB } });
+    const service = new TasteLearningService(sinterFs);
+    await service.recordPreference({ action: 'pin', artifactId: 'owner-tampered-a', sessionId: 's' });
+    await service.recordPreference({ action: 'reject', artifactId: 'owner-tampered-b', sessionId: 's' });
+    const summary = await service.trainFromProject();
+    expect(summary.persisted).toBe(false);
+    expect(summary.reason).toBe('no rendered admitted labels');
+  });
+
+  it('enriches unbound entries with NIMA even when another entry has trainingEvidence', async () => {
+    const archive = new ArchiveEntriesFSAdapter(sinterFs);
+    const operationDigest = 'd'.repeat(64);
+    const boundId = `sinter://artifact/${operationDigest}`;
+    const boundBase = makeEntry(boundId, 0.4, 0.8);
+    const boundRef = sinterFs.writeArtifact({ kind: 'generated-code', content: '<html>bound</html>', filename: 'bound.html' });
+    const boundLabel = createCreativeLabelAdmission({
+      trustKind: 'judge-scoring',
+      allowedUses: ['evaluator-training'],
+      artifactDigest: boundRef.hash!,
+      evidenceDigest: 'b'.repeat(64),
+      decisionDigest: 'c'.repeat(64),
+      rendered: true,
+      identityValid: true,
+      digestMatched: true,
+      degraded: false,
+      trainingEvidence: { operationDigest, quality: boundBase.qualityScore },
+    });
+    archive.writeArchiveEntry({
+      ...boundBase,
+      artifactRef: boundRef,
+      creativeLabel: boundLabel,
+      lineage: { ...boundBase.lineage, artifactId: operationDigest },
+    });
+    archive.writeArchiveEntry(makeEntry('unbound', 0.8, 0.3, sinterFs));
+
+    const nima = makeNimaStub({ available: true, score: 6.5 });
+    const previewProvider = vi.fn(() => Buffer.from('png'));
+    const summary = await new TasteLearningService(sinterFs, { nima, previewProvider }).trainFromProject();
+    expect(nima.scoreCallCount()).toBe(1);
+    expect(previewProvider).toHaveBeenCalledTimes(1);
+    expect(summary.nimaEnrichment).toEqual({ status: 'applied', scored: 1, missingPreview: 0, failedScore: 0 });
+  });
+
+  it('ignores invalid (NaN) capturedAt timestamps when picking latest preference', async () => {
+    const archive = new ArchiveEntriesFSAdapter(sinterFs);
+    archive.writeArchiveEntry(makeEntry('art-a', 0.9, 0.8, sinterFs));
+    archive.writeArchiveEntry(makeEntry('art-b', 0.1, 0.4, sinterFs));
+    const service = new TasteLearningService(sinterFs);
+    const fakeLogger = {
+      getEvents: async () => [
+        { action: 'pin' as const, artifactId: 'art-a', capturedAt: '2026-06-01T00:00:00.000Z' },
+        { action: 'reject' as const, artifactId: 'art-a', capturedAt: 'not-a-date' },
+      ],
+    };
+    (service as unknown as { logger: typeof fakeLogger }).logger = fakeLogger;
+    const summary = await service.trainFromProject();
+    expect(summary.persisted).toBe(true);
+    expect(summary.pairCount).toBe(1);
   });
 });

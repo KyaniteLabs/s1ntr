@@ -1,9 +1,4 @@
-/**
- * Operator-owned state files (knowledge store, operation journal, product
- * projections) are parsed on the generate path. A truncated or hand-edited
- * file used to surface as a bare `SyntaxError: Expected property name...`
- * with no file name. This names the file and what to do about it.
- */
+import { stat } from 'node:fs/promises';
 export class OperatorStateFileCorruptError extends Error {
   readonly code = 'OPERATOR_STATE_FILE_CORRUPT';
   constructor(readonly file: string, cause: unknown) {
@@ -11,12 +6,19 @@ export class OperatorStateFileCorruptError extends Error {
     this.name = 'OperatorStateFileCorruptError';
   }
 }
-
-/** JSON.parse that names the file on failure. */
 export function parseOperatorStateFile<T = unknown>(file: string, text: string): T {
   try {
     return JSON.parse(text) as T;
+  } catch (error) { throw new OperatorStateFileCorruptError(file, error); }
+}
+export interface OperatorStateFileStamp { readonly ino: number; readonly size: number; readonly mtimeMs: number; }
+export async function operatorStateFileStamp(file: string): Promise<OperatorStateFileStamp | null> {
+  try {
+    const stats = await stat(file);
+    return { ino: stats.ino, size: stats.size, mtimeMs: stats.mtimeMs };
   } catch (error) {
-    throw new OperatorStateFileCorruptError(file, error);
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
+    throw error;
   }
 }
+export function sameOperatorStateFileStamp(a: OperatorStateFileStamp | null, b: OperatorStateFileStamp | null): boolean { return a === b || (a !== null && b !== null && a.ino === b.ino && a.size === b.size && a.mtimeMs === b.mtimeMs); }

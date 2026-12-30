@@ -1,11 +1,4 @@
 import type { BoardAgent } from '../collab/CreativeBoard.js';
-
-/**
- * Canonical CreativeBoard default agents.
- *
- * These are the single source of truth for the built-in board personas
- * (Minimalist, Expressionist, Technician) used by CreativeBoard.
- */
 export const DEFAULT_BOARD_AGENTS: BoardAgent[] = [
   {
     name: 'The Minimalist',

@@ -1,39 +1,18 @@
-/**
- * Layered generation: the layered build's use of LayerSequencer.generateLayers.
- *
- * Each planned layer is generated with its OWN prompt (the shared contract included), one after
- * another in the sequencer's order, through CompositionOrchestrator.generateGovernedLayer: the same
- * generator registry, provider-call ledger and seam guard compose() uses. The generated code then
- * goes back into compose() as pre-existing layer code, so assembly, vendor inlining, the render
- * gate and the thesis embed stay on the one governed path. A layer that fails stops the piece and
- * is named by index and domain.
- */
 import { CompositionOrchestrator, type CompositionGenerationContext, type CompositionSpec, type GeneratedLayerResult } from '../CompositionOrchestrator.js';
 import { LayerSequencer } from '../LayerSequencer.js';
 import { createLayer, type DomainType, type Layer } from '../types.js';
 import type { CreativeThesis } from '../../creative-intelligence/CreativeIntelligence.js';
 import { HybridLayerError } from './HybridComposition.js';
 import type { HybridPlan } from './HybridPlan.js';
-
 export interface HybridGenerationEvidence {
   readonly via: 'LayerSequencer.generateLayers';
-  /** Plan indices in the order the sequencer generated them. */
   readonly order: readonly number[];
-  /** Layers whose own prompt (not one shared prompt) was sent. */
   readonly perLayerPrompts: number;
-  /** Plan indices whose opaque background the seam guard turned into a screen blend. */
   readonly seamGuarded: readonly number[];
 }
-
-export interface HybridGenerated {
-  /** The spec with every layer's code (and any seam-guarded blend) filled in, ready for compose(). */
-  readonly spec: CompositionSpec;
-  readonly evidence: HybridGenerationEvidence;
-}
-
+export interface HybridGenerated { readonly spec: CompositionSpec; readonly evidence: HybridGenerationEvidence; }
 export async function generateHybridLayers(
-  plan: HybridPlan, spec: CompositionSpec,
-  context: { creativeThesis?: CreativeThesis; generationContext?: CompositionGenerationContext; signal?: AbortSignal },
+  plan: HybridPlan, spec: CompositionSpec, context: { creativeThesis?: CreativeThesis; generationContext?: CompositionGenerationContext; signal?: AbortSignal },
 ): Promise<HybridGenerated> {
   const results = new Map<number, GeneratedLayerResult>();
   const sequencer = new LayerSequencer();
@@ -48,10 +27,7 @@ export async function generateHybridLayers(
       signal: context.signal,
       generate: async ({ index, signal }): Promise<Layer> => {
         const layerSpec = spec.layers[index];
-        const generated = await CompositionOrchestrator.generateGovernedLayer(layerSpec, index, {
-          layers: spec.layers, background: spec.background,
-          creativeThesis: context.creativeThesis, generationContext: context.generationContext, signal,
-        });
+        const generated = await CompositionOrchestrator.generateGovernedLayer(layerSpec, index, { layers: spec.layers, background: spec.background, creativeThesis: context.creativeThesis, generationContext: context.generationContext, signal, });
         if (!generated.generated) throw new Error(generated.error ?? 'no code produced');
         results.set(index, generated);
         return {

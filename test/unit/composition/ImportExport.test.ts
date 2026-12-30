@@ -698,7 +698,7 @@ describe('ProjectSerializer', () => {
 
       const project = await serializer.importFromURL('https://example.com/project.json', mockFetch);
 
-      expect(mockFetch).toHaveBeenCalledWith('https://example.com/project.json', { redirect: 'manual' });
+      expect(mockFetch).toHaveBeenCalledWith('https://example.com/project.json', { redirect: 'manual', signal: expect.any(AbortSignal) });
       expect(project.version).toBe('2.0');
       expect(project.composition.layers[0].code).toBe('from url');
     });

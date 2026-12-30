@@ -75,11 +75,11 @@ const mockEntropyInstance = vi.hoisted(() => ({
 }));
 
 const mockFsFunctions = vi.hoisted(() => ({
-  stat: vi.fn().mockRejectedValue(new Error('ENOENT: file not found')),
+  stat: vi.fn().mockRejectedValue(Object.assign(new Error('ENOENT: file not found'), { code: 'ENOENT' })),
   mkdir: vi.fn().mockResolvedValue(undefined),
   copyFile: vi.fn().mockResolvedValue(undefined),
   writeFile: vi.fn().mockResolvedValue(undefined),
-  readFile: vi.fn().mockRejectedValue(new Error('ENOENT')),
+  readFile: vi.fn().mockRejectedValue(Object.assign(new Error('ENOENT'), { code: 'ENOENT' })),
   readdir: vi.fn().mockResolvedValue([]),
   unlink: vi.fn().mockResolvedValue(undefined),
 }));

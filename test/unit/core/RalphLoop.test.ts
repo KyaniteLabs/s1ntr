@@ -794,7 +794,7 @@ describe('RalphLoop', () => {
 
       await RalphLoop.run('create a sketch', {
         maxIterations: 2,
-        useSwarm: true,
+        swarm: { enabled: true },
         _disableIterationExtension: true,
       });
 

@@ -1,24 +1,11 @@
-/**
- * SinterEvaluatorGrowthMaterializer
- *
- * Materializes a growth queue into durable label artifacts. Objective hard
- * negatives can be promoted automatically. Baseline misses with an existing
- * numeric quality-archive label become high-trust challenge confirmations;
- * ambiguous misses become a review queue rather than invented labels.
- */
-
+import { asRecord, stringValue, numberValue } from '../utils/canonicalJson.js';
 import { promises as fs } from 'node:fs';
+import { writeFileAtomic } from '../utils/atomicWrite.js';
+import { canonicalStorePath, withFileLock } from '../utils/fileLock.js';
+import { Logger } from '../utils/Logger.js';
 import { homedir } from 'node:os';
 import path from 'node:path';
-
-export interface GrowthMaterializeOptions {
-  growthQueueJsonl: string;
-  outputDir: string;
-  rescoreOutput: string;
-  reviewOutput: string;
-  now?: string;
-}
-
+export interface GrowthMaterializeOptions { growthQueueJsonl: string; outputDir: string; rescoreOutput: string; reviewOutput: string; now?: string; }
 export interface GrowthMaterializeReport {
   schemaVersion: 1;
   createdAt: string;
@@ -26,22 +13,14 @@ export interface GrowthMaterializeReport {
   outputDir: string;
   rescoreOutput: string;
   reviewOutput: string;
-  counts: {
-    queueItems: number;
-    hardNegativeLabels: number;
-    baselineConfirmationLabels: number;
-    reviewItems: number;
-    skippedItems: number;
-  };
+  counts: { queueItems: number; hardNegativeLabels: number; baselineConfirmationLabels: number; reviewItems: number; skippedItems: number; };
 }
-
 export async function materializeEvaluatorGrowth(options: GrowthMaterializeOptions): Promise<GrowthMaterializeReport> {
   const rows = await readJsonl(options.growthQueueJsonl);
   const hardNegativeLabels = new Map<string, Record<string, unknown>>();
   const baselineConfirmationLabels = new Map<string, Record<string, unknown>>();
   const reviewItems = new Map<string, Record<string, unknown>>();
   let skippedItems = 0;
-
   for (const row of rows) {
     const record = asRecord(row);
     const payload = asRecord(record.payload);
@@ -52,7 +31,6 @@ export async function materializeEvaluatorGrowth(options: GrowthMaterializeOptio
       skippedItems++;
       continue;
     }
-
     if (kind === 'quarantined_hard_negative' && domain) {
       const key = `${id}:${domain}`;
       hardNegativeLabels.set(key, {
@@ -67,7 +45,6 @@ export async function materializeEvaluatorGrowth(options: GrowthMaterializeOptio
       });
       continue;
     }
-
     if (kind === 'baseline_error') {
       const source = stringValue(payload.source);
       const actual = stringValue(payload.actual);
@@ -86,7 +63,6 @@ export async function materializeEvaluatorGrowth(options: GrowthMaterializeOptio
         });
         continue;
       }
-
       reviewItems.set(id, {
         id,
         domain,
@@ -100,9 +76,7 @@ export async function materializeEvaluatorGrowth(options: GrowthMaterializeOptio
       });
       continue;
     }
-
     if (kind === 'owner_downvote' || kind === 'judge_hard_negative') {
-      // Advisory rescore tasks keyed by the exact artifact id (owner downvotes carry the voted uid). Never promoted to a signed negative label.
       reviewItems.set(`${kind}:${id}`, {
         id,
         kind,
@@ -115,42 +89,31 @@ export async function materializeEvaluatorGrowth(options: GrowthMaterializeOptio
       });
       continue;
     }
-
     skippedItems++;
   }
-
   await fs.mkdir(options.outputDir, { recursive: true });
   await fs.mkdir(path.dirname(options.rescoreOutput), { recursive: true });
   await fs.mkdir(path.dirname(options.reviewOutput), { recursive: true });
-  const hardRows = [...hardNegativeLabels.values()].map((row) => {
-    const stored = numberValue(row.stored);
-    return { ...row, delta: stored === undefined ? null : -stored };
+  return withFileLock(path.join(canonicalStorePath(options.outputDir), '.dataset-export.lock'), async () => {
+    const hardRows = [...hardNegativeLabels.values()].map((row) => { const stored = numberValue(row.stored); return { ...row, delta: stored === undefined ? null : -stored }; });
+    const confirmationRows = [...baselineConfirmationLabels.values()];
+    const reviewRows = [...reviewItems.values()];
+    await writeJsonl(options.rescoreOutput, [...hardRows, ...confirmationRows]);
+    await writeJsonl(options.reviewOutput, reviewRows);
+    const report: GrowthMaterializeReport = {
+      schemaVersion: 1,
+      createdAt: options.now ?? new Date().toISOString(),
+      growthQueueJsonl: displayPath(options.growthQueueJsonl),
+      outputDir: displayPath(options.outputDir),
+      rescoreOutput: displayPath(options.rescoreOutput),
+      reviewOutput: displayPath(options.reviewOutput),
+      counts: { queueItems: rows.length, hardNegativeLabels: hardRows.length, baselineConfirmationLabels: confirmationRows.length, reviewItems: reviewRows.length, skippedItems, },
+    };
+    await writeFileAtomic(path.join(options.outputDir, 'materialize-report.md'), renderReport(report));
+    await writeFileAtomic(path.join(options.outputDir, 'materialize-report.json'), `${JSON.stringify(report, null, 2)}\n`);
+    return report;
   });
-  const confirmationRows = [...baselineConfirmationLabels.values()];
-  const reviewRows = [...reviewItems.values()];
-  await writeJsonl(options.rescoreOutput, [...hardRows, ...confirmationRows]);
-  await writeJsonl(options.reviewOutput, reviewRows);
-
-  const report: GrowthMaterializeReport = {
-    schemaVersion: 1,
-    createdAt: options.now ?? new Date().toISOString(),
-    growthQueueJsonl: displayPath(options.growthQueueJsonl),
-    outputDir: displayPath(options.outputDir),
-    rescoreOutput: displayPath(options.rescoreOutput),
-    reviewOutput: displayPath(options.reviewOutput),
-    counts: {
-      queueItems: rows.length,
-      hardNegativeLabels: hardRows.length,
-      baselineConfirmationLabels: confirmationRows.length,
-      reviewItems: reviewRows.length,
-      skippedItems,
-    },
-  };
-  await fs.writeFile(path.join(options.outputDir, 'materialize-report.json'), `${JSON.stringify(report, null, 2)}\n`);
-  await fs.writeFile(path.join(options.outputDir, 'materialize-report.md'), renderReport(report));
-  return report;
 }
-
 function renderReport(report: GrowthMaterializeReport): string {
   return [
     '# SINTER evaluator growth materialization',
@@ -172,33 +135,27 @@ function renderReport(report: GrowthMaterializeReport): string {
     '',
   ].join('\n');
 }
-
 async function readJsonl(filePath: string): Promise<unknown[]> {
   const text = await fs.readFile(filePath, 'utf8');
-  return text.split(/\r?\n/).filter((line) => line.trim()).map((line) => JSON.parse(line));
+  const rows: unknown[] = [];
+  for (const line of text.split(/\r?\n/)) {
+    if (!line.trim()) continue;
+    try {
+      rows.push(JSON.parse(line));
+    } catch {
+      Logger.warn('SinterEvaluatorGrowthMaterializer', `Skipping malformed JSONL line in ${filePath}`);
+    }
+  }
+  return rows;
 }
-
 async function writeJsonl(filePath: string, rows: unknown[]): Promise<void> {
   const body = rows.map((row) => JSON.stringify(row)).join('\n');
-  await fs.writeFile(filePath, body.length > 0 ? `${body}\n` : '');
+  await writeFileAtomic(filePath, body.length > 0 ? `${body}\n` : '');
 }
-
 function displayPath(filePath: string): string {
   const home = homedir();
   if (filePath.startsWith(`${home}${path.sep}`)) return `~${filePath.slice(home.length)}`;
   const cwd = process.cwd();
   if (filePath.startsWith(`${cwd}${path.sep}`)) return `repo:${filePath.slice(cwd.length + 1)}`;
   return path.isAbsolute(filePath) ? `external:${path.basename(filePath)}` : filePath;
-}
-
-function asRecord(value: unknown): Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {};
-}
-
-function stringValue(value: unknown): string | undefined {
-  return typeof value === 'string' && value.length > 0 ? value : undefined;
-}
-
-function numberValue(value: unknown): number | undefined {
-  return typeof value === 'number' && Number.isFinite(value) ? value : undefined;
 }

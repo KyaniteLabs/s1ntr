@@ -1,16 +1,13 @@
 import { countSyllables } from '../music/SyllableCounter.js';
 import type { CreativeQuestion, CreativeTerm, CreativeVocabularyEngine } from './types.js';
-
 export interface CreativeWritingPreferences extends Record<string, unknown> {
   voice?: 'first-person' | 'second-person' | 'third-person';
   tone?: 'plainspoken' | 'lyrical' | 'mythic' | 'playful';
   structure?: 'caption' | 'narration' | 'dialogue' | 'poem' | 'script';
   captionStyle?: 'short' | 'dense';
 }
-
 export class CreativeWritingEngine implements CreativeVocabularyEngine<CreativeWritingPreferences> {
   readonly domain = 'creative-writing' as const;
-
   describeTerms(): CreativeTerm[] {
     return [
       term('voice', 'Voice', 'The perspective and personality speaking to the audience.'),
@@ -22,7 +19,6 @@ export class CreativeWritingEngine implements CreativeVocabularyEngine<CreativeW
       term('dialogue', 'Dialogue', 'How characters, voices, or speakers exchange lines.'),
     ];
   }
-
   inferPreferences(text: string): Partial<CreativeWritingPreferences> {
     const lower = text.toLowerCase();
     return {
@@ -38,14 +34,9 @@ export class CreativeWritingEngine implements CreativeVocabularyEngine<CreativeW
       ...(countSyllables(text) > 32 ? { captionStyle: 'dense' as const } : {}),
     };
   }
-
   suggestQuestions(): CreativeQuestion[] {
-    return [
-      { id: 'writing.voice-tone', question: 'Should the words feel plainspoken, lyrical, mythic, playful, first-person, or direct?', terms: ['voice', 'tone'], optional: true },
-      { id: 'writing.structure', question: 'Should this be caption text, narration, dialogue, a poem, or a script?', terms: ['structure', 'lineation', 'dialogue'], optional: true },
-    ];
+    return [ { id: 'writing.voice-tone', question: 'Should the words feel plainspoken, lyrical, mythic, playful, first-person, or direct?', terms: ['voice', 'tone'], optional: true }, { id: 'writing.structure', question: 'Should this be caption text, narration, dialogue, a poem, or a script?', terms: ['structure', 'lineation', 'dialogue'], optional: true }, ];
   }
-
   buildPromptHints(preferences: Partial<CreativeWritingPreferences>): string[] {
     const hints: string[] = [];
     if (preferences.voice) hints.push(`Use ${preferences.voice} writing voice.`);
@@ -56,7 +47,4 @@ export class CreativeWritingEngine implements CreativeVocabularyEngine<CreativeW
     return hints;
   }
 }
-
-function term(id: string, label: string, description: string): CreativeTerm {
-  return { id, label, description, layer: 'creative-preference' };
-}
+function term(id: string, label: string, description: string): CreativeTerm { return { id, label, description, layer: 'creative-preference' }; }

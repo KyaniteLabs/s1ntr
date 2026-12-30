@@ -81,10 +81,13 @@ it('lists public mediums and passes the tasks alias to the ledger parser', () =>
   expect(list.stdout).toBe(run('ledger', 'list', '--lane', '1').stdout);
 });
 
-it('rejects --record through the governed generate flag check', () => {
-  const result = run('generate', '--record', 'a quiet field');
-  expect(result.status).not.toBe(0);
-  expect(result.stderr).toContain('--learn');
+it('routes the --record alias of --learn through the governed generate flag check', () => {
+  for (const alias of ['--record', '--learn']) {
+    const result = run('generate', alias, '--model', 'dummy', 'a quiet field');
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toContain('GOVERNED_GENERATE_FLAGS_UNSUPPORTED:--provider/--model/--base-url/--api-key');
+    expect(result.stderr).not.toContain('--learn');
+  }
 });
 
 it.each([['--reference', '--ref'], ['--energy', '--arc'], ['--hits', '--cues']])(

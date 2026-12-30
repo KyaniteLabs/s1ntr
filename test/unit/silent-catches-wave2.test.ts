@@ -46,16 +46,14 @@ describe('silent-catch fixes (wave 2)', () => {
   });
 
   describe('DreamQueue', () => {
-    it('warns when persisting fails, and the in-memory queue still works', () => {
+    it('warns and fails closed when persisting fails on an unusable parent path', () => {
       const blocker = join(dir, 'not-a-dir');
       writeFileSync(blocker, 'x');
       const q = new DreamQueue({ persistPath: join(blocker, 'queue.json') });
       const id = q.enqueue('artifact' as never, [] as never, 1);
-      expect(typeof id).toBe('string');
-      // prune() and enqueue() each persist, so each reports the failure once
-      expect(warn).toHaveBeenCalledTimes(2);
-      expect(warn.mock.calls.map(c => String(c[1]))).toEqual(
-        Array(2).fill(`queue persistence failed: ${join(blocker, 'queue.json')}:`));
+      expect(id).toBeUndefined();
+      expect(warn).toHaveBeenCalledTimes(1);
+      expect(String(warn.mock.calls[0][1])).toBe(`queue persistence failed: ${join(blocker, 'queue.json')}:`);
     });
 
     it('warns when a corrupt queue cannot be quarantined (rename fails)', () => {
@@ -103,7 +101,7 @@ describe('silent-catch fixes (wave 2)', () => {
   describe('clearRunState', () => {
     it('warns when the run state cannot be cleared (path is a directory)', async () => {
       mkdirSync(join(dir, '.omx', 'run-state.json'), { recursive: true });
-      await clearRunState(dir);
+      await expect(clearRunState(dir)).rejects.toMatchObject({ code: 'EISDIR' });
       expect(warn).toHaveBeenCalledTimes(1);
       expect(String(warn.mock.calls[0][1])).toBe(`could not clear run state ${join(dir, '.omx', 'run-state.json')}:`);
     });

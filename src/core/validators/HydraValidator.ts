@@ -1,30 +1,10 @@
-/**
- * HydraValidator - Hydra video synth validation logic
- *
- * Hydra is a live coding video synth language.
- * It uses functions like osc(), src(), noise(), shape(), gradient(), solid()
- * chained with modifiers and ending with .out()
- */
-
-import { parse } from '@babel/parser';
+import { parseJsFast } from './types.js';
 import { HYDRA_PIECE_PRELUDE } from '../wrappers/GenericWrapper.js';
 import type { CallExpression, Expression, MemberExpression, Node } from '@babel/types';
 import { HYDRA_GLOBALS } from './browserGlobals.generated.js';
 import { findUndeclaredIdentifiers } from './undeclaredIdentifiers.js';
-
-/**
- * Everything in scope where GenericWrapper.wrapHydra pastes the piece: what
- * `new Hydra({ detectAudio: false })` puts on window, plus the shell's own
- * consts. No `a`: audio is off, so `a.fft` throws.
- */
 const HYDRA_SHELL_NAMES = [...HYDRA_GLOBALS, 'canvas', 'errorDiv', 'hydraWidth', 'hydraHeight', 'hydra', 'go', 'o'];
-
-/** Every hydra-synth 1.3.10 transform and its kind, from the vendored
- *  bundle's own table (a test keeps them equal). A combine or combineCoord
- *  transform takes a source first and numbers after it; every other
- *  transform takes only numbers, except src (a buffer) and sum (a vec4). */
 export type HydraTransformKind = 'src' | 'coord' | 'color' | 'combine' | 'combineCoord';
-
 export const HYDRA_TRANSFORMS: Readonly<Record<string, HydraTransformKind>> = {
   noise: 'src', voronoi: 'src', osc: 'src', shape: 'src', gradient: 'src', src: 'src', solid: 'src', prev: 'src',
   rotate: 'coord', scale: 'coord', pixelate: 'coord', repeat: 'coord', repeatX: 'coord', repeatY: 'coord',
@@ -38,12 +18,9 @@ export const HYDRA_TRANSFORMS: Readonly<Record<string, HydraTransformKind>> = {
   modulate: 'combineCoord', modulateScale: 'combineCoord', modulatePixelate: 'combineCoord',
   modulateRotate: 'combineCoord', modulateHue: 'combineCoord',
 };
-
 const NUMBERS_ONLY_EXCEPT = new Set(['src', 'sum']);
 const BUFFER = /^[os]\d$/;
 const HYDRA_TRANSFORMS_SRC = new Set(Object.keys(HYDRA_TRANSFORMS).filter((name) => HYDRA_TRANSFORMS[name] === 'src'));
-
-/** Depth-first walk over a Babel AST, calling visit on every node. */
 function walk(node: Node | null | undefined, visit: (node: Node) => void): void {
   if (!node || typeof node !== 'object') return;
   visit(node);
@@ -54,115 +31,55 @@ function walk(node: Node | null | undefined, visit: (node: Node) => void): void 
     else if (child && typeof child === 'object' && 'type' in child) walk(child as Node, visit);
   }
 }
-
-export interface HydraValidationResult {
-  valid: boolean;
-  errors: string[];
-}
-
+export interface HydraValidationResult { valid: boolean; errors: string[]; }
 export class HydraValidator {
-  /**
-   * Validate Hydra video synth code structure
-   */
   static validate(code: string): HydraValidationResult {
     const errors: string[] = [];
     const trimmed = code.trim();
-
     if (!trimmed) {
       errors.push('Code is empty');
       return { valid: false, errors };
     }
-
-    // Syntax gate: compile without executing — malformed code must be rejected
-    // at validation so the escalation seat can retry, never shipped to the player.
     let program: Node | undefined;
     try {
-      // Static parse only; nothing is evaluated. The shell runs the piece in a
-      // try block of a classic <script>, after its prelude on the same line:
-      // no top-level return, and declaring go or o is a redeclaration.
-      parse(`${HYDRA_PIECE_PRELUDE} ${trimmed}`, { sourceType: 'script' });
-      program = parse(trimmed, { sourceType: 'script', allowReturnOutsideFunction: true }).program;
+      parseJsFast(`${HYDRA_PIECE_PRELUDE} ${trimmed}`, { sourceType: 'script' });
+      program = parseJsFast(trimmed, { sourceType: 'script', allowReturnOutsideFunction: true }).program;
     } catch (error) {
       errors.push(`Hydra code has a syntax error and cannot run: ${error instanceof Error ? error.message : String(error)}`);
     }
     if (program) errors.push(...this.validateArgumentTypes(program), ...this.validateChainShape(program));
-
-    // Basic structure validation
     errors.push(...this.validateStructure(trimmed));
-
-    // Quality checks
     errors.push(...this.validateQuality(trimmed));
-
-    // Semantic validation
     errors.push(...this.validateSemantics(trimmed));
-
-    return {
-      valid: errors.length === 0,
-      errors
-    };
+    return { valid: errors.length === 0, errors };
   }
-
-  /**
-   * Validate Hydra structure - must have source and output
-   */
   private static validateStructure(code: string): string[] {
     const errors: string[] = [];
-
-    // Must end with .out() to render
-    if (!/\.out\(/.test(code)) {
-      errors.push('Hydra code MUST end with .out() to render');
-    }
-
-    // Must have a source function
+    if (!/\.out\(/.test(code)) { errors.push('Hydra code MUST end with .out() to render'); }
     const hasSource = /\b(osc|src|noise|shape|gradient|solid|voronoi)\s*\(/.test(code);
-    if (!hasSource) {
-      errors.push('Hydra code should use a source function: osc(), src(), noise(), shape(), gradient(), solid(), voronoi()');
-    }
-
+    if (!hasSource) { errors.push('Hydra code should use a source function: osc(), src(), noise(), shape(), gradient(), solid(), voronoi()'); }
     errors.push(...this.validateHeadlessSources(code));
     errors.push(...this.validateRenderTarget(code));
     errors.push(...this.validateDegenerateTransforms(code));
     errors.push(...this.validateIdentifiers(code));
-
     return errors;
   }
-
-  /**
-   * Argument-type gate. hydra-synth 1.3.10 cannot build a shader from a
-   * source given to a number slot (.kaleid(shape(4)) compiles a vec4 into a
-   * float) or a number given to a source slot (.blend(0.5) compiles, .add()
-   * throws). .out() only logs a compile error, so the frame stays black and
-   * the gate times out 45 s later with no cause. Every blank hydra render in
-   * the Kaggle shard runs had one of these.
-   */
   private static validateArgumentTypes(program: Node): string[] {
     const scope = this.collectNames(program);
-    const kindOf = (name: string): HydraTransformKind | undefined =>
-      Object.hasOwn(HYDRA_TRANSFORMS, name) ? HYDRA_TRANSFORMS[name] : undefined;
+    const kindOf = (name: string): HydraTransformKind | undefined => Object.hasOwn(HYDRA_TRANSFORMS, name) ? HYDRA_TRANSFORMS[name] : undefined;
     const isSource = (node: Node | null | undefined): boolean => {
       if (!node) return false;
       if (node.type === 'Identifier') return BUFFER.test(node.name) || scope.sources.has(node.name);
       if (node.type !== 'CallExpression' && node.type !== 'OptionalCallExpression') return false;
       const callee = node.callee;
       if (callee.type === 'Identifier') return kindOf(callee.name) === 'src' && !scope.shadowed.has(callee.name);
-      return (callee.type === 'MemberExpression' || callee.type === 'OptionalMemberExpression')
-        && callee.property.type === 'Identifier' && kindOf(callee.property.name) !== undefined && isSource(callee.object);
+      return (callee.type === 'MemberExpression' || callee.type === 'OptionalMemberExpression') && callee.property.type === 'Identifier' && kindOf(callee.property.name) !== undefined && isSource(callee.object);
     };
-    // A source on either side of a ternary or && / || still reaches the slot.
-    const mayBeSource = (node: Node): boolean => isSource(node)
-      || (node.type === 'ConditionalExpression' && (mayBeSource(node.consequent) || mayBeSource(node.alternate)))
+    const mayBeSource = (node: Node): boolean => isSource(node) || (node.type === 'ConditionalExpression' && (mayBeSource(node.consequent) || mayBeSource(node.alternate)))
       || (node.type === 'LogicalExpression' && (mayBeSource(node.left) || mayBeSource(node.right)));
-    // What hydra cannot use as a combine source. An array is fine there:
-    // hydra turns it into a vec4 uniform. A function must return an array too,
-    // since hydra calls .slice() on its result every frame; `.mult(() => 0.9)`
-    // throws `arr.slice is not a function` and the frame never draws.
-    // Only flag what is plainly a number, so a function returning a variable
-    // that might hold an array still passes.
     const plainNumber = (expr: Node | null | undefined): boolean => !!expr && (
-      expr.type === 'NumericLiteral' || expr.type === 'BinaryExpression'
-      || (expr.type === 'UnaryExpression' && expr.operator === '-')
-      || (expr.type === 'CallExpression' && expr.callee.type === 'MemberExpression'
-        && expr.callee.object.type === 'Identifier' && expr.callee.object.name === 'Math'));
+      expr.type === 'NumericLiteral' || expr.type === 'BinaryExpression' || (expr.type === 'UnaryExpression' && expr.operator === '-')
+      || (expr.type === 'CallExpression' && expr.callee.type === 'MemberExpression' && expr.callee.object.type === 'Identifier' && expr.callee.object.name === 'Math'));
     const returnsNumber = (fn: Node): boolean => {
       if (fn.type !== 'ArrowFunctionExpression' && fn.type !== 'FunctionExpression') return false;
       if (fn.body.type !== 'BlockStatement') return plainNumber(fn.body);
@@ -170,9 +87,7 @@ export class HydraValidator {
       walk(fn.body, (inner) => { if (inner.type === 'ReturnStatement') returned.push(inner.argument); });
       return returned.length > 0 && returned.every(plainNumber);
     };
-    const notASource = (node: Node | undefined): boolean => !node
-      || node.type === 'NumericLiteral' || node.type === 'StringLiteral' || node.type === 'BooleanLiteral'
-      || returnsNumber(node)
+    const notASource = (node: Node | undefined): boolean => !node || node.type === 'NumericLiteral' || node.type === 'StringLiteral' || node.type === 'BooleanLiteral' || returnsNumber(node)
       || (node.type === 'UnaryExpression' && node.argument.type === 'NumericLiteral')
       || (node.type === 'Identifier' && scope.numbers.has(node.name));
     const describe = (node: Node): string => {
@@ -185,17 +100,14 @@ export class HydraValidator {
       return (root.type === 'CallExpression' || root.type === 'OptionalCallExpression') && root.callee.type === 'Identifier'
         ? `${root.callee.name}(...)` : 'a value';
     };
-
     const found: { at: number; message: string }[] = [];
     walk(program, (node) => {
       if (node.type !== 'CallExpression' && node.type !== 'OptionalCallExpression') return;
       const callee = node.callee;
       const isMember = callee.type === 'MemberExpression' || callee.type === 'OptionalMemberExpression';
-      const name = callee.type === 'Identifier' ? callee.name
-        : isMember && callee.property.type === 'Identifier' ? callee.property.name : '';
+      const name = callee.type === 'Identifier' ? callee.name : isMember && callee.property.type === 'Identifier' ? callee.property.name : '';
       const kind = kindOf(name);
       if (!kind || NUMBERS_ONLY_EXCEPT.has(name)) return;
-      // A bare call is hydra only for a source the piece has not redefined.
       if (callee.type === 'Identifier' && (kind !== 'src' || scope.shadowed.has(name))) return;
       if (isMember && !isSource(callee.object)) return;
       const label = isMember ? `.${name}()` : `${name}()`;
@@ -221,30 +133,14 @@ export class HydraValidator {
     });
     return [...new Set(found.sort((x, y) => x.at - y.at).map((entry) => entry.message))];
   }
-
-  /**
-   * Chain shapes that throw at the first frame. Hydra chain methods push a
-   * transform and `return this`, so `core = comp.color(...)` makes core the
-   * same object as comp; feeding any of them back into that chain recurses
-   * until the shader compile dies ("Invalid string length", "Maximum call
-   * stack size exceeded"). Outputs (o0-o3) have no chain methods, and bare
-   * `src()` has no texture to read (`x.getTexture is not a function`).
-   */
   private static validateChainShape(program: Node): string[] {
     const errors = new Set<string>();
     const { shadowed } = this.collectNames(program);
     const isTransform = (name: string): boolean => Object.hasOwn(HYDRA_TRANSFORMS, name);
     const memberCall = (node: Node): node is CallExpression & { callee: MemberExpression } =>
-      node.type === 'CallExpression' && node.callee.type === 'MemberExpression'
-      && node.callee.property.type === 'Identifier' && isTransform(node.callee.property.name);
-    const chainBase = (node: Node): Node => {
-      let current = node;
-      while (memberCall(current)) current = current.callee.object;
-      return current;
-    };
-    const isSourceCall = (node: Node): boolean => node.type === 'CallExpression' && node.callee.type === 'Identifier'
-      && HYDRA_TRANSFORMS_SRC.has(node.callee.name) && !shadowed.has(node.callee.name);
-    // variable -> the chain object it points at, named by the first variable that held it
+      node.type === 'CallExpression' && node.callee.type === 'MemberExpression' && node.callee.property.type === 'Identifier' && isTransform(node.callee.property.name);
+    const chainBase = (node: Node): Node => { let current = node; while (memberCall(current)) current = current.callee.object; return current; };
+    const isSourceCall = (node: Node): boolean => node.type === 'CallExpression' && node.callee.type === 'Identifier' && HYDRA_TRANSFORMS_SRC.has(node.callee.name) && !shadowed.has(node.callee.name);
     const chainOf = new Map<string, string>();
     const rootOf = (expr: Node): string | undefined => {
       const base = chainBase(expr);
@@ -274,9 +170,7 @@ export class HydraValidator {
       if (node.type === 'VariableDeclarator' && node.id.type === 'Identifier') bindChain(node.id.name, node.init);
       if (node.type === 'AssignmentExpression' && node.left.type === 'Identifier') bindChain(node.left.name, node.right);
       if (node.type !== 'CallExpression') return;
-      if (node.callee.type === 'Identifier' && node.callee.name === 'src' && !shadowed.has('src') && node.arguments.length === 0) {
-        errors.add('Hydra src() needs a buffer to read: src(o0) for feedback, src(s0) for an input. Bare src() throws at the first frame');
-      }
+      if (node.callee.type === 'Identifier' && node.callee.name === 'src' && !shadowed.has('src') && node.arguments.length === 0) { errors.add('Hydra src() needs a buffer to read: src(o0) for feedback, src(s0) for an input. Bare src() throws at the first frame'); }
       if (!memberCall(node)) return;
       const receiver = node.callee.object;
       const method = (node.callee.property as { name: string }).name;
@@ -292,12 +186,6 @@ export class HydraValidator {
     });
     return [...errors];
   }
-
-  /**
-   * Names the piece binds. A source variable (const field = noise(3)) is a
-   * source; a function, parameter or non-source variable shadows any hydra
-   * source of the same name; a const bound to a plain number is a number.
-   */
   private static collectNames(program: Node): { sources: Set<string>; shadowed: Set<string>; numbers: Set<string> } {
     const sources = new Set<string>();
     const shadowed = new Set<string>();
@@ -311,7 +199,6 @@ export class HydraValidator {
       else if (pattern.type === 'ObjectPattern') pattern.properties.forEach((prop) => bind(prop.type === 'RestElement' ? prop : prop.value));
     };
     const bindParams = (params: Node[]): void => params.forEach(bind);
-    // Shadowing first, so `const noise = (x) => x; const field = noise(3)` does not make field a source.
     walk(program, (node) => {
       if (node.type === 'FunctionDeclaration' && node.id) shadowed.add(node.id.name);
       if (node.type === 'FunctionDeclaration' || node.type === 'FunctionExpression' || node.type === 'ArrowFunctionExpression') bindParams(node.params);
@@ -323,8 +210,7 @@ export class HydraValidator {
       if (node.type !== 'CallExpression' && node.type !== 'OptionalCallExpression') return false;
       const callee = node.callee;
       if (callee.type === 'Identifier') return HYDRA_TRANSFORMS_SRC.has(callee.name) && !shadowed.has(callee.name);
-      return (callee.type === 'MemberExpression' || callee.type === 'OptionalMemberExpression')
-        && callee.property.type === 'Identifier' && Object.hasOwn(HYDRA_TRANSFORMS, callee.property.name) && callsSource(callee.object);
+      return (callee.type === 'MemberExpression' || callee.type === 'OptionalMemberExpression') && callee.property.type === 'Identifier' && Object.hasOwn(HYDRA_TRANSFORMS, callee.property.name) && callsSource(callee.object);
     };
     walk(program, (node) => {
       if (node.type === 'VariableDeclarator' && node.id.type === 'Identifier') {
@@ -333,20 +219,10 @@ export class HydraValidator {
         else if (init && (init.type === 'NumericLiteral' || (init.type === 'UnaryExpression' && init.argument.type === 'NumericLiteral'))) numbers.add(node.id.name);
       }
     });
-    // A source name that is also a parameter or gets reassigned is not reliably a source.
-    walk(program, (node) => {
-      if (node.type === 'AssignmentExpression' && node.left.type === 'Identifier' && !callsSource(node.right)) sources.delete(node.left.name);
-    });
+    walk(program, (node) => { if (node.type === 'AssignmentExpression' && node.left.type === 'Identifier' && !callsSource(node.right)) sources.delete(node.left.name); });
     for (const name of shadowed) sources.delete(name);
     return { sources, shadowed, numbers };
   }
-
-  /**
-   * Hallucinated-name gate: a name that is neither a hydra global nor defined
-   * in the piece throws ReferenceError at runtime and kills the whole chain
-   * before .out() (live evidence: `flow is not defined` shipped as a scored
-   * artifact; #1756 `mx`, `a.fft` with audio off).
-   */
   private static validateIdentifiers(code: string): string[] {
     const errors: string[] = [];
     for (const name of findUndeclaredIdentifiers(code, { provided: HYDRA_SHELL_NAMES })) {
@@ -354,13 +230,6 @@ export class HydraValidator {
     }
     return errors;
   }
-
-  /**
-   * A zero multiplier in scale() collapses an axis to nothing and renders a
-   * black frame (W5 campaign run2: scale(1.02, 0, 0.08) → blank output).
-   * Flag literal-zero arguments in scale() calls so degenerate chains route
-   * to repair instead of shipping as black frames.
-   */
   private static validateDegenerateTransforms(code: string): string[] {
     const errors: string[] = [];
     const scaleCall = /\.scale\s*\(\s*([^)]*)\)/g;
@@ -373,30 +242,16 @@ export class HydraValidator {
     }
     return errors;
   }
-
-  /**
-   * Headless gallery/gauntlet previews cannot grant camera/screen/media input,
-   * so source buffers like s0 render blank even when the Hydra syntax is valid.
-   */
   private static validateHeadlessSources(code: string): string[] {
     const errors: string[] = [];
-
     if (/\bs\d+\.init(?:Cam|Screen|Video|Image)\s*\(/.test(code) || /\bsrc\s*\(\s*s\d+\s*\)/.test(code)) {
       errors.push('Hydra headless preview must use generated sources, not camera/screen/video/image input buffers like s0.initCam(), s0.initScreen(), or src(s0)');
     }
-
     return errors;
   }
-
-  /**
-   * Bare render()/render(all) asks Hydra to display the multi-output grid. If
-   * any output buffer is unwritten, the unused quadrant renders black; require
-   * render(oN) unless all four outputs are intentionally populated.
-   */
   private static validateRenderTarget(code: string): string[] {
     const errors: string[] = [];
     const writtenOutputs = this.collectWrittenOutputs(code);
-
     for (const match of code.matchAll(/\brender\s*\(\s*([^)]*)\s*\)/g)) {
       const target = match[1].trim();
       if (target === '' || /^all$/i.test(target)) {
@@ -406,147 +261,63 @@ export class HydraValidator {
         }
         continue;
       }
-
       if (/^o[0-3]$/.test(target) && !writtenOutputs.has(target)) {
         errors.push(`Hydra code renders ${target} but never writes .out(${target}); render a written output buffer to avoid blank frames`);
       }
     }
-
     return errors;
   }
-
   private static collectWrittenOutputs(code: string): Set<string> {
     const outputs = new Set<string>();
-    for (const match of code.matchAll(/\.out\s*\(\s*(o[0-3])?\s*\)/g)) {
-      outputs.add(match[1] || 'o0');
-    }
+    for (const match of code.matchAll(/\.out\s*\(\s*(o[0-3])?\s*\)/g)) { outputs.add(match[1] || 'o0'); }
     return outputs;
   }
-
-  /**
-   * Validate Hydra quality
-   */
   private static validateQuality(code: string): string[] {
     const errors: string[] = [];
-
-    // Check for invalid method chains
-    const invalidMethods = [
-      '.sin(',
-      '.cos(',
-      '.tan(',
-      '.sqrt(',
-      '.abs(',
-      '.pow(',
-      '.saturation(',
-      '.feedback(',
-      '.kaleidoscope(',
-      '.colorShift(',
-      '.post(',
-      '.screen(',
-      '.output(',
-    ];
+    const invalidMethods = ['.sin(', '.cos(', '.tan(', '.sqrt(', '.abs(', '.pow(', '.saturation(', '.feedback(', '.kaleidoscope(', '.colorShift(', '.post(', '.screen(', '.output(',];
     for (const method of invalidMethods) {
-      // Math.* inside time-callback arguments is legitimate Hydra animation
-      // (e.g. .rotate(()=>Math.sin(a.time))) — only bare calls ON SOURCES are
-      // invalid. Strip Math.* forms before the substring check.
       const stripped = code.replace(/Math\.(sin|cos|tan|sqrt|abs|pow)\s*\(/g, 'M_$1(');
       if (stripped.includes(method)) {
         errors.push(`Hydra code contains invalid method: ${method} - use math functions differently in Hydra`);
       }
     }
-
-    // Check for multiple outputs (valid in Hydra but warn if conflicting)
     const outCalls = (code.match(/\.out\(/g) || []).length;
-    if (outCalls === 0) {
-      errors.push('Hydra code must have at least one .out() call');
-    }
-    if (/\bloop\s*\(/.test(code)) {
-      errors.push('Hydra code contains invalid function: loop() - use Hydra chains and .out(), not p5-style loop control');
-    }
-    if (/\bs0\.(?:osc|noise|shape|voronoi|gradient|solid)\s*\(/.test(code)) {
-      errors.push('Hydra code contains invalid s0 source method - use osc(), noise(), shape(), voronoi(), gradient(), or solid() directly');
-    }
-    if (/\.(?:osc|noise|shape|voronoi|gradient|solid)\s*\(/.test(code)) {
-      errors.push('Hydra code contains invalid chained source method - use .add(osc(...)), .blend(noise(...)), or start a new source chain');
-    }
-
+    if (outCalls === 0) { errors.push('Hydra code must have at least one .out() call'); }
+    if (/\bloop\s*\(/.test(code)) { errors.push('Hydra code contains invalid function: loop() - use Hydra chains and .out(), not p5-style loop control'); }
+    if (/\bs0\.(?:osc|noise|shape|voronoi|gradient|solid)\s*\(/.test(code)) { errors.push('Hydra code contains invalid s0 source method - use osc(), noise(), shape(), voronoi(), gradient(), or solid() directly'); }
+    if (/\.(?:osc|noise|shape|voronoi|gradient|solid)\s*\(/.test(code)) { errors.push('Hydra code contains invalid chained source method - use .add(osc(...)), .blend(noise(...)), or start a new source chain'); }
     return errors;
   }
-
-  /**
-   * Validate Hydra semantics
-   */
   private static validateSemantics(code: string): string[] {
     const errors: string[] = [];
-
-    // Valid Hydra source functions
-    const validSources = new Set([
-      'osc', 'solid', 'gradient', 'noise', 'shape', 'voronoi',
-      'src', 'srcO0', 'srcO1', 'srcO2', 'srcO3'
-    ]);
-
-    // Valid Hydra transform/modulation functions
-    const validTransforms = new Set([
-      'color', 'colorama', 'invert', 'contrast', 'brightness', 'luma',
-      'thresh', 'posterize', 'saturate', 'hue',
-      'rotate', 'scale', 'scrollX', 'scrollY', 'repeat', 'repeatX', 'repeatY',
-      'kaleid', 'pixelate', 'modulate', 'modulateHue',
-      'blend', 'add', 'sub', 'layer', 'mask', 'mult',
-      'diff', 'o0', 'o1', 'o2', 'o3'
-    ]);
-
-    // Check for potential typos in function calls
+    const validSources = new Set(['osc', 'solid', 'gradient', 'noise', 'shape', 'voronoi', 'src', 'srcO0', 'srcO1', 'srcO2', 'srcO3']);
+    const validTransforms = new Set([ 'color', 'colorama', 'invert', 'contrast', 'brightness', 'luma', 'thresh', 'posterize', 'saturate', 'hue', 'rotate', 'scale', 'scrollX', 'scrollY', 'repeat', 'repeatX', 'repeatY', 'kaleid', 'pixelate', 'modulate', 'modulateHue', 'blend', 'add', 'sub', 'layer', 'mask', 'mult', 'diff', 'o0', 'o1', 'o2', 'o3' ]);
     const funcCalls = code.matchAll(/\b([a-zA-Z_][a-zA-Z0-9_]*)\s*\(/g);
     for (const match of funcCalls) {
       const funcName = match[1];
-      const isValid = validSources.has(funcName) || 
-                      validTransforms.has(funcName) ||
-                      this.isJavaScriptBuiltin(funcName) ||
-                      funcName === 'render' || funcName === 'setResolution' ||
+      const isValid = validSources.has(funcName) || validTransforms.has(funcName) || this.isJavaScriptBuiltin(funcName) || funcName === 'render' || funcName === 'setResolution' ||
                       funcName === 'initCam' || funcName === 'initScreen' ||
                       funcName === 'initVideo' || funcName === 'initImage';
-      
       if (!isValid) {
         // Could be a custom variable - don't error but could warn
       }
     }
-
-    // Check for s0.initCam() pattern (valid)
     if (/s\d+\.init(Cam|Screen|Video|Image)/.test(code)) {
       // Valid Hydra initialization pattern
     }
-
-    // Check for proper chain syntax
     const lines = code.split('\n');
     for (let i = 0; i < lines.length; i++) {
       const line = lines[i].trim();
       if (!line || line.startsWith('//')) continue;
-
-      // Lines should end with semicolon or be a valid chain
       if (!line.endsWith(';') && !line.endsWith(')') && !line.includes('.out(')) {
         // This is a style preference, not necessarily an error
       }
     }
-
     return errors;
   }
-
-  /**
-   * Check if a name is a JavaScript builtin
-   */
   private static isJavaScriptBuiltin(name: string): boolean {
-    const builtins = new Set([
-      'Array', 'Object', 'String', 'Number', 'Math', 'console', 'log',
-      'setTimeout', 'setInterval', 'clearTimeout', 'clearInterval',
-      'parseInt', 'parseFloat', 'JSON', 'Date'
-    ]);
+    const builtins = new Set(['Array', 'Object', 'String', 'Number', 'Math', 'console', 'log', 'setTimeout', 'setInterval', 'clearTimeout', 'clearInterval', 'parseInt', 'parseFloat', 'JSON', 'Date']);
     return builtins.has(name);
   }
-
-  /**
-   * Get minimum size requirement for Hydra code
-   */
-  static getMinSize(): number {
-    return 150; // Hydra needs at least source + output
-  }
+  static getMinSize(): number { return 150; }
 }

@@ -1,26 +1,11 @@
-/**
- * SinterEvaluatorGrowthQueue
- *
- * Turns baseline + cleaned dataset outputs into a concrete next-labeling queue.
- * It does not call models or mutate the archive; it prioritizes examples that
- * would most improve the evaluator dataset.
- */
-
+import { asRecord, stringValue } from '../utils/canonicalJson.js';
 import { promises as fs } from 'node:fs';
+import { writeFileAtomic } from '../utils/atomicWrite.js';
+import { canonicalStorePath, withFileLock } from '../utils/fileLock.js';
 import { homedir } from 'node:os';
 import path from 'node:path';
-import { isCreativeLabelAdmitted, type CreativeLabelAdmission }
-  from './CreativeLabelAdmission.js';
-
-export interface GrowthQueueOptions {
-  cleanedDatasetDir: string;
-  baselineDir: string;
-  outputDir: string;
-  /** Where ratings_to_negatives.py writes owner-downvotes.jsonl (learning/); defaults to the dataset dir. */
-  ownerDownvotesFile?: string;
-  now?: string;
-}
-
+import { isCreativeLabelAdmitted, type CreativeLabelAdmission } from './CreativeLabelAdmission.js';
+export interface GrowthQueueOptions { cleanedDatasetDir: string; baselineDir: string; outputDir: string; ownerDownvotesFile?: string; now?: string; }
 export interface GrowthQueueItem {
   priority: number;
   kind: 'baseline_error' | 'quarantined_hard_negative' | 'judge_hard_negative' | 'owner_downvote' | 'bucket_gap' | 'domain_gap';
@@ -28,30 +13,19 @@ export interface GrowthQueueItem {
   reason: string;
   payload: Record<string, unknown>;
 }
-
 export interface GrowthQueueReport {
   schemaVersion: 1;
   createdAt: string;
   cleanedDatasetDir: string;
   baselineDir: string;
   outputDir: string;
-  counts: {
-    queueItems: number;
-    baselineErrors: number;
-    quarantineItems: number;
-    judgeNegatives: number;
-    bucketGaps: number;
-    domainGaps: number;
-  };
+  counts: { queueItems: number; baselineErrors: number; quarantineItems: number; judgeNegatives: number; bucketGaps: number; domainGaps: number; };
   topActions: Record<string, number>;
   nextTargets: string[];
-  /** Input lines that were not valid JSON; the valid rows around them are still used. */
   malformedRows: { file: string; line: number }[];
 }
-
 const TARGET_MIN_BUCKET_PRIMARY = 75;
 const TARGET_MIN_DOMAIN_PRIMARY = 20;
-
 export async function buildEvaluatorGrowthQueue(options: GrowthQueueOptions): Promise<GrowthQueueReport> {
   const malformed: { file: string; line: number }[] = [];
   const readRows = (filePath: string) => readRowsInto(filePath, malformed);
@@ -74,7 +48,6 @@ export async function buildEvaluatorGrowthQueue(options: GrowthQueueOptions): Pr
     })
     .map((row) => stringValue(asRecord(row).id))
     .filter((id): id is string => id !== undefined));
-
   for (const error of baselineErrors.slice(0, 100)) {
     const record = asRecord(error);
     const source = stringValue(record.source);
@@ -90,7 +63,6 @@ export async function buildEvaluatorGrowthQueue(options: GrowthQueueOptions): Pr
       payload: pick(record, ['id', 'source', 'domain', 'actual', 'predicted', 'numericScore', 'model']),
     });
   }
-
   for (const row of quarantineRows.slice(0, 100)) {
     const record = asRecord(row);
     const id = stringValue(record.id);
@@ -98,12 +70,9 @@ export async function buildEvaluatorGrowthQueue(options: GrowthQueueOptions): Pr
     const metadata = asRecord(record.metadata);
     const reasons = Array.isArray(metadata.quarantineReasons) ? metadata.quarantineReasons.map(String) : [];
     const input = asRecord(record.input);
-    const admission = asRecord(asRecord(record.label).creative_label) as unknown as
-      CreativeLabelAdmission;
-    const admitted = isCreativeLabelAdmitted(admission, 'hard-negative')
-      && stringValue(input.artifact_sha256) === admission.artifactDigest;
-    if (admitted && reasons.some((reason) => reason.includes('too_dark') || reason.includes('washout')
-      || reason.includes('highlight-clipped') || reason.includes('bad_render'))) {
+    const admission = asRecord(asRecord(record.label).creative_label) as unknown as CreativeLabelAdmission;
+    const admitted = isCreativeLabelAdmitted(admission, 'hard-negative') && stringValue(input.artifact_sha256) === admission.artifactDigest;
+    if (admitted && reasons.some((reason) => reason.includes('too_dark') || reason.includes('washout') || reason.includes('highlight-clipped') || reason.includes('bad_render'))) {
       queue.push({
         priority: 85,
         kind: 'quarantined_hard_negative',
@@ -113,8 +82,6 @@ export async function buildEvaluatorGrowthQueue(options: GrowthQueueOptions): Pr
       });
     }
   }
-
-  // Judge/scoring evidence below the floor: signed hard-negative labels become next-rescore targets.
   for (const row of newestUnique(judgeNegativeRows, 200)) {
     const record = asRecord(row);
     const input = asRecord(record.input);
@@ -124,7 +91,6 @@ export async function buildEvaluatorGrowthQueue(options: GrowthQueueOptions): Pr
       && stringValue(input.artifact_sha256) === admission.artifactDigest) {
       const metadata = asRecord(record.metadata);
       queue.push({
-        // Legacy backfill has no signed Create receipt, so it ranks below live judge evidence.
         priority: admission.trustKind === 'legacy-backfill-judge' ? 40 : 80,
         kind: 'judge_hard_negative',
         action: 'rescore',
@@ -133,10 +99,6 @@ export async function buildEvaluatorGrowthQueue(options: GrowthQueueOptions): Pr
       });
     }
   }
-
-  // Owner thumbs-downs (learning/owner-downvotes.jsonl from ratings_to_negatives.py). These are
-  // advisory queue items, not signed labels: reason `mud-camo` means the deterministic overmixed
-  // detector agreed, so the judge should be rescored against this piece.
   for (const row of newestUnique(ownerDownvoteRows, 200)) {
     const record = asRecord(row);
     if (record.vote !== 'down' || !stringValue(record.id)) continue;
@@ -151,7 +113,6 @@ export async function buildEvaluatorGrowthQueue(options: GrowthQueueOptions): Pr
       payload: { id: stringValue(record.uid) ?? record.id, seat: record.seat, reason: record.reason, measure: record.measure },
     });
   }
-
   const byBucket = countBy(primaryRows, (row) => stringValue(asRecord(asRecord(row).target).scoreBucket) ?? 'unknown');
   for (const [bucket, count] of Object.entries(byBucket)) {
     if (count < TARGET_MIN_BUCKET_PRIMARY) {
@@ -175,7 +136,6 @@ export async function buildEvaluatorGrowthQueue(options: GrowthQueueOptions): Pr
       });
     }
   }
-
   const byDomain = countBy(primaryRows, (row) => stringValue(asRecord(asRecord(row).input).domain) ?? 'unknown');
   for (const [domain, count] of Object.entries(byDomain)) {
     if (count < TARGET_MIN_DOMAIN_PRIMARY) {
@@ -188,16 +148,16 @@ export async function buildEvaluatorGrowthQueue(options: GrowthQueueOptions): Pr
       });
     }
   }
-
   queue.sort((a, b) => b.priority - a.priority);
   await fs.mkdir(options.outputDir, { recursive: true });
-  await writeJsonl(path.join(options.outputDir, 'growth-queue.jsonl'), queue);
-  const report = { ...makeReport(options, queue), malformedRows: malformed };
-  await fs.writeFile(path.join(options.outputDir, 'growth-report.json'), `${JSON.stringify(report, null, 2)}\n`);
-  await fs.writeFile(path.join(options.outputDir, 'growth-report.md'), renderReport(report, queue.slice(0, 25)));
-  return report;
+  return withFileLock(path.join(canonicalStorePath(options.outputDir), '.dataset-export.lock'), async () => {
+    await writeJsonl(path.join(options.outputDir, 'growth-queue.jsonl'), queue);
+    const report = { ...makeReport(options, queue), malformedRows: malformed };
+    await writeFileAtomic(path.join(options.outputDir, 'growth-report.md'), renderReport(report, queue.slice(0, 25)));
+    await writeFileAtomic(path.join(options.outputDir, 'growth-report.json'), `${JSON.stringify(report, null, 2)}\n`);
+    return report;
+  });
 }
-
 function makeReport(options: GrowthQueueOptions, queue: GrowthQueueItem[]): Omit<GrowthQueueReport, 'malformedRows'> {
   const topActions = countBy(queue, (item) => item.action);
   return {
@@ -215,15 +175,9 @@ function makeReport(options: GrowthQueueOptions, queue: GrowthQueueItem[]): Omit
       domainGaps: queue.filter((item) => item.kind === 'domain_gap').length,
     },
     topActions,
-    nextTargets: [
-      'Convert baseline errors into explicit human/rescore labels.',
-      'Promote quarantined hard negatives into a dedicated poor/fail eval set.',
-      'Fill underrepresented primary buckets, especially poor and marginal.',
-      'Balance primary labels per visual domain before LoRA.',
-    ],
+    nextTargets: [ 'Convert baseline errors into explicit human/rescore labels.', 'Promote quarantined hard negatives into a dedicated poor/fail eval set.', 'Fill underrepresented primary buckets, especially poor and marginal.', 'Balance primary labels per visual domain before LoRA.', ],
   };
 }
-
 function renderReport(report: GrowthQueueReport, top: GrowthQueueItem[]): string {
   return [
     '# SINTER evaluator data growth queue',
@@ -249,8 +203,6 @@ function renderReport(report: GrowthQueueReport, top: GrowthQueueItem[]): string
     '',
   ].join('\n');
 }
-
-/** Every valid row; a corrupt line is recorded, never allowed to discard its neighbours. A missing file is empty. */
 async function readRowsInto(filePath: string, malformed: { file: string; line: number }[]): Promise<unknown[]> {
   let text: string;
   try { text = await fs.readFile(filePath, 'utf8'); } catch (error) {
@@ -264,8 +216,6 @@ async function readRowsInto(filePath: string, malformed: { file: string; line: n
   });
   return rows;
 }
-
-/** Newest first, one row per id (a replayed append must not queue the same piece twice), capped. */
 function newestUnique(rows: unknown[], cap: number): unknown[] {
   const seen = new Set<string>(); const out: unknown[] = [];
   for (const row of [...rows].reverse()) {
@@ -276,12 +226,10 @@ function newestUnique(rows: unknown[], cap: number): unknown[] {
   }
   return out;
 }
-
 async function writeJsonl(filePath: string, rows: unknown[]): Promise<void> {
   const body = rows.map((row) => JSON.stringify(row)).join('\n');
-  await fs.writeFile(filePath, body.length > 0 ? `${body}\n` : '');
+  await writeFileAtomic(filePath, body.length > 0 ? `${body}\n` : '');
 }
-
 function countBy<T>(rows: T[], keyFn: (row: T) => string): Record<string, number> {
   const out: Record<string, number> = {};
   for (const row of rows) {
@@ -290,23 +238,11 @@ function countBy<T>(rows: T[], keyFn: (row: T) => string): Record<string, number
   }
   return out;
 }
-
-function pick(record: Record<string, unknown>, keys: string[]): Record<string, unknown> {
-  return Object.fromEntries(keys.map((key) => [key, record[key]]).filter(([, value]) => value !== undefined));
-}
-
+function pick(record: Record<string, unknown>, keys: string[]): Record<string, unknown> { return Object.fromEntries(keys.map((key) => [key, record[key]]).filter(([, value]) => value !== undefined)); }
 function displayPath(filePath: string): string {
   const home = homedir();
   if (filePath.startsWith(`${home}${path.sep}`)) return `~${filePath.slice(home.length)}`;
   const cwd = process.cwd();
   if (filePath.startsWith(`${cwd}${path.sep}`)) return `repo:${filePath.slice(cwd.length + 1)}`;
   return path.isAbsolute(filePath) ? `external:${path.basename(filePath)}` : filePath;
-}
-
-function asRecord(value: unknown): Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {};
-}
-
-function stringValue(value: unknown): string | undefined {
-  return typeof value === 'string' && value.length > 0 ? value : undefined;
 }

@@ -1,15 +1,16 @@
 import { writeFile } from 'node:fs/promises';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-interface FakeRequest {
-  url: () => string;
+interface FakeRoute {
+  request: () => { url: () => string };
   continue: ReturnType<typeof vi.fn>;
   abort: ReturnType<typeof vi.fn>;
+  fulfill: ReturnType<typeof vi.fn>;
 }
 
 const { mockLaunch, mockRequestHandlers } = vi.hoisted(() => {
   const mockLaunch = vi.fn();
-  const mockRequestHandlers: Array<(req: FakeRequest) => void> = [];
+  const mockRequestHandlers: Array<(route: FakeRoute) => void> = [];
   return { mockLaunch, mockRequestHandlers };
 });
 
@@ -17,8 +18,8 @@ vi.mock('../../src/utils/browserAssetFallbacks.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../src/utils/browserAssetFallbacks.js')>()),
   resolveChromiumExecutablePath: () => '/opt/chromium',
 }));
-vi.mock('puppeteer', () => ({
-  default: { launch: mockLaunch },
+vi.mock('playwright', () => ({
+  chromium: { launch: mockLaunch },
 }));
 
 // Avoid needing ffmpeg.
@@ -31,26 +32,27 @@ vi.mock('../../src/export/VideoExporter.js', () => ({
 
 import { CanvasRecorder } from '../../src/render/CanvasRecorder.js';
 
-function makeRequest(url: string): FakeRequest {
+function makeRequest(url: string): FakeRoute {
   return {
-    url: () => url,
+    request: () => ({ url: () => url }),
     continue: vi.fn().mockResolvedValue(undefined),
     abort: vi.fn().mockResolvedValue(undefined),
+    fulfill: vi.fn().mockResolvedValue(undefined),
   };
 }
 
 function makeMockPage() {
   return {
-    setViewport: vi.fn().mockResolvedValue(undefined),
-    setRequestInterception: vi.fn().mockResolvedValue(undefined),
+    setViewportSize: vi.fn().mockResolvedValue(undefined),
+    route: vi.fn(async (_pattern: string, handler: unknown) => {
+      mockRequestHandlers.push(handler as (route: FakeRoute) => void);
+    }),
     setContent: vi.fn().mockResolvedValue(undefined),
     waitForSelector: vi.fn().mockResolvedValue(undefined),
     evaluate: vi.fn().mockResolvedValue(undefined),
     // totalFrames = floor(fps*duration); keep it 0 so no real screenshots needed.
     $: vi.fn().mockResolvedValue({ screenshot: vi.fn().mockResolvedValue(undefined) }),
-    on: vi.fn((event: string, handler: unknown) => {
-      if (event === 'request') mockRequestHandlers.push(handler as (req: FakeRequest) => void);
-    }),
+    on: vi.fn(),
   };
 }
 

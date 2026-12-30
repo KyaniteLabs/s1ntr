@@ -1,15 +1,11 @@
 #!/usr/bin/env node
-/**
- * MECE cluster inventory/diagnose job (UMD-V2 M*).
- * Diagnose mode is plan-only: writes allowlisted JSON under docs/tmp/mece — no product mutate.
- */
 import fs from 'node:fs';
 import path from 'node:path';
 import { buildLedger } from './inventory.mjs';
 import { buildManifest } from './manifest.mjs';
 import { assertBudget, loadBudget } from './budget.mjs';
 import { CLUSTERS } from './clusters.mjs';
-
+import { isMainModule } from '../lib/isMainModule.mjs';
 export function diagnoseCluster(clusterId, cwd = process.cwd(), opts = {}) {
   if (!CLUSTERS[clusterId]) {
     throw new Error(`unknown cluster: ${clusterId}`);
@@ -37,14 +33,12 @@ export function diagnoseCluster(clusterId, cwd = process.cwd(), opts = {}) {
   };
   const body = JSON.stringify(plan, null, 2);
   plan.planBytes = body.length;
-  // pad to dual-green diagnose seat min if used as panel input
   while (plan.planBytes < 200) {
     plan.findings.push({ severity: 'info', message: 'padding for planBytes floor' });
     plan.planBytes = JSON.stringify(plan).length;
   }
   return plan;
 }
-
 export function main(argv = process.argv.slice(2)) {
   const clusterId = argv[0];
   if (!clusterId) {
@@ -59,7 +53,6 @@ export function main(argv = process.argv.slice(2)) {
   const plan = diagnoseCluster(clusterId);
   fs.mkdirSync(path.dirname(out), { recursive: true });
   fs.writeFileSync(out, JSON.stringify(plan, null, 2));
-  // advance ledger status for cluster
   const ledgerPath = path.join(process.cwd(), '.quality/mece/ledger.json');
   let ledger = buildLedger();
   if (fs.existsSync(ledgerPath)) {
@@ -77,5 +70,4 @@ export function main(argv = process.argv.slice(2)) {
   fs.writeFileSync(ledgerPath, JSON.stringify(ledger, null, 2));
   console.log(JSON.stringify({ ok: true, clusterId, out, planBytes: plan.planBytes }, null, 2));
 }
-
-if (process.argv[1]?.endsWith('diagnose-cluster.mjs')) main();
+if (isMainModule(import.meta.url, process.argv[1])) main();

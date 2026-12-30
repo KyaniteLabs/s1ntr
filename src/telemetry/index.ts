@@ -26,7 +26,6 @@ export {
   type EventLedgerQuery,
   type ToolErrorClass,
 } from './EventLedger.js';
-
 export {
   laneForEvent,
   type GenerationScoredPayload,
@@ -42,12 +41,23 @@ export {
   type EventPayloadByName,
   type KnownEventName,
 } from './events.js';
-
+export { resolveHarnessSeat, resolveHarnessSeatModel, recordHarnessLaneEvent, scrubLedgerReason, type HarnessSeatAttribution, type RecordHarnessLaneResult, } from './harnessLane.js';
 export {
-  resolveHarnessSeat,
-  resolveHarnessSeatModel,
-  recordHarnessLaneEvent,
-  scrubLedgerReason,
-  type HarnessSeatAttribution,
-  type RecordHarnessLaneResult,
-} from './harnessLane.js';
+  ALL_FAILURE_LOCI,
+  ALL_RECOVERY_TIERS,
+  DEFAULT_QUANT_COLLAPSE_BENCH_THRESHOLD,
+  DEFAULT_CONSECUTIVE_SEVERE_BENCH_THRESHOLD,
+  detectQuantCollapse,
+  detectDegenerateJudgeOutput,
+  classifyFailure,
+  shouldBenchLane,
+  LaneHealthTracker,
+  type FailureLocus,
+  type RecoveryTier,
+  type QuantCollapseSignal,
+  type QuantCollapseReport,
+  type FailureInput,
+  type ClassifiedFailure,
+  type LaneAttemptRecord,
+  type LaneHealthVerdict,
+} from './FailureTaxonomy.js';

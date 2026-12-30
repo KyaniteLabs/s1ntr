@@ -261,12 +261,15 @@ const broken = "</script>";
 console.log(broken);
       `;
 
+      const baseline = GenericWrapper.wrap('const synth = new Tone.Synth().toDestination();\nconsole.log("ok");', { domain: 'tone' });
       const wrapped = GenericWrapper.wrap(code, { domain: 'tone' });
-      // isHTMLFragment routes this to wrapToneHTML; the only </script> tags in
-      // the page must be the wrapper's own (audio scope + CDN + inline = 3) —
-      // the artwork's literal must never add a fourth.
+      // isHTMLFragment routes this to wrapToneHTML; the wrapper's own script
+      // tags (audio scope + CDN + DOM proxy + inline = 4) must remain unchanged —
+      // the artwork's literal must never add an extra closing tag.
+      const baselineCloses = baseline.match(/<\/script>/g) ?? [];
       const closes = wrapped.match(/<\/script>/g) ?? [];
-      expect(closes.length).toBe(3);
+      expect(baselineCloses.length).toBe(4);
+      expect(closes.length).toBe(baselineCloses.length);
     });
 
     it('hydra wrapper does not corrupt artwork template literals', () => {

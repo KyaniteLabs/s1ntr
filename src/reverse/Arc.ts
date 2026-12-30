@@ -1,33 +1,11 @@
-/**
- * Arc schema for reverse mode: the energy shape a piece of music must follow.
- * `{sections:[{t_start,t_end,energy 0..1,label}], cues:[{t,kind}]}`.
- */
 export const CUE_KINDS = ['hit', 'drop', 'cut'] as const;
 export type CueKind = (typeof CUE_KINDS)[number];
-
-export interface ArcSection {
-  readonly t_start: number;
-  readonly t_end: number;
-  readonly energy: number;
-  readonly label: string;
-}
-export interface ArcCue {
-  readonly t: number;
-  readonly kind: CueKind;
-}
-/** How the piece ends: a final hit (default) or a phrase that fades out with no hit. */
+export interface ArcSection { readonly t_start: number; readonly t_end: number; readonly energy: number; readonly label: string; }
+export interface ArcCue { readonly t: number; readonly kind: CueKind; }
 export const ARC_ENDINGS = ['hit', 'phrase-out'] as const;
 export type ArcEnding = (typeof ARC_ENDINGS)[number];
-
-export interface Arc {
-  readonly sections: readonly ArcSection[];
-  readonly cues: readonly ArcCue[];
-  readonly ending?: ArcEnding;
-}
-
+export interface Arc { readonly sections: readonly ArcSection[]; readonly cues: readonly ArcCue[]; readonly ending?: ArcEnding; }
 const isNum = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
-
-/** Returns every problem found (empty array = valid). */
 export function arcProblems(input: unknown): string[] {
   const problems: string[] = [];
   if (!input || typeof input !== 'object') return ['arc must be an object'];
@@ -35,9 +13,7 @@ export function arcProblems(input: unknown): string[] {
   if (ending !== undefined && !ARC_ENDINGS.includes(ending as ArcEnding)) {
     problems.push(`ending must be one of ${ARC_ENDINGS.join('|')}`);
   }
-  if (!Array.isArray(sections) || sections.length === 0) {
-    problems.push('sections must be a non-empty array');
-  } else {
+  if (!Array.isArray(sections) || sections.length === 0) { problems.push('sections must be a non-empty array'); } else {
     let prevEnd = -Infinity;
     sections.forEach((s: Record<string, unknown>, i) => {
       const at = `sections[${i}]`;
@@ -62,27 +38,22 @@ export function arcProblems(input: unknown): string[] {
   }
   return problems;
 }
-
 export class ArcValidationError extends Error {
   constructor(readonly problems: readonly string[], source: string) {
     super(`REVERSE_ARC_INVALID: ${source}: ${problems.join('; ')}`);
     this.name = 'ArcValidationError';
   }
 }
-
-/** Validate and return a frozen, normalized arc (cues default to []). */
 export function validateArc(input: unknown, source = 'arc'): Arc {
   const problems = arcProblems(input);
   if (problems.length) throw new ArcValidationError(problems, source);
   const raw = input as { sections: ArcSection[]; cues?: ArcCue[]; ending?: ArcEnding };
   return Object.freeze({
-    sections: Object.freeze(raw.sections.map((s) => Object.freeze({
-      t_start: s.t_start, t_end: s.t_end, energy: s.energy, label: s.label.trim() }))),
+    sections: Object.freeze(raw.sections.map((s) => Object.freeze({ t_start: s.t_start, t_end: s.t_end, energy: s.energy, label: s.label.trim() }))),
     cues: Object.freeze((raw.cues ?? []).map((c) => Object.freeze({ t: c.t, kind: c.kind }))),
     ...(raw.ending ? { ending: raw.ending } : {}),
   });
 }
-
 export function parseArcJson(text: string, source: string): Arc {
   let parsed: unknown;
   try { parsed = JSON.parse(text); } catch (e) {
@@ -90,8 +61,6 @@ export function parseArcJson(text: string, source: string): Arc {
   }
   return validateArc(parsed, source);
 }
-
-/** Cues file: either a bare array or `{cues:[...]}`. */
 export function parseCuesJson(text: string, source: string): readonly ArcCue[] {
   let parsed: unknown;
   try { parsed = JSON.parse(text); } catch (e) {
@@ -103,25 +72,16 @@ export function parseCuesJson(text: string, source: string): readonly ArcCue[] {
   if (problems.length) throw new ArcValidationError(problems, source);
   return Object.freeze((cues as ArcCue[]).map((c) => Object.freeze({ t: c.t, kind: c.kind })));
 }
-
-/** Energy of the arc at time t (the section covering t, else the nearest end). */
 export function arcEnergyAt(arc: Arc, t: number): number {
   for (const s of arc.sections) if (t >= s.t_start && t < s.t_end) return s.energy;
   const last = arc.sections[arc.sections.length - 1];
   return t >= last.t_end ? last.energy : arc.sections[0].energy;
 }
-
 export function round(v: number, digits = 3): number {
   const f = 10 ** digits;
   return Math.round(v * f) / f;
 }
-
-/**
- * Turn an energy curve (one value per frame, frame length `hop` s) into sections
- * by splitting where the level steps by more than `threshold` between frames.
- */
-export function curveToSections(curve: readonly number[], hop: number, opts: {
-  threshold?: number; minFrames?: number; labelPrefix?: string } = {}): ArcSection[] {
+export function curveToSections(curve: readonly number[], hop: number, opts: { threshold?: number; minFrames?: number; labelPrefix?: string } = {}): ArcSection[] {
   if (curve.length === 0) return [];
   const threshold = opts.threshold ?? 0.2;
   const minFrames = Math.max(1, opts.minFrames ?? 2);

@@ -3,7 +3,7 @@ import {
   getCreativeVocabularyDomainsForRuntimeDomain,
   buildCreativePreferencePromptHints,
   createCreativePreferenceSuggestion,
-} from '../../../src/chat/CreativePreferenceGuide.js';
+} from '../../../src/conversation/CreativePreferenceGuide.js';
 
 const { mockInfer, mockBuildHints, mockCollectQuestions } = vi.hoisted(() => ({
   mockInfer: vi.fn().mockReturnValue({}),

@@ -11,8 +11,8 @@ import { createServer, type Server } from 'node:http';
 import { readFile, mkdtemp, writeFile, mkdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve, sep } from 'node:path';
-import puppeteer from 'puppeteer';
-import type { Browser, Page } from 'puppeteer';
+import { chromium } from 'playwright';
+import type { Browser, Page } from 'playwright';
 import { HTMLWrapper } from '../../src/utils/htmlWrapper.js';
 import { resolveChromiumExecutablePath, isPuppeteerChromeCompatible } from '../../src/utils/browserAssetFallbacks.js';
 import { vendorRoot } from '../../src/utils/vendorAssets.js';
@@ -106,7 +106,7 @@ describe('offline rendering of vendored artifacts (#924)', () => {
     baseUrl = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
 
     const executablePath = resolveChromiumExecutablePath({ skipInstall: true });
-    browser = await puppeteer.launch({
+    browser = await chromium.launch({
       headless: true,
       ...(executablePath && isPuppeteerChromeCompatible(executablePath) ? { executablePath } : {}),
       args: ['--no-sandbox', '--disable-dev-shm-usage'],
@@ -122,13 +122,13 @@ describe('offline rendering of vendored artifacts (#924)', () => {
     const page = await browser.newPage();
     try {
       // Network egress BLOCKED: only the loopback artifact server may answer.
-      await page.setRequestInterception(true);
-      page.on('request', (req) => {
-        if (req.url().startsWith(baseUrl)) {
-          void req.continue();
+      await page.route('**/*', (route) => {
+        const url = route.request().url();
+        if (url.startsWith(baseUrl)) {
+          void route.continue();
         } else {
-          blocked.push(req.url());
-          void req.abort('failed');
+          blocked.push(url);
+          void route.abort('failed');
         }
       });
       const pageErrors: string[] = [];

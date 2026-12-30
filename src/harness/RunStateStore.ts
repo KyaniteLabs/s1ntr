@@ -1,39 +1,13 @@
-/**
- * RunStateStore - Persist and detect resumable self-improvement runs
- *
- * When a run is interrupted or exhausts its step budget, this module
- * writes enough state to .omx/run-state.json so a subsequent run
- * can detect it and resume instead of starting from zero.
- *
- * This is NOT a replacement for LocalCheckpoint - that handles git commits.
- * This handles the runtime resume-detection layer on top.
- *
- * Semantic boundaries define safe resume points:
- * - run_created: initial state, no work done
- * - plan_committed: LLM has committed to a plan
- * - mutation_applied: a file mutation has been applied
- * - verification_started: build/test verification started
- * - verification_finished: verification completed
- * - interrupted: process was interrupted mid-run
- * - completed: run finished successfully
- * - failed: run failed terminally
- */
-
-import { readFile, writeFile, mkdir } from 'node:fs/promises';
+import { readFile, mkdir, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { writeFileAtomic } from '../utils/atomicWrite.js';
 import { isEnoent } from '../utils/errors.js';
+import { withFileLock } from '../utils/fileLock.js';
 import { Logger } from '../utils/Logger.js';
 import { Status, describeStatusLifecycle, formatStatusNextAction, isResumableStatus } from '../types/status.js';
-
 const execFileAsync = promisify(execFile);
-
-/**
- * Semantic boundaries for run state.
- * Resume is only allowed from committed boundaries.
- */
 export enum SemanticBoundary {
   RUN_CREATED = 'run_created',
   PLAN_COMMITTED = 'plan_committed',
@@ -44,117 +18,125 @@ export enum SemanticBoundary {
   COMPLETED = 'completed',
   FAILED = 'failed',
 }
-
-/**
- * Verification state snapshot for resume context.
- */
-export interface VerificationState {
-  /** Whether the last verification passed */
-  passed: boolean;
-  /** Type of verification (build, test, typecheck) */
-  type: string;
-  /** Error message if verification failed */
-  error?: string;
-  /** ISO timestamp */
-  timestamp: string;
-}
-
-/**
- * Workspace fingerprint for detecting changes between runs.
- */
-export interface WorkspaceFingerprint {
-  /** Git HEAD commit hash */
-  gitHead: string;
-  /** Git branch name */
-  gitBranch: string;
-  /** Whether working tree is clean */
-  workingTreeClean: boolean;
-  /** Timestamp when fingerprint was taken */
-  timestamp: string;
-}
-
+export interface VerificationState { passed: boolean; type: string; error?: string; timestamp: string; }
+export interface WorkspaceFingerprint { gitHead: string; gitBranch: string; workingTreeClean: boolean; timestamp: string; }
 export interface RunState {
-  /** Unique run identifier */
   runId: string;
-  /** Task ID of the suspended run */
   taskId: string;
-  /** Task title */
   taskTitle: string;
-  /** Task description */
   taskDescription: string;
-  /** Status when suspended */
   status: Status.SUSPENDED;
-  /** Current semantic boundary */
   phase: SemanticBoundary;
-  /** Steps completed before suspension */
   stepsCompleted: number;
-  /** Maximum steps in original budget */
   maxSteps: number;
-  /** Whether to continue until done */
   continueUntilDone: boolean;
-  /** ISO timestamp of when the run started */
   startedAt: string;
-  /** ISO timestamp of when the run was suspended */
   suspendedAt: string;
-  /** Git commit hash of the last checkpoint (if any) */
   lastCheckpointHash?: string;
-  /** File hints that were already explored */
   exploredPaths: string[];
-  /** Summary of what was accomplished */
   progressSummary: string;
-  /** Whether the run had made mutations before suspension */
   hadMutations: boolean;
-  /** Whether a mutation has been applied and not yet verified */
   mutationApplied: boolean;
-  /** Last verification state */
   lastVerification?: VerificationState;
-  /** Most recent planning-stage failure receipt */
   lastPlanError?: string;
-  /** Workspace fingerprint at time of suspension */
   workspaceFingerprint?: WorkspaceFingerprint;
-  /** Reason for interruption (if interrupted) */
   interruptionReason?: string;
-  /** Files that were mutated in this run */
   mutatedFiles: string[];
-  /** Active bounded-focus file when the run was suspended */
   activeFocusFile?: string;
-  /** Index into primaryFiles for the active focus */
   activeFocusIndex?: number;
-  /** Remaining inspection reads for the active focus */
   focusInspectionBudgetRemaining?: number;
-  /** Current focus status */
   focusStatus?: 'unresolved' | 'committed' | 'rejected';
-  /** Whether the one-off adjacent read allowance has been used */
   focusAdjacentFileUsed?: boolean;
-  /** Last explicit focus decision */
   focusDecision?: 'reject' | 'resolve';
-  /** When the last explicit focus decision was made */
   focusDecisionAt?: string;
 }
-
 const RUN_STATE_DIR = '.omx';
 const RUN_STATE_FILE = 'run-state.json';
-
-function runStatePath(cwd?: string): string {
-  return join(cwd ?? process.cwd(), RUN_STATE_DIR, RUN_STATE_FILE);
+const KNOWN_STATUS_VALUES = new Set<string>(Object.values(Status));
+function isPlainObj(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
-
-/**
- * Save run state for later resume
- */
-export async function saveRunState(state: RunState, cwd?: string): Promise<void> {
+function isValidResumableRunState(value: unknown): value is RunState {
+  if (!isPlainObj(value)) return false;
+  const s = value as Partial<RunState>;
+  const fpOk = s.workspaceFingerprint === undefined || (
+    isPlainObj(s.workspaceFingerprint)
+    && typeof s.workspaceFingerprint.gitHead === 'string' && s.workspaceFingerprint.gitHead.length > 0
+    && typeof s.workspaceFingerprint.gitBranch === 'string'
+    && typeof s.workspaceFingerprint.workingTreeClean === 'boolean'
+    && typeof s.workspaceFingerprint.timestamp === 'string'
+  );
+  const verOk = s.lastVerification === undefined || (
+    isPlainObj(s.lastVerification)
+    && typeof s.lastVerification.passed === 'boolean'
+    && typeof s.lastVerification.type === 'string'
+    && typeof s.lastVerification.timestamp === 'string'
+    && (s.lastVerification.error === undefined || typeof s.lastVerification.error === 'string')
+  );
+  return fpOk && verOk
+    && typeof s.runId === 'string' && s.runId.length > 0
+    && typeof s.taskId === 'string' && s.taskId.length > 0
+    && typeof s.taskTitle === 'string'
+    && typeof s.taskDescription === 'string'
+    && typeof s.phase === 'string'
+    && typeof s.stepsCompleted === 'number' && Number.isFinite(s.stepsCompleted)
+    && typeof s.maxSteps === 'number' && Number.isFinite(s.maxSteps)
+    && typeof s.continueUntilDone === 'boolean'
+    && typeof s.startedAt === 'string'
+    && typeof s.suspendedAt === 'string'
+    && Array.isArray(s.exploredPaths) && s.exploredPaths.every(p => typeof p === 'string')
+    && typeof s.progressSummary === 'string'
+    && typeof s.hadMutations === 'boolean'
+    && typeof s.mutationApplied === 'boolean'
+    && Array.isArray(s.mutatedFiles) && s.mutatedFiles.every(p => typeof p === 'string');
+}
+function parseStoredRunState(content: string, path: string): RunState | null {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(content);
+  } catch (cause) {
+    throw new Error(`Corrupt run-state file at ${path}. Inspect it before resuming.`, { cause });
+  }
+  if (!isPlainObj(parsed) || typeof (parsed as { status?: unknown }).status !== 'string') {
+    throw new Error(`Corrupt run-state file at ${path}. Inspect it before resuming.`);
+  }
+  const status = (parsed as { status: string }).status;
+  if (!KNOWN_STATUS_VALUES.has(status)) {
+    throw new Error(`Corrupt run-state file at ${path}. Inspect it before resuming.`);
+  }
+  if (!isResumableStatus(status as Status)) return null;
+  if (!isValidResumableRunState(parsed)) {
+    throw new Error(`Corrupt run-state file at ${path}. Inspect it before resuming.`);
+  }
+  return parsed;
+}
+function runStatePath(cwd?: string): string { return join(cwd ?? process.cwd(), RUN_STATE_DIR, RUN_STATE_FILE); }
+export async function saveRunState(
+  state: RunState,
+  cwd?: string,
+  options?: { expectedTaskId?: string; refuseForeignOverwrite?: boolean },
+): Promise<void> {
   const dir = join(cwd ?? process.cwd(), RUN_STATE_DIR);
   await mkdir(dir, { recursive: true });
-
   const path = runStatePath(cwd);
-  Logger.debug('RunStateStore', `Saving run state to ${path}`);
-
-  await writeFileAtomic(path, JSON.stringify(state, null, 2));
+  await withFileLock(`${path}.lock`, async () => {
+    let existing: string | undefined;
+    try {
+      existing = await readFile(path, 'utf-8');
+    } catch (error) {
+      if (!isEnoent(error)) throw error;
+    }
+    if (existing !== undefined && existing.trim().length > 0) {
+      const prior = parseStoredRunState(existing, path);
+      if ((options?.refuseForeignOverwrite || options?.expectedTaskId !== undefined)
+        && prior !== null && prior.taskId !== (options.expectedTaskId ?? state.taskId)) {
+        throw new Error(`Refusing to overwrite foreign suspended run-state owned by task ${prior.taskId}`);
+      }
+    }
+    Logger.debug('RunStateStore', `Saving run state to ${path}`);
+    await writeFileAtomic(path, JSON.stringify(state, null, 2));
+  });
 }
-
-/**
- * Read any existing run state
- */
 export async function readRunState(cwd?: string): Promise<RunState | null> {
   const path = runStatePath(cwd);
   let content: string;
@@ -164,98 +146,70 @@ export async function readRunState(cwd?: string): Promise<RunState | null> {
     if (isEnoent(error)) return null;
     throw error;
   }
-  if (!content.trim()) return null; // Cleared checkpoints are empty tombstones.
-
-  try {
-    const state = JSON.parse(content) as RunState;
-    return isResumableStatus(state.status) ? state : null;
-  } catch (cause) {
-    throw new Error(`Corrupt run-state file at ${path}. Inspect it before resuming.`, { cause });
-  }
+  if (!content.trim()) return null;
+  return parseStoredRunState(content, path);
 }
-
-/**
- * Clear run state (called on successful completion or when explicitly abandoning a run)
- */
-export async function clearRunState(cwd?: string): Promise<void> {
+export async function clearRunState(cwd?: string, expectedTaskId?: string): Promise<void> {
+  const dir = join(cwd ?? process.cwd(), RUN_STATE_DIR);
   const path = runStatePath(cwd);
   try {
-    await writeFile(path, '', 'utf-8');
-  } catch (err) {
-    // ENOENT: the state directory is gone, so there is no run state to clear.
-    // Anything else leaves a stale resumable run behind.
-    if ((err as NodeJS.ErrnoException).code !== 'ENOENT') {
-      Logger.warn('RunStateStore', `could not clear run state ${path}:`, err);
+    const dirStat = await stat(dir);
+    if (!dirStat.isDirectory()) {
+      throw Object.assign(new Error(`ENOTDIR: ${dir}`), { code: 'ENOTDIR' });
     }
+  } catch (err) {
+    if (isEnoent(err)) return;
+    Logger.warn('RunStateStore', `could not clear run state ${path}:`, err);
+    throw err;
+  }
+  try {
+    await withFileLock(`${path}.lock`, async () => {
+      let existing: string;
+      try {
+        existing = await readFile(path, 'utf-8');
+      } catch (err) {
+        if (isEnoent(err)) return;
+        throw err;
+      }
+      if (existing.trim().length > 0) {
+        const stored = parseStoredRunState(existing, path);
+        if (expectedTaskId !== undefined && stored !== null && stored.taskId !== expectedTaskId) return;
+      }
+      await writeFileAtomic(path, '');
+    });
+  } catch (err) {
+    Logger.warn('RunStateStore', `could not clear run state ${path}:`, err);
+    throw err;
   }
 }
-
-/**
- * Capture a workspace fingerprint for later identity verification.
- *
- * The fingerprint records git HEAD, branch, and working-tree cleanliness
- * so that a subsequent resume can detect if the workspace has drifted.
- */
 export async function captureWorkspaceFingerprint(cwd?: string): Promise<WorkspaceFingerprint> {
   const repoPath = cwd ?? process.cwd();
-
   const [{ stdout: head }, { stdout: branch }, { stdout: short }] = await Promise.all([
     execFileAsync('git', ['rev-parse', 'HEAD'], { cwd: repoPath, timeout: 10_000 }),
     execFileAsync('git', ['branch', '--show-current'], { cwd: repoPath, timeout: 10_000 }),
     execFileAsync('git', ['status', '--short'], { cwd: repoPath, timeout: 10_000 }),
   ]);
-
-  return {
-    gitHead: head.trim(),
-    gitBranch: branch.trim(),
-    workingTreeClean: short.trim().length === 0,
-    timestamp: new Date().toISOString(),
-  };
+  return { gitHead: head.trim(), gitBranch: branch.trim(), workingTreeClean: short.trim().length === 0, timestamp: new Date().toISOString(), };
 }
-
-/**
- * Validate that the current workspace matches a previously captured fingerprint.
- *
- * Returns { valid: true } if the workspace identity has not drifted,
- * or { valid: false, reason } explaining the mismatch.
- */
 export async function validateWorkspaceFingerprint(
-  saved: WorkspaceFingerprint,
-  cwd?: string,
+  saved: WorkspaceFingerprint, cwd?: string,
 ): Promise<{ valid: true } | { valid: false; reason: string }> {
   const current = await captureWorkspaceFingerprint(cwd);
-
   if (current.gitHead !== saved.gitHead) {
     return {
       valid: false,
       reason: `HEAD mismatch: saved=${saved.gitHead.slice(0, 8)}, current=${current.gitHead.slice(0, 8)}`,
     };
   }
-
   if (current.gitBranch !== saved.gitBranch) {
     return {
       valid: false,
       reason: `Branch mismatch: saved=${saved.gitBranch}, current=${current.gitBranch}`,
     };
   }
-
-  // Working-tree cleanliness guard: if the workspace was clean at
-  // suspension time, it must still be clean on resume.  A dirty tree
-  // on resume when the saved state expected cleanliness indicates
-  // external modifications that could conflict with the resumed run.
-  if (saved.workingTreeClean && !current.workingTreeClean) {
-    return {
-      valid: false,
-      reason: 'Working tree was clean at suspension but is now dirty - external modifications detected',
-    };
-  }
-
+  if (saved.workingTreeClean && !current.workingTreeClean) { return { valid: false, reason: 'Working tree was clean at suspension but is now dirty - external modifications detected', }; }
   return { valid: true };
 }
-
-/**
- * Check if there is a resumable run for a given task ID
- */
 export async function hasResumableRun(taskId?: string, cwd?: string): Promise<RunState | null> {
   try {
     const state = await readRunState(cwd);
@@ -266,24 +220,17 @@ export async function hasResumableRun(taskId?: string, cwd?: string): Promise<Ru
     return null;
   }
 }
-
 function formatVerificationSummary(lastVerification?: VerificationState): string | null {
   if (!lastVerification) return null;
-
   const outcome = lastVerification.passed ? 'passed' : 'failed';
   const errorSuffix = lastVerification.error ? ` — ${lastVerification.error}` : '';
   return `Last verification: ${lastVerification.type} ${outcome} at ${lastVerification.timestamp}${errorSuffix}`;
 }
-
-/**
- * Format a progress summary from a session for resume context
- */
 export function formatResumeContext(state: RunState): string {
+  const mutatedFiles = Array.isArray(state.mutatedFiles) ? state.mutatedFiles : [];
+  const exploredPaths = Array.isArray(state.exploredPaths) ? state.exploredPaths : [];
   const verificationSummary = formatVerificationSummary(state.lastVerification);
-  const lifecycle = describeStatusLifecycle(state.status, state.lastPlanError, {
-    lastVerification: state.lastVerification,
-    mutatedFiles: state.mutatedFiles,
-  });
+  const lifecycle = describeStatusLifecycle(state.status, state.lastPlanError, { lastVerification: state.lastVerification, mutatedFiles, });
   const lines = [
     `## Resume Context`,
     ``,
@@ -298,8 +245,8 @@ export function formatResumeContext(state: RunState): string {
       ? (state.lastCheckpointHash ? 'Mutations were made and checkpointed.' : 'Mutations were made without a recorded checkpoint. Inspect the existing changes.')
       : 'No mutations were made.',
     state.mutationApplied && !state.lastVerification?.passed ? 'Verify the applied changes before making another edit.' : '',
-    state.mutatedFiles.length > 0 ? `Files already mutated: ${state.mutatedFiles.join(', ')}. Do not re-apply these edits.` : '',
-    state.exploredPaths.length > 0 ? `Paths already explored: ${state.exploredPaths.join(', ')}` : '',
+    mutatedFiles.length > 0 ? `Files already mutated: ${mutatedFiles.join(', ')}. Do not re-apply these edits.` : '',
+    exploredPaths.length > 0 ? `Paths already explored: ${exploredPaths.join(', ')}` : '',
     state.activeFocusFile ? `Active focus file: ${state.activeFocusFile}` : '',
     state.focusStatus ? `Focus status: ${state.focusStatus}` : '',
     typeof state.focusInspectionBudgetRemaining === 'number' ? `Focus inspection reads remaining: ${state.focusInspectionBudgetRemaining}` : '',

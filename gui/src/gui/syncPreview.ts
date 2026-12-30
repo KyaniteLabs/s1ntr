@@ -1,10 +1,19 @@
-const P5_CDN = 'https://cdnjs.cloudflare.com/ajax/libs/p5.js/1.9.0/p5.min.js';
-const THREE_CDN = 'https://unpkg.com/three@0.160.0/build/three.module.js';
-
+const P5_VENDOR = '/vendor/p5/1.9.0/p5.min.js';
+const THREE_VENDOR = '/vendor/three/0.160.0/three.module.js';
+const SYNC_PREVIEW_CSP = "default-src 'none'; script-src 'self' 'unsafe-inline' blob:; style-src 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' data: blob:; worker-src blob:; connect-src 'none';";
 function escapeScript(code: string): string {
-  return code.replace(/<\/script>/gi, '<\\/script>');
+  return code.replace(/<\/script/gi, '<\\/script');
 }
-
+function networkLockdownBootstrap(): string {
+  return `
+(function sinterNetworkLockdown() {
+  for (const name of ['fetch', 'XMLHttpRequest', 'WebSocket', 'EventSource', 'WebTransport']) {
+    try { Object.defineProperty(window, name, { value: undefined, configurable: false, writable: false }); } catch { try { window[name] = undefined; } catch {} }
+  }
+  try { Object.defineProperty(navigator, 'sendBeacon', { value: undefined, configurable: false, writable: false }); } catch {}
+})();
+`;
+}
 function sensorPolicyBootstrap(): string {
   return `
 (function liminalSensorPolicy() {
@@ -14,12 +23,11 @@ function sensorPolicyBootstrap(): string {
     if (eventName === 'devicemotion' || eventName === 'deviceorientation' || eventName === 'deviceorientationabsolute') return;
     return nativeAddEventListener(type, listener, options);
   };
-  try { Object.defineProperty(window, 'DeviceMotionEvent', { value: undefined, configurable: true }); } catch {}
-  try { Object.defineProperty(window, 'DeviceOrientationEvent', { value: undefined, configurable: true }); } catch {}
+  try { Object.defineProperty(window, 'DeviceMotionEvent', { value: undefined, configurable: true }); } catch (err) { console.debug('[sinter] best-effort step failed (gui/src/gui/syncPreview.ts):', err); }
+  try { Object.defineProperty(window, 'DeviceOrientationEvent', { value: undefined, configurable: true }); } catch (err) { console.debug('[sinter] best-effort step failed (gui/src/gui/syncPreview.ts):', err); }
 })();
 `;
 }
-
 function audioBootstrap(): string {
   return `
 window.__liminalAudio = window.__liminalAudio || {
@@ -45,7 +53,6 @@ window.addEventListener('message', (event) => {
 });
 `;
 }
-
 function p5CanvasPlacementBootstrap(): string {
   return `
 (function liminalP5CanvasPlacement() {
@@ -75,13 +82,11 @@ function p5CanvasPlacementBootstrap(): string {
 })();
 `;
 }
-
 function inferStageDomain(code: string): 'p5' | 'three' | 'html' {
   if (/\bTHREE\.|from\s+['"]three['"]|new\s+THREE\./.test(code)) return 'three';
   if (/<!doctype\s+html|<html\b/i.test(code)) return 'html';
   return 'p5';
 }
-
 function needsThreeCanvasBinding(code: string): boolean {
   const declaresCanvas = [
     /\b(?:const|let|var)\s+canvas\b/,
@@ -91,27 +96,32 @@ function needsThreeCanvasBinding(code: string): boolean {
   ].some((pattern) => pattern.test(code));
   return /\bcanvas\b/.test(code) && !declaresCanvas;
 }
-
 export function buildSyncPreviewHtml(code: string): string {
   const domain = inferStageDomain(code);
+  const cspMeta = `<meta http-equiv="Content-Security-Policy" content="${SYNC_PREVIEW_CSP}" />`;
+  const lockdownScript = `<script>${networkLockdownBootstrap()}</script>`;
   if (domain === 'html') {
-    return code.replace(/<head([^>]*)>/i, `<head$1><script>${audioBootstrap()}</script>`);
+    const injected = `${cspMeta}${lockdownScript}<script>${audioBootstrap()}</script>`;
+    return /<head[^>]*>/i.test(code)
+      ? code.replace(/<head([^>]*)>/i, `<head$1>${injected}`)
+      : `${injected}${code}`;
   }
-
   if (domain === 'three') {
-    const hasImport = /\bimport\b[\s\S]*?\bfrom\s+['"](?:three|https:\/\/(?:unpkg\.com|cdn\.jsdelivr\.net)\/(?:npm\/)?three)/m.test(code);
+    const hasImport = /\bimport\b[\s\S]*?\bfrom\s+['"](?:three|\/vendor\/three|https:\/\/(?:unpkg\.com|cdn\.jsdelivr\.net)\/(?:npm\/)?three)/m.test(code);
     const needsCanvas = needsThreeCanvasBinding(code);
     const canvasBootstrap = needsCanvas ? `const canvas = document.getElementById('sinter-three-canvas');\n` : '';
-    const moduleCode = hasImport ? code : `import * as THREE from 'three';\n${code}`;
+    const moduleCode = escapeScript(hasImport ? code : `import * as THREE from 'three';\n${code}`);
     return `<!doctype html>
 <html>
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
+  ${cspMeta}
   <title>Sinter Sync Stage</title>
   <style>html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#000}canvas{display:block}</style>
+  ${lockdownScript}
   <script>${audioBootstrap()}</script>
-  <script type="importmap">{"imports":{"three":"${THREE_CDN}"}}</script>
+  <script type="importmap">{"imports":{"three":"${THREE_VENDOR}"}}</script>
 </head>
 <body>
   ${needsCanvas ? '<canvas id="sinter-three-canvas"></canvas>' : ''}
@@ -119,17 +129,18 @@ export function buildSyncPreviewHtml(code: string): string {
 </body>
 </html>`;
   }
-
   return `<!doctype html>
 <html>
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
+  ${cspMeta}
   <title>Sinter Sync Stage</title>
   <style>html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#05070a}main{position:fixed;inset:0;display:grid;place-items:center}main > canvas,body > canvas{display:block;max-width:100vw;max-height:100vh;object-fit:contain}body > canvas{position:fixed!important;top:50%!important;left:50%!important;transform:translate(-50%,-50%)!important}</style>
+  ${lockdownScript}
   <script>${sensorPolicyBootstrap()}</script>
   <script>${audioBootstrap()}</script>
-  <script src="${P5_CDN}"></script>
+  <script src="${P5_VENDOR}"></script>
 </head>
 <body>
   <main data-sinter-sync-preview="p5"></main>

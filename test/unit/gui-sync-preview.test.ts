@@ -54,4 +54,18 @@ describe('syncPreview', () => {
     expect(html).not.toContain("const canvas = document.getElementById('sinter-three-canvas')");
   });
 
+  it('uses local vendored scripts, escapes </script in Three.js, and injects strict CSP + network lockdown', () => {
+    const threeHtml = buildSyncPreviewHtml('const scene = new THREE.Scene(); const s = "</script><img src=x onerror=alert(1)>";');
+    expect(threeHtml).toContain('/vendor/three/0.160.0/three.module.js');
+    expect(threeHtml).not.toContain('unpkg.com');
+    expect(threeHtml).not.toContain('</script><img');
+    expect(threeHtml).toContain("connect-src 'none'");
+    expect(threeHtml).toContain('sinterNetworkLockdown');
+
+    const p5Html = buildSyncPreviewHtml('function setup(){createCanvas(100,100)}');
+    expect(p5Html).toContain('/vendor/p5/1.9.0/p5.min.js');
+    expect(p5Html).not.toContain('cdnjs.cloudflare.com');
+    expect(p5Html).toContain("connect-src 'none'");
+  });
+
 });

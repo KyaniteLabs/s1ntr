@@ -3,21 +3,9 @@ import type { ActionProposal } from '../cortex/ActionProposer.js';
 import type { LivingLoopBudgets, LivingLoopStep } from '../cortex/CortexLivingLoop.js';
 import type { BridgeRoleName, BridgeRoleStatus, BridgeVisionSupport } from './BridgeLauncherConfig.js';
 import type { Status, StatusNextAction } from '../types/status.js';
-
 export type TuiMode = 'chat' | 'inspect' | 'action' | 'confirm';
-
-export interface TuiTrustState {
-  level: 'untrusted' | 'review-required' | 'confirmed';
-  label: string;
-}
-
-export interface TuiProvenance {
-  provider?: string;
-  model?: string;
-  source: 'user' | 'assistant' | 'system' | 'tool' | 'generated-code';
-  generatedCodeUntrusted?: boolean;
-}
-
+export interface TuiTrustState { level: 'untrusted' | 'review-required' | 'confirmed'; label: string; }
+export interface TuiProvenance { provider?: string; model?: string; source: 'user' | 'assistant' | 'system' | 'tool' | 'generated-code'; generatedCodeUntrusted?: boolean; }
 export interface TuiPendingAction {
   id: string;
   title: string;
@@ -27,33 +15,12 @@ export interface TuiPendingAction {
   kind: 'structured' | 'llm';
   requiresConfirmation: true;
   createdAt: string;
-  /** Structured creative input held for review and passed unchanged on confirmation (Sol G12). */
   creativeOptions?: { creativePreferences?: Record<string, unknown>; guidanceAnswers?: Record<string, unknown> };
 }
-
-export type TuiRunPhase =
-  | 'queued'
-  | 'planning'
-  | 'generating'
-  | 'rendering'
-  | 'evaluating'
-  | 'repairing'
-  | 'suspended'
-  | 'completed'
-  | 'failed';
-
+export type TuiRunPhase = | 'queued' | 'planning' | 'generating' | 'rendering' | 'evaluating' | 'repairing' | 'suspended' | 'completed' | 'failed';
 export type TuiRunKind = 'chat' | 'creative' | 'engineering' | 'hybrid';
 export type TuiRunOutcome = 'completed' | 'failed' | 'cancelled' | 'suspended';
-export type TuiRunExecutor =
-  | 'llm-chat'
-  | 'ralph-loop'
-  | 'draft-generator'
-  | 'llm-mode-agent'
-  | 'product-command'
-  | 'conveyor-runner'
-  | 'echo'
-  | 'none';
-
+export type TuiRunExecutor = | 'llm-chat' | 'ralph-loop' | 'draft-generator' | 'llm-mode-agent' | 'product-command' | 'conveyor-runner' | 'echo' | 'none';
 export interface TuiFailureProvenance {
   provider?: string;
   model?: string;
@@ -67,7 +34,6 @@ export interface TuiFailureProvenance {
   retryable?: boolean;
   responseBody?: string;
 }
-
 export interface TuiRunLifecycle {
   runId: string;
   kind: TuiRunKind;
@@ -76,7 +42,6 @@ export interface TuiRunLifecycle {
   startedAt: string;
   updatedAt: string;
   executionMode?: 'draft' | 'prove';
-  /** Concrete executor path that produced this run lifecycle state. */
   executor?: TuiRunExecutor;
   model?: string;
   provider?: string;
@@ -86,18 +51,12 @@ export interface TuiRunLifecycle {
   failedAt?: string;
   outcome?: TuiRunOutcome;
   error?: string;
-  /** Canonical harness status that produced this UI lifecycle state. */
   agentStatus?: Status;
-  /** True when the run has a checkpoint and should be resumed rather than restarted. */
   resumable?: boolean;
-  /** True when the latest failure receipt says retrying the upstream call is safe. */
   retryable?: boolean;
-  /** Classified operator action for the current failure/resume state. */
   nextAction?: StatusNextAction;
-  /** Most recent engineering planning failure receipt restored from run-state. */
   lastPlanError?: string;
 }
-
 export interface TuiDomainTruth {
   requestedDomain: string;
   selectedDomain: string;
@@ -108,50 +67,34 @@ export interface TuiDomainTruth {
   previewDomain?: string;
   artifactPath?: string;
 }
-
 export interface TuiSessionStatus {
   sessionId: string;
-  ownerSession?: {
-    ownerSessionId: string;
-    nonce: string;
-    issuedAt: string;
-    expiresAt: string;
-  };
+  ownerSession?: { ownerSessionId: string; nonce: string; issuedAt: string; expiresAt: string; };
   mode: TuiMode;
   provider?: string;
   model?: string;
   executor?: import('../identity/harnessTransportGuard.js').HarnessExecutorProjection;
   run?: TuiRunLifecycle;
   roles?: Record<BridgeRoleName, BridgeRoleStatus>;
-  evaluation?: {
-    renderedEvidence: boolean;
-    screenshotInput: boolean;
-    multimodal: BridgeVisionSupport;
-    note: string;
-  };
+  evaluation?: { renderedEvidence: boolean; screenshotInput: boolean; multimodal: BridgeVisionSupport; note: string; };
   trust: TuiTrustState;
   activeTask?: string;
   pendingAction?: TuiPendingAction;
 }
-
 export interface TuiInputRequest {
   mode: TuiMode;
   text: string;
-  /** Optional retry key shared by clients that need exactly-once run creation. */
   idempotencyKey?: string;
   clientIntent?: 'chat' | 'inspect' | 'action' | 'creative';
   executionMode?: 'draft' | 'prove';
   maxIterations?: number;
-  /** Governed improvement loops for a creative request (1-12): loop k+1 edits loop k with its code and judge critique. */
   loops?: number;
   candidateCount?: number;
-  /** Minimum evaluator quality score the iterating loop holds out for (0..1). */
   minQualityScore?: number;
   timeoutMinutes?: number;
   creativePreferences?: Record<string, unknown>;
   guidanceAnswers?: Record<string, unknown>;
 }
-
 export interface SwarmRoundEvent {
   round: number;
   totalRounds: number;
@@ -162,7 +105,6 @@ export interface SwarmRoundEvent {
   votes: Record<string, unknown>;
   timestamp: number;
 }
-
 export interface TuiGuidanceSuggestion {
   category: 'creative-preferences';
   title: string;
@@ -171,13 +113,7 @@ export interface TuiGuidanceSuggestion {
   optional: true;
   questions: string[];
 }
-
-export interface TuiFileChange {
-  path: string;
-  status: string;
-  isLatest?: boolean;
-}
-
+export interface TuiFileChange { path: string; status: string; isLatest?: boolean; }
 export type TuiBridgeEvent =
   | { type: 'run.lifecycle'; sessionId: string; run: TuiRunLifecycle }
   | { type: 'response.started'; sessionId: string }
@@ -243,8 +179,7 @@ export type TuiBridgeEvent =
   | { type: 'review.diff_ready'; sessionId: string; candidateA: string; candidateB: string; diff: string }
   | { type: 'review.owner_artifact_ready'; sessionId: string; artifactId: string; artifactDigest: string; lineageId: string; revision: number; sourceFingerprint: string }
   | { type: 'review.preference_recorded'; sessionId: string; action: 'pin' | 'reject'; artifactId: string; saved: boolean; causal: boolean; reactionDigest?: string; reason?: string }
-  | { type: 'artist.review_state'; sessionId: string; stateDigest: string;
-      decisionVersion: number; feedback?: string }
+  | { type: 'artist.review_state'; sessionId: string; stateDigest: string; decisionVersion: number; feedback?: string }
   // Onboarding and diagnostics
   | { type: 'onboarding.step'; sessionId: string; stepId: string; title: string; stepStatus: string; value?: string }
   | { type: 'onboarding.complete'; sessionId: string; configWritten: boolean; configPath: string }

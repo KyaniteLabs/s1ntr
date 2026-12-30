@@ -16,7 +16,7 @@ import {
   Domain,
   Technique,
   CreativeBrief,
-} from '../../../src/chat/types.js';
+} from '../../../src/conversation/types.js';
 
 describe('Chat Type Definitions', () => {
   describe('Domain', () => {
@@ -454,7 +454,6 @@ describe('Chat Type Definitions', () => {
           },
         ],
         complexity: 'medium',
-        useSwarm: true,
         useArchiveLearning: false,
         useCompostSeeds: true,
       };
@@ -462,7 +461,6 @@ describe('Chat Type Definitions', () => {
       expect(brief.intent).toBe('Create an interactive art piece');
       expect(brief.domain).toBe('p5');
       expect(brief.complexity).toBe('medium');
-      expect(brief.useSwarm).toBe(true);
     });
 
     it('accepts brief without optional strategy flags', () => {
@@ -477,7 +475,6 @@ describe('Chat Type Definitions', () => {
         complexity: 'simple',
       };
 
-      expect(brief.useSwarm).toBeUndefined();
       expect(brief.useArchiveLearning).toBeUndefined();
       expect(brief.useCompostSeeds).toBeUndefined();
     });

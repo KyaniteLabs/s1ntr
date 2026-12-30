@@ -4,6 +4,7 @@
  * decide whether dreaming is connected: the planner fails closed on unadmitted archive entries, and the
  * queue survives a process boundary (gardener enqueues, self-improve consumes) with crashed work reclaimed.
  */
+import { spawnSync } from 'node:child_process';
 import { mkdtemp, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -28,9 +29,14 @@ describe('organ: dream', () => {
     const producer = new DreamQueue({ persistPath: file });
     producer.enqueue('elite-x-elite', src('lo'), 0.2);
     const hi = producer.enqueue('elite-x-elite', src('hi'), 0.9)!;
-    const consumer = new DreamQueue({ persistPath: file });
-    const first = consumer.dequeue();
-    expect(first?.id).toBe(hi);
+    // Simulate a consumer process claiming the task and crashing (PID exits).
+    const crashed = spawnSync(
+      process.execPath,
+      ['--import', 'tsx', '-e', `import { DreamQueue } from ${JSON.stringify(path.resolve('src/dreaming/DreamQueue.ts'))}; const q = new DreamQueue({ persistPath: process.argv[1] }); console.log(q.dequeue()?.id ?? '');`, file],
+      { encoding: 'utf8' },
+    );
+    expect(crashed.status, crashed.stderr).toBe(0);
+    expect(crashed.stdout.trim()).toBe(hi);
     const afterCrash = new DreamQueue({ persistPath: file });   // consumer died mid-dream
     expect(afterCrash.getTasks('queued').map(t => t.id)).toContain(hi);
     expect(afterCrash.dequeue()?.id).toBe(hi);                 // reclaimed work is runnable again

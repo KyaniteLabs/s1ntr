@@ -13,30 +13,9 @@ import { ASCIIArtGenerator } from '../generators/ascii/ASCIIArtGenerator.js';
 import { SVGGenerator } from '../generators/svg/SVGGenerator.js';
 import { PROVIDER_DEFAULTS, resolveProviderAlias } from '../config/ProviderRuntime.js';
 import type { DomainString } from '../types/domains.js';
-
-export type RegressionDomain = Extract<
-  DomainString,
-  'p5' | 'glsl' | 'three' | 'strudel' | 'hydra' | 'tone' | 'html' | 'ascii' | 'svg'
->;
-
-export interface RegressionRequest {
-  provider: string;
-  model: string;
-  domain: RegressionDomain;
-  prompt?: string;
-  baseUrl?: string;
-  apiKey?: string;
-  outputRoot?: string;
-}
-
-export interface RegressionEvaluation {
-  passed: boolean;
-  score: number;
-  technicalScore: number;
-  creativeScore: number;
-  issues: string[];
-}
-
+export type RegressionDomain = Extract< DomainString, 'p5' | 'glsl' | 'three' | 'strudel' | 'hydra' | 'tone' | 'html' | 'ascii' | 'svg' >;
+export interface RegressionRequest { provider: string; model: string; domain: RegressionDomain; prompt?: string; baseUrl?: string; apiKey?: string; outputRoot?: string; }
+export interface RegressionEvaluation { passed: boolean; score: number; technicalScore: number; creativeScore: number; issues: string[]; }
 export interface RegressionResult {
   provider: string;
   model: string;
@@ -51,7 +30,6 @@ export interface RegressionResult {
   rawEvaluation: RegressionEvaluation;
   wrappedEvaluation: RegressionEvaluation;
 }
-
 const DEFAULT_PROMPTS: Record<RegressionDomain, string> = {
   p5: 'Create an animated p5.js sketch featuring colorful fireworks exploding in the night sky. Include particle physics, gravity, and fading trails.',
   glsl: 'Create a GLSL fragment shader that renders a mesmerizing plasma effect with animated color shifts. Include noise functions and time-based animation.',
@@ -63,23 +41,19 @@ const DEFAULT_PROMPTS: Record<RegressionDomain, string> = {
   ascii: 'Create simple ASCII art of a mountain landscape. Use only basic characters like @ # % * + = - . and spaces.',
   svg: 'Create an SVG illustration of a lighthouse at dusk with layered waves, a beam of light and a gradient sky.',
 };
-
 export function normalizeRegressionDomain(domain: string): RegressionDomain {
   if (!Object.hasOwn(DEFAULT_PROMPTS, domain)) throw new Error(`Unsupported regression domain: ${domain}`);
   return domain as RegressionDomain;
 }
-
 export function inferRegressionBaseUrl(provider: string, explicitBaseUrl?: string): string {
   if (explicitBaseUrl) return explicitBaseUrl;
   const runtimeProvider = resolveProviderAlias(provider);
   if (runtimeProvider) return PROVIDER_DEFAULTS[runtimeProvider].baseUrl;
   throw new Error(`Unknown provider: ${provider}`);
 }
-
 function shouldAllowLocalhost(baseUrl: string): boolean {
   return /localhost|127\.0\.0\.1|::1/.test(baseUrl);
 }
-
 function getArtifactExtension(domain: RegressionDomain): string {
   switch (domain) {
     case 'ascii':
@@ -99,17 +73,9 @@ function getArtifactExtension(domain: RegressionDomain): string {
       return 'js';
   }
 }
-
 function toEvaluation(result: ReturnType<typeof CreativeEvaluator.assess>): RegressionEvaluation {
-  return {
-    passed: result.passed,
-    score: result.score,
-    technicalScore: result.technicalScore,
-    creativeScore: result.creativeScore,
-    issues: result.issues,
-  };
+  return { passed: result.passed, score: result.score, technicalScore: result.technicalScore, creativeScore: result.creativeScore, issues: result.issues, };
 }
-
 function createGenerator(domain: RegressionDomain, llm: LLMClient) {
   switch (domain) {
     case 'p5':
@@ -132,7 +98,6 @@ function createGenerator(domain: RegressionDomain, llm: LLMClient) {
       return new SVGGenerator(llm);
   }
 }
-
 async function generateDomainArtifact(domain: RegressionDomain, generator: Awaited<ReturnType<typeof createGenerator>>, prompt: string): Promise<string> {
   switch (domain) {
     case 'html':
@@ -143,17 +108,14 @@ async function generateDomainArtifact(domain: RegressionDomain, generator: Await
       return (generator as { generate: (prompt: string) => Promise<string> }).generate(prompt);
   }
 }
-
 export async function runGenerationRegression(request: RegressionRequest): Promise<RegressionResult> {
   const domain = normalizeRegressionDomain(request.domain);
   const baseUrl = inferRegressionBaseUrl(request.provider, request.baseUrl);
   const prompt = request.prompt ?? DEFAULT_PROMPTS[domain];
-
   if (shouldAllowLocalhost(baseUrl)) {
     process.env.LIMINAL_ALLOW_LOCALHOST_LLM = 'true';
     process.env.LIMINAL_ALLOW_LOCALHOST = 'true';
   }
-
   const llm = new LLMClient({
     baseUrl,
     apiKey: request.apiKey ?? process.env.LIMINAL_LLM_API_KEY ?? process.env.MINIMAX_API_KEY ?? process.env.OLLAMA_API_KEY ?? process.env.LMSTUDIO_API_KEY,
@@ -161,33 +123,26 @@ export async function runGenerationRegression(request: RegressionRequest): Promi
     temperature: 0.7,
     maxTokens: 4000,
   });
-
   const generator = createGenerator(domain, llm);
   const started = Date.now();
   const rawArtifact = await generateDomainArtifact(domain, generator, prompt);
   const durationMs = Date.now() - started;
-
   const wrappedArtifact = typeof (generator as { wrapForGallery?: (code: string) => string }).wrapForGallery === 'function'
     ? (generator as { wrapForGallery: (code: string) => string }).wrapForGallery(rawArtifact)
     : rawArtifact;
-
   const rawEvaluation = toEvaluation(CreativeEvaluator.assess(rawArtifact, { domain: domain === 'strudel' ? 'music' : domain }));
   const wrappedEvaluation = toEvaluation(CreativeEvaluator.assess(wrappedArtifact, { domain: domain === 'strudel' ? 'music' : domain }));
-
   const safeProvider = request.provider.replace(/[^a-zA-Z0-9._-]/g, '_');
   const safeModel = request.model.replace(/[^a-zA-Z0-9._-]/g, '_');
   const root = request.outputRoot ?? path.join('artifacts', 'regression-harness');
   const outputDir = path.join(root, safeProvider, safeModel, domain);
   await fs.mkdir(outputDir, { recursive: true });
-
   const ext = getArtifactExtension(domain);
   const rawArtifactPath = path.join(outputDir, `raw.${ext}`);
   const wrappedArtifactPath = path.join(outputDir, 'wrapped.html');
   const summaryPath = path.join(outputDir, 'summary.json');
-
   await fs.writeFile(rawArtifactPath, rawArtifact, 'utf8');
   await fs.writeFile(wrappedArtifactPath, wrappedArtifact, 'utf8');
-
   const summary: RegressionResult = {
     provider: request.provider,
     model: request.model,
@@ -202,7 +157,6 @@ export async function runGenerationRegression(request: RegressionRequest): Promi
     rawEvaluation,
     wrappedEvaluation,
   };
-
   await fs.writeFile(summaryPath, JSON.stringify(summary, null, 2), 'utf8');
   return summary;
 }

@@ -31,13 +31,12 @@ vi.mock('fs/promises', async (importOriginal) => {
 import {
   detectProviderType,
   loadRoleConfig,
-  formatRoleConfig,
   getFallbacks,
   saveRoleConfig,
   clearRoleOverrideNoticeCache,
   resolveThinkingConfig,
 } from '../../../src/config/RoleConfig.js';
-import type { ResolvedRoleConfig, RoleConfigFile } from '../../../src/config/RoleConfig.js';
+import type { RoleConfigFile } from '../../../src/config/RoleConfig.js';
 
 // ---------------------------------------------------------------------------
 // detectProviderType
@@ -339,7 +338,7 @@ describe('resolveThinkingConfig', () => {
 });
 
 // We need to import CapabilityRegistry for cleanup
-import { CapabilityRegistry } from '../../../src/llm/CapabilityRegistry.js';
+import { CapabilityRegistry, defaultOutputCeiling } from '../../../src/llm/CapabilityRegistry.js';
 
 // ---------------------------------------------------------------------------
 // Role defaults
@@ -361,7 +360,7 @@ describe('role defaults', () => {
     expect(config.generator.timeout).toBe(720000);
     expect(config.generator.timeoutOverride).toBeUndefined();
     expect(config.evaluator.timeout).toBe(180000);
-    expect(config.generator.maxTokens).toBe(4096);
+    expect(config.generator.maxTokens).toBe(defaultOutputCeiling(config.generator.model));
     expect(config.generator.thinking).toEqual({ enabled: false });
   });
 
@@ -428,91 +427,6 @@ describe('role defaults', () => {
     // May be user config default (e.g. MiniMax-M2.7) or fallback "unknown"
     expect(typeof config.generator.model).toBe('string');
     expect(config.generator.model.length).toBeGreaterThan(0);
-  });
-});
-
-// ---------------------------------------------------------------------------
-// formatRoleConfig
-// ---------------------------------------------------------------------------
-describe('formatRoleConfig', () => {
-  const sampleRoles: Record<string, ResolvedRoleConfig> = {
-    generator: {
-      provider: 'openai',
-      baseUrl: 'http://localhost:1234/v1',
-      model: 'gpt-4o',
-      temperature: 0.7,
-      maxTokens: 4096,
-      timeout: 120000,
-      thinking: { enabled: false },
-      streaming: false,
-    },
-    evaluator: {
-      provider: 'anthropic',
-      baseUrl: 'https://api.anthropic.com/v1',
-      model: 'claude-sonnet-4-20250514',
-      temperature: 0.2,
-      maxTokens: 4096,
-      timeout: 120000,
-      thinking: { enabled: false },
-      streaming: false,
-    },
-    harness: {
-      provider: 'google',
-      baseUrl: 'https://generativelanguage.googleapis.com/v1beta',
-      model: 'gemini-2.5-flash',
-      temperature: 0.5,
-      maxTokens: 4096,
-      timeout: 120000,
-      thinking: { enabled: true },
-      streaming: true,
-    },
-  };
-
-  it('returns a string containing all three role headers', () => {
-    const formatted = formatRoleConfig(sampleRoles as any);
-    expect(formatted).toContain('GENERATOR');
-    expect(formatted).toContain('EVALUATOR');
-    expect(formatted).toContain('HARNESS');
-  });
-
-  it('includes model name and provider for each role', () => {
-    const formatted = formatRoleConfig(sampleRoles as any);
-    expect(formatted).toContain('gpt-4o');
-    expect(formatted).toContain('openai');
-    expect(formatted).toContain('claude-sonnet-4-20250514');
-    expect(formatted).toContain('anthropic');
-    expect(formatted).toContain('gemini-2.5-flash');
-    expect(formatted).toContain('google');
-  });
-
-  it('shows thinking as "on" when enabled', () => {
-    const formatted = formatRoleConfig(sampleRoles as any);
-    // Harness has thinking enabled: true
-    const harnessSection = formatted.split('HARNESS')[1];
-    expect(harnessSection).toContain('Thinking: on');
-  });
-
-  it('shows thinking as "off" when disabled', () => {
-    const formatted = formatRoleConfig(sampleRoles as any);
-    // Generator has thinking enabled: false
-    const generatorSection = formatted.split('EVALUATOR')[0];
-    expect(generatorSection).toContain('Thinking: off');
-  });
-
-  it('shows streaming state correctly', () => {
-    const formatted = formatRoleConfig(sampleRoles as any);
-    expect(formatted).toContain('Stream:   on');
-    expect(formatted).toContain('Stream:   off');
-  });
-
-  it('shows "auto" when provider is undefined', () => {
-    const noProviderRoles = {
-      ...sampleRoles,
-      generator: { ...sampleRoles.generator, provider: undefined },
-    };
-    const formatted = formatRoleConfig(noProviderRoles as any);
-    const generatorSection = formatted.split('EVALUATOR')[0];
-    expect(generatorSection).toContain('Provider: auto');
   });
 });
 
@@ -862,9 +776,6 @@ describe('loadRoleConfig decision heads', () => {
     expect(config.harness.decisionHead).toEqual({
       baseUrl: 'http://127.0.0.1:9931', model: 'LiquidAI/d1-2B', timeout: 45_000 });
     expect(config.generator.decisionHead).toBe(undefined);
-    const lines = formatRoleConfig(config).split('\n');
-    expect(lines.filter(line => line.startsWith('    Decision:')))
-      .toEqual(['    Decision: LiquidAI/d1-2B @ http://127.0.0.1:9931']);
   });
 
   it('takes a decision head for any seat from SINTER_<ROLE>_DECISION_* env vars', async () => {

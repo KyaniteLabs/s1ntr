@@ -70,7 +70,7 @@ describe('governed CLI compose — transport authority', () => {
     const grantCall = runResearchProviderEffect.mock.calls[0][0];
     expect(grantCall.role).toBe('generator');
     expect(grantCall.identity).toBe('test-provider/test-model');
-    expect(grantCall.binding).toEqual({ prompt: 'aurora over mountains', surface: 'cli-compose', hybrid: false });
+    expect(grantCall.binding).toEqual({ prompt: 'aurora over mountains', surface: 'cli-compose', hybrid: true });
     expect(grantCall.idempotencyKey).toMatch(/^production-compose:[a-f0-9]{64}$/);
     // Delegate.composeFromPrompt was invoked inside the grant scope
     expect(composeFromPrompt).toHaveBeenCalledTimes(1);

@@ -1,10 +1,3 @@
-/**
- * Layered pieces drive their cross-layer beat signals through the control-recipe organs:
- * the plan's signals become a ControlRecipe (validated by CompositionEngine.loadControlRecipe),
- * and the page runs the same CompositionControlRuntime logic (ControlArtifact's embedded runtime)
- * against postMessage bindings, so the beat loop in the self-contained page is a real
- * recipe-driven control loop, not a second hand-written one.
- */
 import type { ControlValue, LayerControlBinding } from '../CompositionControlRuntime.js';
 import { CompositionEngine } from '../CompositionEngine.js';
 import { CONTROL_RECIPE_SCHEMA, CONTROL_RECIPE_VERSION, type ControlRecipe, type ControlPort, type ControlMapping, type ControlLayer } from '../ControlRecipe.js';
@@ -12,10 +5,7 @@ import { embeddedRuntime } from '../ControlArtifact.js';
 import { scriptSafe } from '../../utils/scriptEmbed.js';
 import type { HybridPlan } from './HybridPlan.js';
 import type { DomainType } from '../types.js';
-
 const layerId = (index: number): string => `layer-${index}`;
-
-/** The control recipe for a plan's beat signals, or undefined when the plan has none. */
 export function buildHybridControlRecipe(plan: HybridPlan): ControlRecipe | undefined {
   const beats = plan.signals.filter((s) => s.kind === 'beat');
   if (!plan.bpm || beats.length === 0) return undefined;
@@ -54,15 +44,11 @@ export function buildHybridControlRecipe(plan: HybridPlan): ControlRecipe | unde
     lineage: { parentRecipeIds: [], createdAt: new Date(0).toISOString() },
   };
 }
-
-/** Validate through the engine (migrate + validate), the same entry the studio recipes use. */
 export function validateHybridControlRecipe(recipe: ControlRecipe): ControlRecipe {
   const valid = new CompositionEngine().loadControlRecipe(recipe);
   rehearseHybridControl(valid);
   return valid;
 }
-
-/** In-page: the embedded runtime plus postMessage bindings, started on load. */
 export function controlScript(recipe: ControlRecipe): string {
   const ports = scriptSafe(JSON.stringify(recipe.targets.map((t) => ({ id: t.id, layer: Number(t.layerId.replace('layer-', '')), param: t.id.replace(/^t\d+-/, '') }))));
   return `<script id="sinter-hybrid-control">${embeddedRuntime(recipe)}
@@ -80,33 +66,20 @@ api.recipe.layers.forEach(function(l){
 /* the beat reaches a wired layer only through this script: strip it and the layer hears nothing */
 var wired=[];targets.forEach(function(t){if(wired.indexOf(t.layer)<0)wired.push(t.layer)});
 (function pump(){var s=window.sinterBeat;if(s)frames().forEach(function(f){if(wired.indexOf(Number(f.dataset.layerIndex))<0)return;
-  try{f.contentWindow.postMessage({type:'sinter:signal',name:'beat',value:s.beat,beats:s.beats},'*')}catch(e){}});requestAnimationFrame(pump)})();
-api.start();window.addEventListener('pagehide',function(){try{api.teardown()}catch(e){}})})();
+  try{f.contentWindow.postMessage({type:'sinter:signal',name:'beat',value:s.beat,beats:s.beats},'*')}catch (err) { console.debug('[sinter] best-effort step failed (src/composition/hybrid/HybridControl.ts):', err); }});requestAnimationFrame(pump)})();
+api.start();window.addEventListener('pagehide',function(){try{api.teardown()}catch (err) { console.debug('[sinter] best-effort step failed (src/composition/hybrid/HybridControl.ts):', err); }})})();
 </script>`;
 }
-
-/**
- * Build-time rehearsal on the host CompositionControlRuntime: the same recipe, with recording bindings
- * and a manual clock, must write every target a finite value inside its clamp. A recipe that cannot
- * drive its targets fails here, before a page ships with a dead beat loop.
- */
 export function rehearseHybridControl(recipe: ControlRecipe, ticks = 4): ReadonlyMap<string, number> {
   const engine = new CompositionEngine();
   engine.loadControlRecipe(recipe);
   const written = new Map<string, number>();
   const bindings = new Map<string, LayerControlBinding>();
   for (const layer of recipe.layers) {
-    bindings.set(layer.id, {
-      readSignal: () => 1 as ControlValue,
-      writeTarget: (id, value) => { if (typeof value === 'number') written.set(id, value); },
-    });
+    bindings.set(layer.id, { readSignal: () => 1 as ControlValue, writeTarget: (id, value) => { if (typeof value === 'number') written.set(id, value); }, });
   }
   let now = 0;
-  const runtime = engine.createControlRuntime(bindings, {
-    now: () => now,
-    schedule: () => ({}),
-    cancel: () => undefined,
-  });
+  const runtime = engine.createControlRuntime(bindings, { now: () => now, schedule: () => ({}), cancel: () => undefined, });
   runtime.start();
   for (let i = 0; i < ticks; i += 1) { now += recipe.transport.cadenceMs; runtime.tick(); }
   runtime.stop();

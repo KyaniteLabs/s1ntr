@@ -1,18 +1,10 @@
 #!/usr/bin/env node
-// CI only: before the tests, put each RUNTIME_FETCHED_ASSETS file (GSAP) into vendor/.
-// The public tree does not ship these bytes (src/utils/vendorAssets.ts). Without this
-// step every test that renders with GSAP fetches the CDN mid-test and times out on a
-// slow network. Bytes come from the pinned URL and must match the pinned sha256
-// (fetchPinnedRuntimeAsset); they land in the CI workspace only, never in git.
-// Needs `pnpm build` first. A file already on disk (the private tree) is left alone.
 import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
-
 const { RUNTIME_FETCHED_ASSETS, fetchPinnedRuntimeAsset, vendorRoot } =
   await import(new URL('../../dist/utils/vendorAssets.js', import.meta.url).href);
-
 for (const [urlPath, pin] of Object.entries(RUNTIME_FETCHED_ASSETS)) {
   const file = vendorRoot() + urlPath.slice('/vendor/'.length);
   if (existsSync(file)) {

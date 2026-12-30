@@ -10,7 +10,6 @@ import {
   type GLMCodingPlanCredentialResolver,
 } from '../identity/GLMCodingPlanSeat.js';
 import { loadPinnedProductionHostAuthority } from '../identity/executorAuthorityBootstrap.js';
-
 export interface GLMCodingPlanProvisionResult {
   readonly bindingId: string;
   readonly credentialDigest: string;
@@ -19,18 +18,12 @@ export interface GLMCodingPlanProvisionResult {
   readonly ownerPublicKeyPath: string;
   readonly seatBindingPath: string;
 }
-
 function readPrivateRegularFile(filePath: string): Buffer {
   const link = lstatSync(filePath);
   const info = statSync(filePath);
-  if (!link.isFile() || link.isSymbolicLink() || info.nlink !== 1
-    || (info.mode & 0o077) !== 0 || (process.getuid && info.uid !== process.getuid())) {
-    throw new Error('GLM_CODING_PLAN_OWNER_KEY_FILE_UNTRUSTED');
-  }
+  if (!link.isFile() || link.isSymbolicLink() || info.nlink !== 1 || (info.mode & 0o077) !== 0 || (process.getuid && info.uid !== process.getuid())) { throw new Error('GLM_CODING_PLAN_OWNER_KEY_FILE_UNTRUSTED'); }
   return readFileSync(filePath);
 }
-
-/** Explicit operator path for binding an owner-authorized Z.ai coding-plan seat. */
 export function runGLMCodingPlanProvision(input: {
   readonly confirmedOwnerAuthorizedSubscription: boolean;
   readonly seatId: string;
@@ -40,32 +33,18 @@ export function runGLMCodingPlanProvision(input: {
   readonly registry?: HostAdapterRegistry;
   readonly credentialResolver?: GLMCodingPlanCredentialResolver;
   readonly now?: Date;
-  readonly outputPaths?: {
-    readonly provenance: string;
-    readonly publicKey: string;
-    readonly binding: string;
-  };
+  readonly outputPaths?: { readonly provenance: string; readonly publicKey: string; readonly binding: string; };
 }): GLMCodingPlanProvisionResult {
-  if (!input.confirmedOwnerAuthorizedSubscription) {
-    throw new Error('GLM_CODING_PLAN_OWNER_SUBSCRIPTION_CONFIRMATION_REQUIRED');
-  }
+  if (!input.confirmedOwnerAuthorizedSubscription) { throw new Error('GLM_CODING_PLAN_OWNER_SUBSCRIPTION_CONFIRMATION_REQUIRED'); }
   if (!input.seatId.trim()) throw new Error('GLM_CODING_PLAN_SEAT_ID_REQUIRED');
   const ownerPrivateKeyPem = readPrivateRegularFile(input.ownerPrivateKeyPath);
   const ownerPublicKeyPem = readPrivateRegularFile(input.ownerPublicKeyPath).toString('utf8');
   try {
     const probe = Buffer.from('sinter.glm-coding-plan.owner-key-pair.v1');
-    if (!verify(null, probe, ownerPublicKeyPem, sign(null, probe, ownerPrivateKeyPem))) {
-      throw new Error('mismatch');
-    }
-  } catch {
-    throw new Error('GLM_CODING_PLAN_OWNER_KEY_PAIR_INVALID');
-  }
+    if (!verify(null, probe, ownerPublicKeyPem, sign(null, probe, ownerPrivateKeyPem))) { throw new Error('mismatch'); }
+  } catch { throw new Error('GLM_CODING_PLAN_OWNER_KEY_PAIR_INVALID'); }
   const registry = input.registry ?? loadPinnedProductionHostAuthority().registry;
-  const paths = input.outputPaths ?? {
-    provenance: pinnedGLMCodingPlanOwnerProvenancePath(),
-    publicKey: pinnedGLMCodingPlanOwnerPublicKeyPath(),
-    binding: pinnedGLMCodingPlanSeatPath(),
-  };
+  const paths = input.outputPaths ?? { provenance: pinnedGLMCodingPlanOwnerProvenancePath(), publicKey: pinnedGLMCodingPlanOwnerPublicKeyPath(), binding: pinnedGLMCodingPlanSeatPath(), };
   const provenance = provisionGLMCodingPlanOwnerProvenance({
     seatId: input.seatId, expiresAt: input.expiresAt, ownerPrivateKeyPem,
     ownerPublicKeyPem, credentialResolver: input.credentialResolver, now: input.now,

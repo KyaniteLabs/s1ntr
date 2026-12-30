@@ -28,6 +28,7 @@ describe('backup utilities', () => {
       isFile: () => true,
     } as any);
     vi.mocked(fs.unlink).mockResolvedValue(undefined);
+    vi.mocked(fs.rename).mockResolvedValue(undefined);
   });
 
   describe('createBackup', () => {
@@ -59,22 +60,33 @@ describe('backup utilities', () => {
   });
 
   describe('restoreBackup', () => {
-    it('restores with explicit target path', async () => {
-      const result = await restoreBackup('/tmp/backup/file.ts.1234567890.backup', '/project/file.ts');
+    it('restores with explicit target path inside BACKUP_DIR', async () => {
+      const backupPath = path.join(BACKUP_DIR, 'file.ts.1234567890.abcd1234.backup');
+      vi.mocked(fs.realpath).mockImplementation(async (p) => String(p));
+      const result = await restoreBackup(backupPath, '/project/file.ts');
       expect(result.success).toBe(true);
-      expect(result.backupPath).toContain('file.ts.1234567890.backup');
-      expect(fs.copyFile).toHaveBeenCalledWith(
-        '/tmp/backup/file.ts.1234567890.backup',
-        '/project/file.ts',
-      );
+      expect(result.backupPath).toBe(backupPath);
+      expect(result.originalPath).toBe('/project/file.ts');
+      expect(fs.copyFile).toHaveBeenCalledWith(backupPath, expect.stringContaining('/project/file.ts.tmp-'));
+      expect(fs.rename).toHaveBeenCalledWith(expect.stringContaining('/project/file.ts.tmp-'), '/project/file.ts');
     });
 
-    it('derives target path from backup filename when not provided', async () => {
-      const backupPath = path.join(BACKUP_DIR, 'config.json.9999999999.backup');
+    it('restores originalPath from .meta.json sidecar when not provided', async () => {
+      const backupPath = path.join(BACKUP_DIR, 'config.json.9999999999.abcd1234.backup');
+      vi.mocked(fs.realpath).mockImplementation(async (p) => String(p));
+      vi.mocked(fs.readFile).mockResolvedValue(JSON.stringify({ originalPath: '/project/dir/config.json' }));
       const result = await restoreBackup(backupPath);
       expect(result.success).toBe(true);
-      // The targetPath is derived by removing .timestamp.backup suffix
-      expect(fs.copyFile).toHaveBeenCalledWith(backupPath, 'config.json');
+      expect(result.originalPath).toBe('/project/dir/config.json');
+      expect(fs.copyFile).toHaveBeenCalledWith(backupPath, expect.stringContaining('/project/dir/config.json.tmp-'));
+      expect(fs.rename).toHaveBeenCalledWith(expect.stringContaining('/project/dir/config.json.tmp-'), '/project/dir/config.json');
+    });
+
+    it('refuses to strip directory when originalPath and metadata are missing', async () => {
+      const backupPath = path.join(BACKUP_DIR, 'config.json.9999999999.backup');
+      vi.mocked(fs.realpath).mockImplementation(async (p) => String(p));
+      vi.mocked(fs.readFile).mockRejectedValue(Object.assign(new Error('ENOENT'), { code: 'ENOENT' }));
+      await expect(restoreBackup(backupPath)).rejects.toThrow(/originalPath metadata/);
     });
 
     it('throws when backup does not exist (stat returns null)', async () => {
@@ -83,9 +95,11 @@ describe('backup utilities', () => {
     });
 
     it('throws when copyFile fails during restore', async () => {
+      const backupPath = path.join(BACKUP_DIR, 'file.ts.111.backup');
+      vi.mocked(fs.realpath).mockImplementation(async (p) => String(p));
       vi.mocked(fs.copyFile).mockRejectedValue(new Error('write error'));
       await expect(
-        restoreBackup('/tmp/backup/file.ts.111.backup', '/target/file.ts'),
+        restoreBackup(backupPath, '/target/file.ts'),
       ).rejects.toThrow('Backup restore failed');
     });
   });

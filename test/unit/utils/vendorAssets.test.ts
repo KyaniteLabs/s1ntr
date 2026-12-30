@@ -74,16 +74,21 @@ describe('vendor manifest integrity', () => {
   it('accepts runtime-fetched bytes only when they match the pin', async () => {
     const path = '/vendor/gsap/3.15.0/gsap.min.js';
     const body = 'pinned body';
-    const answer = (text: string, status = 200) => (async () => new Response(text, { status })) as unknown as typeof fetch;
+    const answer = (body: BodyInit, status = 200, headers?: Record<string, string>) =>
+      (async () => new Response(body, { status, headers })) as unknown as typeof fetch;
     // A tampered or wrong-version body is refused.
     await expect(fetchPinnedRuntimeAsset(path, answer(body))).rejects.toThrow(/does not match the pin/);
     await expect(fetchPinnedRuntimeAsset(path, answer('', 404))).rejects.toThrow(/HTTP 404/);
+    await expect(fetchPinnedRuntimeAsset(path, answer('', 200, { 'content-length': String(11 * 1024 * 1024) })))
+      .rejects.toThrow(/content-length.*exceeds/);
     await expect(fetchPinnedRuntimeAsset('/vendor/p5/1.9.0/p5.min.js', answer(body))).rejects.toThrow(/no runtime source/);
-    // The vendored copy, where present, is exactly what the pin accepts.
+    // The vendored copy, where present, is returned as raw bytes (Buffer) matching the pin.
     const local = `${vendorRoot()}gsap/3.15.0/gsap.min.js`;
     if (existsSync(local)) {
-      const bytes = await readFile(local, 'utf8');
-      await expect(fetchPinnedRuntimeAsset(path, answer(bytes))).resolves.toBe(bytes);
+      const bytes = await readFile(local);
+      const fetched = await fetchPinnedRuntimeAsset(path, answer(bytes));
+      expect(Buffer.isBuffer(fetched)).toBe(true);
+      expect(Buffer.compare(fetched, bytes)).toBe(0);
     }
   });
 

@@ -1,31 +1,13 @@
 import { createHash } from 'node:crypto';
-import {
-  COMPOSITION_GRAPH_SCHEMA,
-  COMPOSITION_GRAPH_VERSION,
-  planCompositionGraph,
-  type CompositionGraph,
-  type PlannedCompositionGraph,
-} from '../composition/CompositionGraph.js';
-import {
-  compileCreativeThesis,
-  creativeThesisIdentity,
-  MUSIC_SOUND_SUPPORTED_CONTRACT_IDS,
-  validateCreativeThesis,
-  type CreativeThesis,
-} from './CreativeIntelligence.js';
-import {
-  createDeterministicMusicArtifact,
-  type DeterministicMusicArtifact,
-} from '../music/MusicSoundArtifact.js';
-
+import { COMPOSITION_GRAPH_SCHEMA, COMPOSITION_GRAPH_VERSION, planCompositionGraph, type CompositionGraph, type PlannedCompositionGraph, } from '../composition/CompositionGraph.js';
+import { compileCreativeThesis, creativeThesisIdentity, MUSIC_SOUND_SUPPORTED_CONTRACT_IDS, validateCreativeThesis, type CreativeThesis, } from './CreativeIntelligence.js';
+import { createDeterministicMusicArtifact, type DeterministicMusicArtifact, } from '../music/MusicSoundArtifact.js';
 export const CROSS_MODAL_MANIFEST_SCHEMA = 'sinter.cross-modal-emergence-manifest' as const;
 export const CROSS_MODAL_MANIFEST_VERSION = 1 as const;
 export const CROSS_MODAL_ARTIFACT_SCHEMA = 'sinter.cross-modal-artifact' as const;
 export const CROSS_MODAL_ARTIFACT_VERSION = 1 as const;
-
 export type CrossModalRole = 'visual' | 'motion' | 'audio' | 'interaction';
 export type CrossModalDisposition = 'supported' | 'historical' | 'unsupported';
-
 export interface CrossModalContract {
   readonly id: string;
   readonly sourceRole: CrossModalRole;
@@ -35,7 +17,6 @@ export interface CrossModalContract {
   readonly graphControlIds: readonly string[];
   readonly observableIds: readonly string[];
 }
-
 export interface CrossModalManifestRow {
   readonly id: string;
   readonly name: string;
@@ -47,21 +28,13 @@ export interface CrossModalManifestRow {
   readonly scenarioIds: readonly string[];
   readonly reason: string;
 }
-
 export interface CrossModalClosure {
   readonly scope: 'frozen-wave-8-cross-modal-manifest-only';
   readonly disposition: { readonly total: number; readonly dispositioned: number; readonly closed: boolean };
-  readonly supported: {
-    readonly total: number;
-    readonly contractValid: number;
-    readonly runtimeReachable: number;
-    readonly scenarioCovered: number;
-    readonly closed: boolean;
-  };
+  readonly supported: { readonly total: number; readonly contractValid: number; readonly runtimeReachable: number; readonly scenarioCovered: number; readonly closed: boolean; };
   readonly excluded: { readonly total: number; readonly unreachable: number; readonly closed: boolean };
   readonly claim: string;
 }
-
 export interface CrossModalObservable {
   readonly id: string;
   readonly controlId: string;
@@ -72,7 +45,6 @@ export interface CrossModalObservable {
   readonly after: number;
   readonly changed: boolean;
 }
-
 export interface CrossModalTimingSample {
   readonly tick: number;
   readonly timeMs: number;
@@ -81,14 +53,7 @@ export interface CrossModalTimingSample {
   readonly motionPhase: number;
   readonly visualRadius: number;
 }
-
-export interface CrossModalRuntimeHandoff {
-  readonly controlId: string;
-  readonly fromNodeId: string;
-  readonly toNodeId: string;
-  readonly value: number;
-}
-
+export interface CrossModalRuntimeHandoff { readonly controlId: string; readonly fromNodeId: string; readonly toNodeId: string; readonly value: number; }
 export interface CrossModalRuntimeReceipt {
   readonly schema: 'sinter.cross-modal-runtime-receipt';
   readonly artifactDigest: string;
@@ -106,7 +71,6 @@ export interface CrossModalRuntimeReceipt {
   readonly bridges: readonly string[];
   readonly handoffs: readonly CrossModalRuntimeHandoff[];
 }
-
 export interface CrossModalEvidence {
   readonly artifactDigest: string;
   readonly graphId: string;
@@ -122,7 +86,6 @@ export interface CrossModalEvidence {
   readonly timingSamples: readonly CrossModalTimingSample[];
   readonly contractIds: readonly string[];
 }
-
 export interface CrossModalArtifact {
   readonly schema: typeof CROSS_MODAL_ARTIFACT_SCHEMA;
   readonly version: typeof CROSS_MODAL_ARTIFACT_VERSION;
@@ -137,7 +100,6 @@ export interface CrossModalArtifact {
   readonly closure: CrossModalClosure;
   readonly html: string;
 }
-
 export interface CrossModalArtifactOptions {
   readonly brief: string;
   readonly artifactId?: string;
@@ -146,20 +108,13 @@ export interface CrossModalArtifactOptions {
   readonly manifest?: readonly CrossModalManifestRow[];
   readonly contracts?: Readonly<Record<string, CrossModalContract>>;
 }
-
-function digest(value: string): string {
-  return createHash('sha256').update(value).digest('hex');
-}
-
+function digest(value: string): string { return createHash('sha256').update(value).digest('hex'); }
 function sourceCandidateDigest(value: string | undefined): string | null {
   if (value === undefined) return null;
   const normalized = value.trim();
-  if (!/^(?:[a-f0-9]{16}|[a-f0-9]{64})$/.test(normalized)) {
-    throw new Error('Cross-modal source candidate artifact digest is invalid');
-  }
+  if (!/^(?:[a-f0-9]{16}|[a-f0-9]{64})$/.test(normalized)) { throw new Error('Cross-modal source candidate artifact digest is invalid'); }
   return normalized;
 }
-
 function freeze<T>(value: T): T {
   if (value && typeof value === 'object' && !Object.isFrozen(value)) {
     Object.freeze(value);
@@ -167,49 +122,18 @@ function freeze<T>(value: T): T {
   }
   return value;
 }
-
 export const CROSS_MODAL_CONTRACTS: Readonly<Record<string, CrossModalContract>> = freeze({
-  'audio-visual-reactivity': {
-    id: 'audio-visual-reactivity', sourceRole: 'audio', targetRoles: ['visual'],
-    signal: 'normalized audio energy',
-    mechanism: 'Measured audio energy causally controls rendered visual radius.',
-    graphControlIds: ['audio-energy-to-motion', 'motion-phase-to-visual'],
-    observableIds: ['audio-energy-changes-motion', 'audio-energy-changes-visual'],
-  },
-  'shared-clock-coherence': {
-    id: 'shared-clock-coherence', sourceRole: 'audio', targetRoles: ['motion', 'visual'],
-    signal: 'audio-clock tick',
-    mechanism: 'An explicit sample bridge maps the audio cadence into animation-frame phases.',
-    graphControlIds: ['audio-energy-to-motion', 'motion-phase-to-visual'],
-    observableIds: ['shared-clock-changes-visual'],
-  },
-  'interaction-audiovisual-control': {
-    id: 'interaction-audiovisual-control', sourceRole: 'interaction', targetRoles: ['audio', 'visual'],
-    signal: 'semantic activation state',
-    mechanism: 'One keyboard-operable state changes both audio gain and visual hue.',
-    graphControlIds: ['interaction-to-audio', 'interaction-to-visual'],
-    observableIds: ['interaction-changes-audio', 'interaction-changes-visual'],
-  },
-  'bounded-emergent-coordination': {
-    id: 'bounded-emergent-coordination', sourceRole: 'interaction', targetRoles: ['motion', 'visual'],
-    signal: 'composed causal chain',
-    mechanism: 'Two bounded acyclic chains converge on a coupled visual state absent from either isolated input.',
-    graphControlIds: ['interaction-to-visual', 'audio-energy-to-motion', 'motion-phase-to-visual'],
-    observableIds: ['coupled-state-diverges'],
-  },
+  'audio-visual-reactivity': { id: 'audio-visual-reactivity', sourceRole: 'audio', targetRoles: ['visual'], signal: 'normalized audio energy', mechanism: 'Measured audio energy causally controls rendered visual radius.', graphControlIds: ['audio-energy-to-motion', 'motion-phase-to-visual'], observableIds: ['audio-energy-changes-motion', 'audio-energy-changes-visual'], },
+  'shared-clock-coherence': { id: 'shared-clock-coherence', sourceRole: 'audio', targetRoles: ['motion', 'visual'], signal: 'audio-clock tick', mechanism: 'An explicit sample bridge maps the audio cadence into animation-frame phases.', graphControlIds: ['audio-energy-to-motion', 'motion-phase-to-visual'], observableIds: ['shared-clock-changes-visual'], },
+  'interaction-audiovisual-control': { id: 'interaction-audiovisual-control', sourceRole: 'interaction', targetRoles: ['audio', 'visual'], signal: 'semantic activation state', mechanism: 'One keyboard-operable state changes both audio gain and visual hue.', graphControlIds: ['interaction-to-audio', 'interaction-to-visual'], observableIds: ['interaction-changes-audio', 'interaction-changes-visual'], },
+  'bounded-emergent-coordination': { id: 'bounded-emergent-coordination', sourceRole: 'interaction', targetRoles: ['motion', 'visual'], signal: 'composed causal chain', mechanism: 'Two bounded acyclic chains converge on a coupled visual state absent from either isolated input.', graphControlIds: ['interaction-to-visual', 'audio-energy-to-motion', 'motion-phase-to-visual'], observableIds: ['coupled-state-diverges'], },
 });
-
 const ROW_SOURCE = 'src/brain/comprehensive-artistic-knowledge.ts';
-
 function rowDigest(id: string, name: string, locator: string): string {
   return digest(`${CROSS_MODAL_MANIFEST_SCHEMA}|${CROSS_MODAL_MANIFEST_VERSION}|${id}|${name}|${locator}`);
 }
-
 function supportedRow(
-  id: string,
-  name: string,
-  contractId: string,
-  sourceLocator: string,
+  id: string, name: string, contractId: string, sourceLocator: string,
 ): CrossModalManifestRow {
   return {
     id, name, sourceLocator, sourceDigest: rowDigest(id, name, sourceLocator),
@@ -219,20 +143,11 @@ function supportedRow(
     reason: 'A bounded contract, runtime handoff, and artifact-bound observable are available.',
   };
 }
-
 function excludedRow(
-  id: string,
-  name: string,
-  disposition: Exclude<CrossModalDisposition, 'supported'>,
-  sourceLocator: string,
-  reason: string,
+  id: string, name: string, disposition: Exclude<CrossModalDisposition, 'supported'>, sourceLocator: string, reason: string,
 ): CrossModalManifestRow {
-  return {
-    id, name, sourceLocator, sourceDigest: rowDigest(id, name, sourceLocator),
-    disposition, contractId: null, runtimePath: null, scenarioIds: [], reason,
-  };
+  return { id, name, sourceLocator, sourceDigest: rowDigest(id, name, sourceLocator), disposition, contractId: null, runtimePath: null, scenarioIds: [], reason, };
 }
-
 export const CROSS_MODAL_MANIFEST: readonly CrossModalManifestRow[] = freeze([
   supportedRow('audio-reactivity', 'Audio Reactivity', 'audio-visual-reactivity', `${ROW_SOURCE}#Audio-Reactivity`),
   supportedRow('transport-scheduling', 'Transport and Scheduling', 'shared-clock-coherence', `${ROW_SOURCE}#Transport-and-Scheduling`),
@@ -243,34 +158,17 @@ export const CROSS_MODAL_MANIFEST: readonly CrossModalManifestRow[] = freeze([
   excludedRow('performance-optimization', 'Performance Optimization', 'unsupported', `${ROW_SOURCE}#Performance-Optimization`, 'An implementation concern is not a cross-modal creative contract.'),
   excludedRow('multi-modal-input', 'Multi-Modal Input', 'unsupported', `${ROW_SOURCE}#INTERACTION_A11Y`, 'The phrase has no bounded signal or causal mapping and remains unreachable.'),
 ]);
-
-const RUNTIME_CONTROL_IDS = new Set([
-  'interaction-to-audio',
-  'interaction-to-visual',
-  'audio-energy-to-motion',
-  'motion-phase-to-visual',
-]);
-const RUNTIME_OBSERVABLE_IDS = new Set([
-  'interaction-changes-audio',
-  'interaction-changes-visual',
-  'audio-energy-changes-motion',
-  'audio-energy-changes-visual',
-  'shared-clock-changes-visual',
-  'coupled-state-diverges',
-]);
-
+const RUNTIME_CONTROL_IDS = new Set(['interaction-to-audio', 'interaction-to-visual', 'audio-energy-to-motion', 'motion-phase-to-visual',]);
+const RUNTIME_OBSERVABLE_IDS = new Set(['interaction-changes-audio', 'interaction-changes-visual', 'audio-energy-changes-motion', 'audio-energy-changes-visual', 'shared-clock-changes-visual', 'coupled-state-diverges',]);
 function validContract(contract: CrossModalContract | undefined): boolean {
   if (!contract || !contract.id || !contract.signal || !contract.mechanism) return false;
   if (contract.targetRoles.length === 0 || contract.graphControlIds.length === 0) return false;
-  return contract.observableIds.length > 0
-    && !contract.targetRoles.includes(contract.sourceRole)
+  return contract.observableIds.length > 0 && !contract.targetRoles.includes(contract.sourceRole)
     && contract.graphControlIds.every((id) => RUNTIME_CONTROL_IDS.has(id))
     && contract.observableIds.every((id) => RUNTIME_OBSERVABLE_IDS.has(id));
 }
-
 export function closeCrossModalManifest(
-  rows: readonly CrossModalManifestRow[] = CROSS_MODAL_MANIFEST,
-  contracts: Readonly<Record<string, CrossModalContract>> = CROSS_MODAL_CONTRACTS,
+  rows: readonly CrossModalManifestRow[] = CROSS_MODAL_MANIFEST, contracts: Readonly<Record<string, CrossModalContract>> = CROSS_MODAL_CONTRACTS,
 ): CrossModalClosure {
   const ids = new Set<string>();
   for (const row of rows) {
@@ -300,46 +198,24 @@ export function closeCrossModalManifest(
     claim: 'Complete only for the frozen Wave 8 cross-modal/emergence manifest; no universal artistic mastery is claimed.',
   });
 }
-
 const CROSS_MODAL_CADENCE_MS = 250;
 const CALM_AUDIO_GAIN = 0.35;
 const ACTIVE_AUDIO_GAIN = 0.8;
-
-function radius(energy: number, phase: number): number {
-  return Number((24 + energy * 48 + phase * 8).toFixed(2));
-}
-
-function pcmTiming(artifact: DeterministicMusicArtifact): {
-  bytes: Buffer;
-  sampleRate: number;
-  sampleCount: number;
-  durationMs: number;
-  windowSize: number;
-} {
+function radius(energy: number, phase: number): number { return Number((24 + energy * 48 + phase * 8).toFixed(2)); }
+function pcmTiming(artifact: DeterministicMusicArtifact): { bytes: Buffer; sampleRate: number; sampleCount: number; durationMs: number; windowSize: number; } {
   const bytes = Buffer.from(artifact.audioBase64, 'base64');
   const { sampleRate, sampleCount, durationSeconds } = artifact.evidence.observed;
-  if (bytes.length < 44 || bytes.toString('ascii', 0, 4) !== 'RIFF'
-    || bytes.toString('ascii', 8, 12) !== 'WAVE') {
-    throw new Error('Cross-modal audio payload is not governed PCM WAV');
-  }
+  if (bytes.length < 44 || bytes.toString('ascii', 0, 4) !== 'RIFF' || bytes.toString('ascii', 8, 12) !== 'WAVE') { throw new Error('Cross-modal audio payload is not governed PCM WAV'); }
   const wavSampleRate = bytes.readUInt32LE(24);
   const wavDataBytes = bytes.readUInt32LE(40);
   const pcmSampleCount = (bytes.length - 44) / 2;
   const durationMs = durationSeconds * 1_000;
   const windowSize = sampleRate * CROSS_MODAL_CADENCE_MS / 1_000;
-  if (wavSampleRate !== sampleRate || wavDataBytes !== bytes.length - 44
-    || !Number.isInteger(pcmSampleCount) || pcmSampleCount !== sampleCount) {
-    throw new Error('Cross-modal PCM sample count drifted from governed audio evidence');
-  }
-  if (sampleCount / sampleRate !== durationSeconds || !Number.isInteger(durationMs)) {
-    throw new Error('Cross-modal PCM duration drifted from governed audio evidence');
-  }
-  if (!Number.isInteger(windowSize) || sampleCount % windowSize !== 0) {
-    throw new Error('Cross-modal PCM duration does not align to the governed cadence');
-  }
+  if (wavSampleRate !== sampleRate || wavDataBytes !== bytes.length - 44 || !Number.isInteger(pcmSampleCount) || pcmSampleCount !== sampleCount) { throw new Error('Cross-modal PCM sample count drifted from governed audio evidence'); }
+  if (sampleCount / sampleRate !== durationSeconds || !Number.isInteger(durationMs)) { throw new Error('Cross-modal PCM duration drifted from governed audio evidence'); }
+  if (!Number.isInteger(windowSize) || sampleCount % windowSize !== 0) { throw new Error('Cross-modal PCM duration does not align to the governed cadence'); }
   return { bytes, sampleRate, sampleCount, durationMs, windowSize };
 }
-
 export function deriveCrossModalTimingSamples(
   artifact: DeterministicMusicArtifact,
 ): readonly CrossModalTimingSample[] {
@@ -367,7 +243,6 @@ export function deriveCrossModalTimingSamples(
     };
   }));
 }
-
 function causalObservables(samples: readonly CrossModalTimingSample[]): readonly CrossModalObservable[] {
   const opening = samples[0]!;
   const response = samples[1]!;
@@ -383,14 +258,12 @@ function causalObservables(samples: readonly CrossModalTimingSample[]): readonly
     { id: 'coupled-state-diverges', controlId: 'interaction-to-visual', from: 'interaction', to: 'visual', signal: 'combined hue-radius state', before: opening.visualRadius + 19, after: activeRadius + 26, changed: opening.visualRadius + 19 !== activeRadius + 26 },
   ]);
 }
-
 function layerCode(role: CrossModalRole): string {
   if (role === 'audio') return '<audio data-role="audio"></audio>';
   if (role === 'interaction') return '<button type="button" aria-pressed="false">Modulate</button>';
   if (role === 'motion') return 'function draw(){ clear(); }';
   return '<canvas data-role="visual"></canvas>';
 }
-
 function crossModalGraph(thesis: CreativeThesis, audioArtifact: DeterministicMusicArtifact): CompositionGraph {
   return {
     schema: COMPOSITION_GRAPH_SCHEMA,
@@ -410,56 +283,34 @@ function crossModalGraph(thesis: CreativeThesis, audioArtifact: DeterministicMus
     edges: [],
     groups: [{ id: 'audiovisual-group', children: ['audio-role', 'motion-role', 'visual-role'], parentId: 'work-scene' }],
     scenes: [{ id: 'work-scene', children: ['interaction-role', 'audiovisual-group'], background: '#071525' }],
-    phases: [
-      { id: 'input-phase', order: 0, nodeIds: ['interaction-role'], clock: 'manual' },
-      { id: 'sound-phase', order: 1, nodeIds: ['audio-role'], startsAfter: ['input-phase'], clock: 'audio' },
-      { id: 'response-phase', order: 2, nodeIds: ['motion-role', 'visual-role'], startsAfter: ['sound-phase'], clock: 'animation-frame' },
-    ],
+    phases: [ { id: 'input-phase', order: 0, nodeIds: ['interaction-role'], clock: 'manual' }, { id: 'sound-phase', order: 1, nodeIds: ['audio-role'], startsAfter: ['input-phase'], clock: 'audio' }, { id: 'response-phase', order: 2, nodeIds: ['motion-role', 'visual-role'], startsAfter: ['sound-phase'], clock: 'animation-frame' }, ],
     controls: [
       { id: 'interaction-to-audio', from: { nodeId: 'interaction-role', port: 'activation', type: 'number' }, to: { nodeId: 'audio-role', port: 'gain', type: 'number' }, scale: 0.45, offset: 0.35 },
       { id: 'interaction-to-visual', from: { nodeId: 'interaction-role', port: 'activation', type: 'number' }, to: { nodeId: 'visual-role', port: 'hue', type: 'number' }, scale: 70, offset: 190 },
       { id: 'audio-energy-to-motion', from: { nodeId: 'audio-role', port: 'energy', type: 'number' }, to: { nodeId: 'motion-role', port: 'phase-velocity', type: 'number' } },
       { id: 'motion-phase-to-visual', from: { nodeId: 'motion-role', port: 'phase', type: 'number' }, to: { nodeId: 'visual-role', port: 'radius', type: 'number' }, scale: 8, offset: 24 },
     ],
-    resources: [
-      { id: 'audio-context', kind: 'audio-context', ownerNodeId: 'audio-role' },
-      { id: 'canvas', kind: 'canvas', ownerNodeId: 'visual-role' },
-      { id: 'animation-timer', kind: 'timer', ownerNodeId: 'motion-role' },
-      { id: 'input-subscription', kind: 'subscription', ownerNodeId: 'interaction-role' },
-    ],
-    timingIslands: [
-      { id: 'manual-island', clock: 'manual', nodeIds: ['interaction-role'] },
-      { id: 'audio-island', clock: 'audio', nodeIds: ['audio-role'], cadenceMs: 250 },
-      { id: 'visual-island', clock: 'animation-frame', nodeIds: ['motion-role', 'visual-role'], cadenceMs: 250 },
-    ],
+    resources: [ { id: 'audio-context', kind: 'audio-context', ownerNodeId: 'audio-role' }, { id: 'canvas', kind: 'canvas', ownerNodeId: 'visual-role' }, { id: 'animation-timer', kind: 'timer', ownerNodeId: 'motion-role' }, { id: 'input-subscription', kind: 'subscription', ownerNodeId: 'interaction-role' }, ],
+    timingIslands: [ { id: 'manual-island', clock: 'manual', nodeIds: ['interaction-role'] }, { id: 'audio-island', clock: 'audio', nodeIds: ['audio-role'], cadenceMs: 250 }, { id: 'visual-island', clock: 'animation-frame', nodeIds: ['motion-role', 'visual-role'], cadenceMs: 250 }, ],
     bridges: [{ id: 'audio-to-visual-clock', fromIslandId: 'audio-island', toIslandId: 'visual-island', mode: 'sample' }],
     retry: { maxAttempts: 1, retryable: [] },
     lifecycle: { teardownOrder: ['visual-role', 'motion-role', 'audio-role', 'interaction-role'], cancelBehavior: 'retain-evidence' },
   };
 }
-
 function runtimeControlOrder(plan: PlannedCompositionGraph): string[] {
-  return plan.schedule.flatMap((nodeId) => plan.execution.controls
-    .filter((control) => control.to.nodeId === nodeId)
-    .map((control) => control.id));
+  return plan.schedule.flatMap((nodeId) => plan.execution.controls .filter((control) => control.to.nodeId === nodeId) .map((control) => control.id));
 }
-
 function runtimeBridgeOrder(plan: PlannedCompositionGraph): string[] {
-  const islandByNode = new Map(plan.execution.timingIslands
-    .flatMap((island) => island.nodeIds.map((nodeId) => [nodeId, island.id] as const)));
+  const islandByNode = new Map(plan.execution.timingIslands .flatMap((island) => island.nodeIds.map((nodeId) => [nodeId, island.id] as const)));
   const activated = new Set<string>();
-  return plan.schedule.flatMap((nodeId) => plan.execution.bridges
-    .filter((bridge) => bridge.toIslandId === islandByNode.get(nodeId) && !activated.has(bridge.id))
+  return plan.schedule.flatMap((nodeId) => plan.execution.bridges .filter((bridge) => bridge.toIslandId === islandByNode.get(nodeId) && !activated.has(bridge.id))
     .map((bridge) => {
       activated.add(bridge.id);
       return bridge.id;
     }));
 }
-
 function runtimeContractDigest(
-  plan: PlannedCompositionGraph,
-  graphDigest: string,
-  durationMs: number,
+  plan: PlannedCompositionGraph, graphDigest: string, durationMs: number,
 ): string {
   return digest(escapedJson({
     graphId: plan.execution.graphId,
@@ -471,15 +322,8 @@ function runtimeContractDigest(
     cadenceMs: CROSS_MODAL_CADENCE_MS,
   }));
 }
-
 function runtimeReceipt(
-  plan: PlannedCompositionGraph,
-  samples: readonly CrossModalTimingSample[],
-  tick: number,
-  active: number,
-  artifactDigest: string,
-  graphDigest: string,
-  contractDigest: string,
+  plan: PlannedCompositionGraph, samples: readonly CrossModalTimingSample[], tick: number, active: number, artifactDigest: string, graphDigest: string, contractDigest: string,
 ): CrossModalRuntimeReceipt {
   const sample = samples[tick];
   if (!sample) throw new Error(`Cross-modal runtime tick ${tick} is outside governed PCM duration`);
@@ -494,8 +338,7 @@ function runtimeReceipt(
   const handoffs: CrossModalRuntimeHandoff[] = [];
   const controls: string[] = [];
   const bridges: string[] = [];
-  const islandByNode = new Map(plan.execution.timingIslands
-    .flatMap((island) => island.nodeIds.map((nodeId) => [nodeId, island.id] as const)));
+  const islandByNode = new Map(plan.execution.timingIslands .flatMap((island) => island.nodeIds.map((nodeId) => [nodeId, island.id] as const)));
   for (const nodeId of plan.schedule) {
     for (const bridge of plan.execution.bridges) {
       if (bridge.toIslandId === islandByNode.get(nodeId) && !bridges.includes(bridge.id)) bridges.push(bridge.id);
@@ -509,15 +352,10 @@ function runtimeReceipt(
       handoffs.push({ controlId: control.id, fromNodeId: control.from.nodeId, toNodeId: control.to.nodeId, value });
     }
     if (nodeId === 'interaction-role') nodeState(nodeId).activation = active;
-    if (nodeId === 'audio-role') {
-      nodeState(nodeId).energy = sample.audioEnergy * nodeState(nodeId).gain!;
-    }
+    if (nodeId === 'audio-role') { nodeState(nodeId).energy = sample.audioEnergy * nodeState(nodeId).gain!; }
     if (nodeId === 'motion-role') nodeState(nodeId).phase = nodeState(nodeId)['phase-velocity']! * 6 + sample.motionPhase;
   }
-  if (escapedJson(controls) !== escapedJson(runtimeControlOrder(plan))
-    || escapedJson(bridges) !== escapedJson(runtimeBridgeOrder(plan))) {
-    throw new Error('Cross-modal runtime did not execute the complete planned handoff graph');
-  }
+  if (escapedJson(controls) !== escapedJson(runtimeControlOrder(plan)) || escapedJson(bridges) !== escapedJson(runtimeBridgeOrder(plan))) { throw new Error('Cross-modal runtime did not execute the complete planned handoff graph'); }
   return freeze({
     schema: 'sinter.cross-modal-runtime-receipt',
     artifactDigest,
@@ -536,10 +374,8 @@ function runtimeReceipt(
     handoffs,
   });
 }
-
 export function validateCrossModalRuntimeReceipt(
-  artifact: Pick<CrossModalArtifact, 'plan' | 'evidence'>,
-  receipt: CrossModalRuntimeReceipt,
+  artifact: Pick<CrossModalArtifact, 'plan' | 'evidence'>, receipt: CrossModalRuntimeReceipt,
 ): CrossModalRuntimeReceipt {
   const expected = runtimeReceipt(
     artifact.plan,
@@ -550,31 +386,17 @@ export function validateCrossModalRuntimeReceipt(
     artifact.evidence.graphDigest,
     artifact.evidence.runtimeContractDigest,
   );
-  if (escapedJson(receipt) !== escapedJson(expected)) {
-    throw new Error('Cross-modal runtime receipt does not match the artifact-bound graph execution');
-  }
+  if (escapedJson(receipt) !== escapedJson(expected)) { throw new Error('Cross-modal runtime receipt does not match the artifact-bound graph execution'); }
   return receipt;
 }
-
 export function validateCrossModalCanonicalContent(
-  artifact: Pick<CrossModalArtifact,
-  'artifactDigest' | 'sourceCandidateArtifactDigest' | 'evidence' | 'html'>,
+  artifact: Pick<CrossModalArtifact, 'artifactDigest' | 'sourceCandidateArtifactDigest' | 'evidence' | 'html'>,
 ): void {
-  const expected = digest(escapedJson({
-    runtimeArtifactDigest: artifact.evidence.artifactDigest,
-    sourceCandidateArtifactDigest: artifact.sourceCandidateArtifactDigest,
-    html: artifact.html,
-  }));
-  if (artifact.artifactDigest !== expected) {
-    throw new Error('Cross-modal canonical content does not match its artifact digest');
-  }
+  const expected = digest(escapedJson({ runtimeArtifactDigest: artifact.evidence.artifactDigest, sourceCandidateArtifactDigest: artifact.sourceCandidateArtifactDigest, html: artifact.html, }));
+  if (artifact.artifactDigest !== expected) { throw new Error('Cross-modal canonical content does not match its artifact digest'); }
 }
-
 function assertRuntimeCoverage(
-  rows: readonly CrossModalManifestRow[],
-  contracts: Readonly<Record<string, CrossModalContract>>,
-  graph: CompositionGraph,
-  observables: readonly CrossModalObservable[],
+  rows: readonly CrossModalManifestRow[], contracts: Readonly<Record<string, CrossModalContract>>, graph: CompositionGraph, observables: readonly CrossModalObservable[],
 ): void {
   const controlIds = new Set((graph.controls ?? []).map((control) => control.id));
   const observableIds = new Set(observables.map((observable) => observable.id));
@@ -597,15 +419,11 @@ function assertRuntimeCoverage(
     }
   }
 }
-
 function escapedJson(value: unknown): string {
   return JSON.stringify(value).replace(/</g, '\\u003c');
 }
-
 function playableHtml(
-  audioArtifact: DeterministicMusicArtifact,
-  plan: PlannedCompositionGraph,
-  evidence: CrossModalEvidence,
+  audioArtifact: DeterministicMusicArtifact, plan: PlannedCompositionGraph, evidence: CrossModalEvidence,
 ): string {
   const runtimeSpec = escapedJson({
     artifactDigest: evidence.artifactDigest,
@@ -620,9 +438,7 @@ function playableHtml(
     durationMs: evidence.durationMs,
     timingSamples: evidence.timingSamples,
   });
-  const evidenceJson = escapedJson(Object.fromEntries(
-    Object.entries(evidence).filter(([key]) => key !== 'runtimeReceipt'),
-  ));
+  const evidenceJson = escapedJson(Object.fromEntries(Object.entries(evidence).filter(([key]) => key !== 'runtimeReceipt'),));
   return `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">
 <title>Cross-modal causal work</title><style>
 body{margin:0;background:#071525;color:#eef7ff;font-family:system-ui;display:grid;place-items:center;min-height:100vh}
@@ -717,18 +533,10 @@ audio.addEventListener('timeupdate',runState);audio.addEventListener('loadedmeta
 if(!Number.isNaN(audio.duration))runState()}catch(error){failRuntime(error)}}initialize()})();</script>
 </body></html>`;
 }
-
 function isMusicSoundThesis(thesis: CreativeThesis): boolean {
   const principleId = creativeThesisIdentity(thesis).principleId;
   return (MUSIC_SOUND_SUPPORTED_CONTRACT_IDS as readonly string[]).includes(principleId);
 }
-
-/**
- * Deterministic music carrier used only when the sealed product thesis is not a
- * music-* principle (e.g. p5 visual product close with audio not-applicable).
- * Product thesis identity stays on the artifact; audio uses a music-dynamics
- * carrier so createDeterministicMusicArtifact does not reject non-music theses.
- */
 function musicCarrierThesis(brief: string, productThesis: CreativeThesis): CreativeThesis {
   if (isMusicSoundThesis(productThesis)) return productThesis;
   return compileCreativeThesis(
@@ -736,18 +544,13 @@ function musicCarrierThesis(brief: string, productThesis: CreativeThesis): Creat
     { requestedPrinciples: ['music-dynamics'] },
   );
 }
-
 export function buildCrossModalArtifact(options: CrossModalArtifactOptions): CrossModalArtifact {
   if (!options.brief?.trim()) throw new Error('Cross-modal artifact requires a non-empty brief');
   const sourceCandidateArtifactDigest = sourceCandidateDigest(options.sourceCandidateArtifactDigest);
   const manifest = options.manifest ?? CROSS_MODAL_MANIFEST;
   const contracts = options.contracts ?? CROSS_MODAL_CONTRACTS;
   const closure = closeCrossModalManifest(manifest, contracts);
-  // Product thesis may be visual/contrast/etc. (audio not-applicable campaigns).
-  const thesis = validateCreativeThesis(options.thesis ?? compileCreativeThesis(options.brief, {
-    requestedPrinciples: ['music-dynamics'],
-  }));
-  // Deterministic audio still needs a music-* principle; use a carrier when needed.
+  const thesis = validateCreativeThesis(options.thesis ?? compileCreativeThesis(options.brief, { requestedPrinciples: ['music-dynamics'], }));
   const audioArtifact = createDeterministicMusicArtifact(musicCarrierThesis(options.brief, thesis));
   const graph = crossModalGraph(thesis, audioArtifact);
   const plan = planCompositionGraph(graph);
@@ -755,9 +558,7 @@ export function buildCrossModalArtifact(options: CrossModalArtifactOptions): Cro
   const durationMs = samples.at(-1)?.windowEndMs ?? 0;
   const observables = causalObservables(samples);
   assertRuntimeCoverage(manifest, contracts, graph, observables);
-  const contractIds = [...new Set(manifest
-    .filter((row) => row.disposition === 'supported')
-    .map((row) => row.contractId!))].sort();
+  const contractIds = [...new Set(manifest .filter((row) => row.disposition === 'supported') .map((row) => row.contractId!))].sort();
   const graphDigest = digest(escapedJson(graph));
   const contractDigest = runtimeContractDigest(plan, graphDigest, durationMs);
   const runtimeArtifactDigest = digest(escapedJson({
@@ -773,15 +574,7 @@ export function buildCrossModalArtifact(options: CrossModalArtifactOptions): Cro
     observables,
     samples,
   }));
-  const initialReceipt = runtimeReceipt(
-    plan,
-    samples,
-    0,
-    0,
-    runtimeArtifactDigest,
-    graphDigest,
-    contractDigest,
-  );
+  const initialReceipt = runtimeReceipt(plan, samples, 0, 0, runtimeArtifactDigest, graphDigest, contractDigest,);
   const evidence: CrossModalEvidence = freeze({
     artifactDigest: runtimeArtifactDigest,
     graphId: graph.id,
@@ -798,11 +591,7 @@ export function buildCrossModalArtifact(options: CrossModalArtifactOptions): Cro
     contractIds,
   });
   const html = playableHtml(audioArtifact, plan, evidence);
-  const artifactDigest = digest(escapedJson({
-    runtimeArtifactDigest,
-    sourceCandidateArtifactDigest,
-    html,
-  }));
+  const artifactDigest = digest(escapedJson({ runtimeArtifactDigest, sourceCandidateArtifactDigest, html, }));
   return freeze({
     schema: CROSS_MODAL_ARTIFACT_SCHEMA,
     version: CROSS_MODAL_ARTIFACT_VERSION,

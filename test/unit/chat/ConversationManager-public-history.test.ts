@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
-import { ConversationManager } from '../../../src/chat/ConversationManager.js';
+import { ConversationManager } from '../../../src/conversation/ConversationManager.js';
 
 describe('ConversationManager public history API', () => {
   it('records and returns current-session messages without exposing mutable history', () => {

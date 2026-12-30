@@ -1,56 +1,13 @@
-import type {
-  CompositionLayerSpec,
-  CompositionSpec,
-} from './CompositionOrchestrator.js';
-
+import type { CompositionLayerSpec, CompositionSpec, } from './CompositionOrchestrator.js';
 export const COMPOSITION_GRAPH_SCHEMA = 'sinter.composition-graph' as const;
 export const COMPOSITION_GRAPH_VERSION = '2.0' as const;
-
-export interface CompositionGraphNode {
-  id: string;
-  type: 'layer';
-  layer: CompositionLayerSpec;
-  /** Optional temporal phase; omitted nodes belong to the implicit phase. */
-  phaseId?: string;
-}
-
-export interface CompositionGraphEdge {
-  id: string;
-  type: 'before';
-  from: string;
-  to: string;
-}
-
-export interface CompositionGraphBudget {
-  maxNodes: number;
-  maxEdges: number;
-  maxProviderCalls: number;
-}
-
+export interface CompositionGraphNode { id: string; type: 'layer'; layer: CompositionLayerSpec; phaseId?: string; }
+export interface CompositionGraphEdge { id: string; type: 'before'; from: string; to: string; }
+export interface CompositionGraphBudget { maxNodes: number; maxEdges: number; maxProviderCalls: number; }
 export type CompositionGraphClock = 'manual' | 'interval' | 'animation-frame' | 'audio';
-
-export interface CompositionGraphGroup {
-  id: string;
-  children: string[];
-  parentId?: string;
-}
-
-export interface CompositionGraphScene {
-  id: string;
-  children: string[];
-  parentId?: string;
-  background?: string;
-}
-
-export interface CompositionGraphPhase {
-  id: string;
-  order: number;
-  nodeIds: string[];
-  startsAfter?: string[];
-  durationMs?: number;
-  clock?: CompositionGraphClock;
-}
-
+export interface CompositionGraphGroup { id: string; children: string[]; parentId?: string; }
+export interface CompositionGraphScene { id: string; children: string[]; parentId?: string; background?: string; }
+export interface CompositionGraphPhase { id: string; order: number; nodeIds: string[]; startsAfter?: string[]; durationMs?: number; clock?: CompositionGraphClock; }
 export interface CompositionGraphControl {
   id: string;
   from: { nodeId: string; port: string; type: 'number' | 'string' | 'boolean' };
@@ -58,46 +15,12 @@ export interface CompositionGraphControl {
   scale?: number;
   offset?: number;
 }
-
-export interface CompositionGraphResource {
-  id: string;
-  kind: 'canvas' | 'audio-context' | 'timer' | 'subscription' | 'shared' | 'other';
-  ownerNodeId: string;
-  shared?: boolean;
-}
-
-export interface CompositionTimingIsland {
-  id: string;
-  clock: CompositionGraphClock;
-  nodeIds: string[];
-  cadenceMs?: number;
-}
-
-export interface CompositionClockBridge {
-  id: string;
-  fromIslandId: string;
-  toIslandId: string;
-  mode: 'sample' | 'hold' | 'interpolate';
-}
-
-export interface CompositionGraphRetryPolicy {
-  maxAttempts: number;
-  retryable?: Array<'transient' | 'timeout' | 'resource' | 'unknown'>;
-  backoffMs?: number;
-}
-
-export interface CompositionGraphLifecycle {
-  teardownOrder?: string[];
-  cancelBehavior?: 'teardown' | 'retain-evidence';
-}
-
-export interface CompositionGraphExecutionNode {
-  id: string;
-  sourceIndex: number;
-  layer: CompositionLayerSpec;
-  phaseId: string;
-}
-
+export interface CompositionGraphResource { id: string; kind: 'canvas' | 'audio-context' | 'timer' | 'subscription' | 'shared' | 'other'; ownerNodeId: string; shared?: boolean; }
+export interface CompositionTimingIsland { id: string; clock: CompositionGraphClock; nodeIds: string[]; cadenceMs?: number; }
+export interface CompositionClockBridge { id: string; fromIslandId: string; toIslandId: string; mode: 'sample' | 'hold' | 'interpolate'; }
+export interface CompositionGraphRetryPolicy { maxAttempts: number; retryable?: Array<'transient' | 'timeout' | 'resource' | 'unknown'>; backoffMs?: number; }
+export interface CompositionGraphLifecycle { teardownOrder?: string[]; cancelBehavior?: 'teardown' | 'retain-evidence'; }
+export interface CompositionGraphExecutionNode { id: string; sourceIndex: number; layer: CompositionLayerSpec; phaseId: string; }
 export interface CompositionGraphExecutionPlan {
   graphId: string;
   nodes: CompositionGraphExecutionNode[];
@@ -110,13 +33,8 @@ export interface CompositionGraphExecutionPlan {
   timingIslands: CompositionTimingIsland[];
   bridges: CompositionClockBridge[];
   retry: CompositionGraphRetryPolicy;
-  lifecycle: {
-    teardownOrder: string[];
-    cancelBehavior: 'teardown' | 'retain-evidence';
-    teardownRequired: boolean;
-  };
+  lifecycle: { teardownOrder: string[]; cancelBehavior: 'teardown' | 'retain-evidence'; teardownRequired: boolean; };
 }
-
 export interface GraphExecutionReceipt {
   graphId: string;
   status: 'completed' | 'failed' | 'cancelled';
@@ -130,30 +48,20 @@ export interface GraphExecutionReceipt {
   bridges: string[];
   controls: string[];
 }
-
 export class CompositionGraphAbortError extends Error {
   constructor() {
     super('Composition graph execution cancelled');
     this.name = 'AbortError';
   }
 }
-
 export class CompositionGraphLossyError extends Error {
   readonly code = 'LOSSY_V1_CONTRACT';
-
   constructor(reason: string) {
     super(`Composition graph cannot contract to V1 without loss: ${reason}`);
     this.name = 'CompositionGraphLossyError';
   }
 }
-
-export interface GraphNodeExecutionContext {
-  phaseId: string;
-  attempt: number;
-  signal?: AbortSignal;
-  resourceIds: string[];
-}
-
+export interface GraphNodeExecutionContext { phaseId: string; attempt: number; signal?: AbortSignal; resourceIds: string[]; }
 export interface GraphExecutionOptions {
   signal?: AbortSignal;
   continueOnError?: boolean;
@@ -165,10 +73,8 @@ export interface GraphExecutionOptions {
   onReleaseResource?: (resource: CompositionGraphResource) => void | Promise<void>;
   onBridge?: (bridge: CompositionClockBridge) => void | Promise<void>;
   onControl?: (control: CompositionGraphControl) => void | Promise<void>;
-  /** Shared candidate recovery authority; false prevents every later node retry. */
   reserveRetry?: (nodeId: string, failedAttempt: number, nextAttempt: number) => boolean | Promise<boolean>;
 }
-
 export interface CompositionGraph {
   schema: typeof COMPOSITION_GRAPH_SCHEMA;
   schemaVersion: typeof COMPOSITION_GRAPH_VERSION;
@@ -190,14 +96,12 @@ export interface CompositionGraph {
   retry?: CompositionGraphRetryPolicy;
   lifecycle?: CompositionGraphLifecycle;
 }
-
 export interface PlannedCompositionGraph {
   graph: CompositionGraph;
   schedule: string[];
   usage: { nodes: number; edges: number; providerCalls: number };
   execution: CompositionGraphExecutionPlan;
 }
-
 export interface LegacyCompositionGraphV1 {
   schema: typeof COMPOSITION_GRAPH_SCHEMA;
   schemaVersion: '1.0';
@@ -207,16 +111,10 @@ export interface LegacyCompositionGraphV1 {
   maxProviderCalls?: number;
   layers: CompositionLayerSpec[];
 }
-
 export type CompositionRequest = CompositionSpec | CompositionGraph | LegacyCompositionGraphV1;
-
 const ID = /^[a-z][a-z0-9-]*$/;
-const DOMAINS = new Set([
-  'p5', 'three', 'shader', 'tone', 'music', 'strudel', 'hydra', 'ascii',
-  'video', 'html', 'textgen', 'group',
-]);
+const DOMAINS = new Set(['p5', 'three', 'shader', 'tone', 'music', 'strudel', 'hydra', 'ascii', 'video', 'html', 'textgen', 'group',]);
 const BLEND_MODES = new Set(['normal', 'multiply', 'screen', 'overlay', 'darken', 'lighten', 'difference', 'exclusion']);
-
 function requireUniqueIds(items: Array<{ id: string }>, label: string): void {
   const ids = new Set<string>();
   for (const item of items) {
@@ -226,24 +124,18 @@ function requireUniqueIds(items: Array<{ id: string }>, label: string): void {
     ids.add(item.id);
   }
 }
-
 function requireBudget(value: number, label: string): void {
   if (!Number.isSafeInteger(value) || value < 0) {
     throw new Error(`Composition graph budget ${label} must be a non-negative integer`);
   }
 }
-
 function requireAdvancedReferences(graph: CompositionGraph): void {
   const nodeIds = new Set(graph.nodes.map(node => node.id));
   const groups = graph.groups ?? [];
   const scenes = graph.scenes ?? [];
   const containerIds = new Set([...groups, ...scenes].map(container => container.id));
-  if (containerIds.size !== groups.length + scenes.length) {
-    throw new Error('Composition graph groups and scenes must have unique ids');
-  }
-  if ([...containerIds].some(id => nodeIds.has(id))) {
-    throw new Error('Composition graph containers cannot reuse node ids');
-  }
+  if (containerIds.size !== groups.length + scenes.length) { throw new Error('Composition graph groups and scenes must have unique ids'); }
+  if ([...containerIds].some(id => nodeIds.has(id))) { throw new Error('Composition graph containers cannot reuse node ids'); }
   for (const container of [...groups, ...scenes]) {
     if (!ID.test(container.id) || container.children.length === 0) {
       throw new Error(`Composition graph container ${container.id} is invalid`);
@@ -266,8 +158,7 @@ function requireAdvancedReferences(graph: CompositionGraph): void {
     if (parent && parent !== container.id) throw new Error(`Composition graph child ${child} has multiple parents`);
     memberships.set(child, container.id);
   }
-  for (const container of [...groups, ...scenes]) if (container.parentId
-    && memberships.get(container.id) !== container.parentId) {
+  for (const container of [...groups, ...scenes]) if (container.parentId && memberships.get(container.id) !== container.parentId) {
     throw new Error(`Composition graph container ${container.id} has a mismatched parent`);
   }
   const visit = (id: string): void => {
@@ -280,16 +171,13 @@ function requireAdvancedReferences(graph: CompositionGraph): void {
   };
   for (const id of children.keys()) visit(id);
 }
-
 function validateAdvancedSemantics(graph: CompositionGraph): void {
   requireAdvancedReferences(graph);
   const nodeIds = new Set(graph.nodes.map(node => node.id));
   const phases = graph.phases ?? [];
   requireUniqueIds(phases, 'phase');
   const phaseIds = new Set(phases.map(phase => phase.id));
-  if (new Set(phases.map(phase => phase.order)).size !== phases.length) {
-    throw new Error('Composition graph phases must have unique order values');
-  }
+  if (new Set(phases.map(phase => phase.order)).size !== phases.length) { throw new Error('Composition graph phases must have unique order values'); }
   const phaseNodes = new Set<string>();
   for (const phase of phases) {
     if (!Number.isSafeInteger(phase.order) || phase.order < 0 || phase.nodeIds.length === 0) {
@@ -319,18 +207,15 @@ function validateAdvancedSemantics(graph: CompositionGraph): void {
     }
   }
 }
-
 function validateRuntimeContracts(graph: CompositionGraph): void {
   const nodeIds = new Set(graph.nodes.map(node => node.id));
   const controls = graph.controls ?? [];
   requireUniqueIds(controls, 'control');
   for (const control of controls) {
-    if (!nodeIds.has(control.from.nodeId) || !nodeIds.has(control.to.nodeId)
-      || control.from.nodeId === control.to.nodeId || control.from.type !== control.to.type) {
+    if (!nodeIds.has(control.from.nodeId) || !nodeIds.has(control.to.nodeId) || control.from.nodeId === control.to.nodeId || control.from.type !== control.to.type) {
       throw new Error(`Composition graph control ${control.id} has incompatible endpoints`);
     }
-    if ((control.scale !== undefined && !Number.isFinite(control.scale))
-      || (control.offset !== undefined && !Number.isFinite(control.offset))) {
+    if ((control.scale !== undefined && !Number.isFinite(control.scale)) || (control.offset !== undefined && !Number.isFinite(control.offset))) {
       throw new Error(`Composition graph control ${control.id} has an invalid transform`);
     }
   }
@@ -343,30 +228,22 @@ function validateRuntimeContracts(graph: CompositionGraph): void {
   requireUniqueIds(islands, 'timing island');
   const islandIds = new Set(islands.map(island => island.id));
   for (const island of islands) {
-    if (!['manual', 'interval', 'animation-frame', 'audio'].includes(island.clock)
-      || island.nodeIds.some(nodeId => !nodeIds.has(nodeId))) throw new Error(`Composition graph timing island ${island.id} is invalid`);
+    if (!['manual', 'interval', 'animation-frame', 'audio'].includes(island.clock) || island.nodeIds.some(nodeId => !nodeIds.has(nodeId))) throw new Error(`Composition graph timing island ${island.id} is invalid`);
     if (island.cadenceMs !== undefined && (!Number.isFinite(island.cadenceMs) || island.cadenceMs <= 0)) {
       throw new Error(`Composition graph timing island ${island.id} has an invalid cadence`);
     }
   }
   const bridges = graph.bridges ?? [];
   requireUniqueIds(bridges, 'bridge');
-  for (const bridge of bridges) if (!islandIds.has(bridge.fromIslandId) || !islandIds.has(bridge.toIslandId)
-    || bridge.fromIslandId === bridge.toIslandId) {
+  for (const bridge of bridges) if (!islandIds.has(bridge.fromIslandId) || !islandIds.has(bridge.toIslandId) || bridge.fromIslandId === bridge.toIslandId) {
     throw new Error(`Composition graph bridge ${bridge.id} references an invalid timing island`);
   }
   const retry = graph.retry ?? { maxAttempts: 1 };
   if (!Number.isSafeInteger(retry.maxAttempts) || retry.maxAttempts < 1
-    || (retry.backoffMs !== undefined && (!Number.isFinite(retry.backoffMs) || retry.backoffMs < 0))) {
-    throw new Error('Composition graph retry policy is invalid');
-  }
+    || (retry.backoffMs !== undefined && (!Number.isFinite(retry.backoffMs) || retry.backoffMs < 0))) { throw new Error('Composition graph retry policy is invalid'); }
   const teardown = graph.lifecycle?.teardownOrder;
-  if (teardown && (teardown.length !== nodeIds.size || new Set(teardown).size !== teardown.length
-    || teardown.some(id => !nodeIds.has(id)))) {
-    throw new Error('Composition graph teardown order references invalid nodes');
-  }
+  if (teardown && (teardown.length !== nodeIds.size || new Set(teardown).size !== teardown.length || teardown.some(id => !nodeIds.has(id)))) { throw new Error('Composition graph teardown order references invalid nodes'); }
 }
-
 function executionPhases(graph: CompositionGraph, schedule: string[]): CompositionGraphPhase[] {
   const phases = (graph.phases ?? []).map(phase => ({ ...phase, nodeIds: [...phase.nodeIds] }));
   for (const node of graph.nodes) {
@@ -375,8 +252,7 @@ function executionPhases(graph: CompositionGraph, schedule: string[]): Compositi
     if (phase && !phase.nodeIds.includes(node.id)) phase.nodeIds.push(node.id);
   }
   const explicit = new Set(phases.flatMap(phase => phase.nodeIds));
-  const implicitNodes = schedule.filter(nodeId => !explicit.has(nodeId)
-    && !graph.nodes.find(node => node.id === nodeId)?.phaseId);
+  const implicitNodes = schedule.filter(nodeId => !explicit.has(nodeId) && !graph.nodes.find(node => node.id === nodeId)?.phaseId);
   if (implicitNodes.length > 0) phases.push({ id: 'phase-implicit', order: -1, nodeIds: implicitNodes });
   const byId = new Map(phases.map(phase => [phase.id, phase]));
   const pending = new Set(phases.map(phase => phase.id));
@@ -392,21 +268,14 @@ function executionPhases(graph: CompositionGraph, schedule: string[]): Compositi
   }
   return ordered;
 }
-
 function buildExecutionPlan(
-  graph: CompositionGraph,
-  schedule: string[],
+  graph: CompositionGraph, schedule: string[],
 ): CompositionGraphExecutionPlan {
   const phases = executionPhases(graph, schedule);
   const phaseByNode = new Map(phases.flatMap(phase => phase.nodeIds.map(nodeId => [nodeId, phase.id] as const)));
   return {
     graphId: graph.id,
-    nodes: schedule.map(id => ({
-      id,
-      sourceIndex: schedule.indexOf(id),
-      layer: graph.nodes.find(node => node.id === id)!.layer,
-      phaseId: phaseByNode.get(id) ?? 'phase-implicit',
-    })),
+    nodes: schedule.map(id => ({ id, sourceIndex: schedule.indexOf(id), layer: graph.nodes.find(node => node.id === id)!.layer, phaseId: phaseByNode.get(id) ?? 'phase-implicit', })),
     schedule,
     groups: [...(graph.groups ?? [])],
     scenes: [...(graph.scenes ?? [])],
@@ -423,18 +292,15 @@ function buildExecutionPlan(
     },
   };
 }
-
 function retryableGraphError(error: unknown, policy: CompositionGraphRetryPolicy): boolean {
   if (!policy.retryable || policy.retryable.length === 0) return true;
   const message = error instanceof Error ? `${error.name} ${error.message}`.toLowerCase() : String(error).toLowerCase();
   const kind = message.includes('timeout') ? 'timeout' : message.includes('resource') ? 'resource' : 'transient';
   return policy.retryable.includes(kind) || policy.retryable.includes('unknown');
 }
-
 function graphAbort(signal?: AbortSignal): void {
   if (signal?.aborted) throw new CompositionGraphAbortError();
 }
-
 async function graphDelay(delayMs: number, signal?: AbortSignal): Promise<void> {
   if (delayMs <= 0) return graphAbort(signal);
   await new Promise<void>((resolve, reject) => {
@@ -443,11 +309,8 @@ async function graphDelay(delayMs: number, signal?: AbortSignal): Promise<void> 
     signal?.addEventListener('abort', abort, { once: true });
   });
 }
-
 export async function executeCompositionGraph(
-  plan: CompositionGraphExecutionPlan,
-  executeNode: (node: CompositionGraphExecutionNode, context: GraphNodeExecutionContext) => Promise<void>,
-  options: GraphExecutionOptions = {},
+  plan: CompositionGraphExecutionPlan, executeNode: (node: CompositionGraphExecutionNode, context: GraphNodeExecutionContext) => Promise<void>, options: GraphExecutionOptions = {},
 ): Promise<GraphExecutionReceipt> {
   const receipt: GraphExecutionReceipt = {
     graphId: plan.graphId, status: 'completed', started: [], completed: [], failed: [],
@@ -459,25 +322,16 @@ export async function executeCompositionGraph(
   const nodeById = new Map(plan.nodes.map(node => [node.id, node]));
   const islandByNode = new Map(plan.timingIslands.flatMap(island => island.nodeIds.map(id => [id, island.id] as const)));
   let terminalStatus: GraphExecutionReceipt['status'] = 'completed';
-  const advanced = plan.phases.some(phase => phase.durationMs !== undefined || phase.clock !== undefined)
-    || plan.timingIslands.length > 0 || plan.resources.length > 0 || plan.controls.length > 0
+  const advanced = plan.phases.some(phase => phase.durationMs !== undefined || phase.clock !== undefined) || plan.timingIslands.length > 0 || plan.resources.length > 0 || plan.controls.length > 0
     || plan.bridges.length > 0;
   if (advanced) {
-    if ((plan.phases.some(phase => phase.durationMs !== undefined) || plan.timingIslands.some(island => island.cadenceMs !== undefined)) && !options.scheduler) {
-      throw new Error('Composition graph execution requires a deterministic scheduler');
-    }
-    if ((plan.phases.some(phase => phase.clock !== undefined) || plan.timingIslands.length > 0) && !options.clock) {
-      throw new Error('Composition graph execution requires a deterministic clock');
-    }
-    if (plan.resources.length > 0 && (!options.onAcquireResource || !options.onReleaseResource)) {
-      throw new Error('Composition graph execution requires resource acquire and release handlers');
-    }
+    if ((plan.phases.some(phase => phase.durationMs !== undefined) || plan.timingIslands.some(island => island.cadenceMs !== undefined)) && !options.scheduler) { throw new Error('Composition graph execution requires a deterministic scheduler'); }
+    if ((plan.phases.some(phase => phase.clock !== undefined) || plan.timingIslands.length > 0) && !options.clock) { throw new Error('Composition graph execution requires a deterministic clock'); }
+    if (plan.resources.length > 0 && (!options.onAcquireResource || !options.onReleaseResource)) { throw new Error('Composition graph execution requires resource acquire and release handlers'); }
     if (plan.controls.length > 0 && !options.onControl) throw new Error('Composition graph execution requires a control handler');
     if (plan.bridges.length > 0 && !options.onBridge) throw new Error('Composition graph execution requires a clock bridge handler');
   }
-  if (plan.lifecycle.teardownRequired && !options.onTeardown) {
-    throw new Error('Composition graph execution requires the declared teardown handler');
-  }
+  if (plan.lifecycle.teardownRequired && !options.onTeardown) { throw new Error('Composition graph execution requires the declared teardown handler'); }
   const activateBridges = async (nodeId: string): Promise<void> => {
     const destinationIsland = islandByNode.get(nodeId);
     for (const bridge of plan.bridges) {
@@ -513,9 +367,7 @@ export async function executeCompositionGraph(
         if (island.cadenceMs !== undefined) await options.scheduler!.wait(island.cadenceMs, options.signal);
         await options.clock!.tick(island.clock, island.id, options.signal);
       }
-      const owned = plan.resources
-        .filter(resource => resource.ownerNodeId === id || resource.shared)
-        .map(resource => resource.id);
+      const owned = plan.resources .filter(resource => resource.ownerNodeId === id || resource.shared) .map(resource => resource.id);
       for (const resourceId of owned) if (!acquired.has(resourceId)) {
         const resource = resources.get(resourceId)!;
         await options.onAcquireResource!(resource);
@@ -556,9 +408,7 @@ export async function executeCompositionGraph(
     }
     const finalPhase = plan.phases.find(phase => phase.id === activePhase);
     if (finalPhase?.durationMs !== undefined) await options.scheduler!.wait(finalPhase.durationMs, options.signal);
-  } catch (error) {
-    terminalStatus = error instanceof CompositionGraphAbortError ? 'cancelled' : 'failed';
-  }
+  } catch (error) { terminalStatus = error instanceof CompositionGraphAbortError ? 'cancelled' : 'failed'; }
   if (receipt.failed.length > 0 && terminalStatus === 'completed') terminalStatus = 'failed';
   const shouldTeardown = terminalStatus !== 'cancelled' || plan.lifecycle.cancelBehavior === 'teardown';
   const teardownOrder = shouldTeardown ? plan.lifecycle.teardownOrder.filter(id => started.has(id)) : [];
@@ -579,18 +429,11 @@ export async function executeCompositionGraph(
   }
   return { ...receipt, status: terminalStatus };
 }
-
 function validateShape(graph: CompositionGraph): void {
-  if (graph.schema !== COMPOSITION_GRAPH_SCHEMA || graph.schemaVersion !== COMPOSITION_GRAPH_VERSION) {
-    throw new Error('Unsupported composition graph version');
-  }
+  if (graph.schema !== COMPOSITION_GRAPH_SCHEMA || graph.schemaVersion !== COMPOSITION_GRAPH_VERSION) { throw new Error('Unsupported composition graph version'); }
   if (graph.status !== 'ready') throw new Error('Draft composition graphs cannot execute');
-  if (!ID.test(graph.id) || !Array.isArray(graph.nodes) || graph.nodes.length === 0) {
-    throw new Error('Composition graph needs a valid id and at least one node');
-  }
-  if (!Array.isArray(graph.edges) || !graph.budgets) {
-    throw new Error('Composition graph requires edges and explicit budgets');
-  }
+  if (!ID.test(graph.id) || !Array.isArray(graph.nodes) || graph.nodes.length === 0) { throw new Error('Composition graph needs a valid id and at least one node'); }
+  if (!Array.isArray(graph.edges) || !graph.budgets) { throw new Error('Composition graph requires edges and explicit budgets'); }
   requireUniqueIds(graph.nodes, 'node');
   requireUniqueIds(graph.edges, 'edge');
   requireBudget(graph.budgets.maxNodes, 'maxNodes');
@@ -607,15 +450,13 @@ function validateShape(graph: CompositionGraph): void {
     if (layer.blendMode !== undefined && !BLEND_MODES.has(layer.blendMode)) {
       throw new Error(`Composition graph node ${node.id} has an invalid blend mode`);
     }
-    if (layer.opacity !== undefined
-      && (!Number.isFinite(layer.opacity) || layer.opacity < 0 || layer.opacity > 1)) {
+    if (layer.opacity !== undefined && (!Number.isFinite(layer.opacity) || layer.opacity < 0 || layer.opacity > 1)) {
       throw new Error(`Composition graph node ${node.id} has invalid opacity`);
     }
   }
   validateAdvancedSemantics(graph);
   validateRuntimeContracts(graph);
 }
-
 export function planCompositionGraph(graph: CompositionGraph): PlannedCompositionGraph {
   validateShape(graph);
   const nodeIds = new Set(graph.nodes.map(node => node.id));
@@ -651,16 +492,8 @@ export function planCompositionGraph(graph: CompositionGraph): PlannedCompositio
       }
     }
   }
-  const usage = {
-    nodes: graph.nodes.length,
-    edges: graph.edges.length,
-    providerCalls: graph.nodes.filter(node => !node.layer.code?.trim()).length,
-  };
-  if (usage.nodes > graph.budgets.maxNodes
-    || usage.edges > graph.budgets.maxEdges
-    || usage.providerCalls > graph.budgets.maxProviderCalls) {
-    throw new Error('Composition graph exceeds its explicit execution budget');
-  }
+  const usage = { nodes: graph.nodes.length, edges: graph.edges.length, providerCalls: graph.nodes.filter(node => !node.layer.code?.trim()).length, };
+  if (usage.nodes > graph.budgets.maxNodes || usage.edges > graph.budgets.maxEdges || usage.providerCalls > graph.budgets.maxProviderCalls) { throw new Error('Composition graph exceeds its explicit execution budget'); }
   const ready = [...nodeIds].filter(id => indegree.get(id) === 0).sort();
   const schedule: string[] = [];
   while (ready.length > 0) {
@@ -688,32 +521,20 @@ export function planCompositionGraph(graph: CompositionGraph): PlannedCompositio
     }
   }
   const baseRank = new Map(schedule.map((id, index) => [id, index] as const));
-  schedule.sort((a, b) => (phaseRank.get(a) ?? 0) - (phaseRank.get(b) ?? 0)
-    || baseRank.get(a)! - baseRank.get(b)!);
+  schedule.sort((a, b) => (phaseRank.get(a) ?? 0) - (phaseRank.get(b) ?? 0) || baseRank.get(a)! - baseRank.get(b)!);
   return { graph, schedule, usage, execution: buildExecutionPlan(graph, schedule) };
 }
-
 function assertFlatRepresentable(plan: PlannedCompositionGraph): void {
   const graph = plan.graph;
-  if ((graph.groups?.length ?? 0) || (graph.scenes?.length ?? 0) || (graph.phases?.length ?? 0)
-    || (graph.controls?.length ?? 0) || (graph.resources?.length ?? 0)
-    || (graph.timingIslands?.length ?? 0) || (graph.bridges?.length ?? 0)) {
-    throw new CompositionGraphLossyError('nested, temporal, control, resource, or clock semantics are present');
-  }
-  if (graph.retry && (graph.retry.maxAttempts !== 1 || graph.retry.backoffMs !== undefined)) {
-    throw new CompositionGraphLossyError('retry behavior is not representable by a flat plan');
-  }
-  if (graph.lifecycle?.teardownOrder || graph.lifecycle?.cancelBehavior) {
-    throw new CompositionGraphLossyError('custom lifecycle semantics are present');
-  }
+  if ((graph.groups?.length ?? 0) || (graph.scenes?.length ?? 0) || (graph.phases?.length ?? 0) || (graph.controls?.length ?? 0) || (graph.resources?.length ?? 0)
+    || (graph.timingIslands?.length ?? 0) || (graph.bridges?.length ?? 0)) { throw new CompositionGraphLossyError('nested, temporal, control, resource, or clock semantics are present'); }
+  if (graph.retry && (graph.retry.maxAttempts !== 1 || graph.retry.backoffMs !== undefined)) { throw new CompositionGraphLossyError('retry behavior is not representable by a flat plan'); }
+  if (graph.lifecycle?.teardownOrder || graph.lifecycle?.cancelBehavior) { throw new CompositionGraphLossyError('custom lifecycle semantics are present'); }
   if (graph.nodes.some(node => node.phaseId)) throw new CompositionGraphLossyError('node phases are present');
   const expected = plan.schedule.slice(1).map((to, index) => `${plan.schedule[index]}\0${to}`);
   const actual = graph.edges.map(edge => `${edge.from}\0${edge.to}`);
-  if (actual.length !== expected.length || actual.some(relation => !expected.includes(relation))) {
-    throw new CompositionGraphLossyError('dependencies are not a single flat order');
-  }
+  if (actual.length !== expected.length || actual.some(relation => !expected.includes(relation))) { throw new CompositionGraphLossyError('dependencies are not a single flat order'); }
 }
-
 export function lowerCompositionGraphForExecution(plan: PlannedCompositionGraph): CompositionSpec {
   const byId = new Map(plan.graph.nodes.map(node => [node.id, node]));
   return {
@@ -729,12 +550,10 @@ export function lowerCompositionGraphForExecution(plan: PlannedCompositionGraph)
     }),
   };
 }
-
 export function lowerCompositionGraph(plan: PlannedCompositionGraph): CompositionSpec {
   assertFlatRepresentable(plan);
   return lowerCompositionGraphForExecution(plan);
 }
-
 export function contractCompositionGraphToV1(plan: PlannedCompositionGraph): LegacyCompositionGraphV1 {
   assertFlatRepresentable(plan);
   return {
@@ -747,12 +566,9 @@ export function contractCompositionGraphToV1(plan: PlannedCompositionGraph): Leg
     layers: plan.schedule.map(id => ({ ...plan.graph.nodes.find(node => node.id === id)!.layer })),
   };
 }
-
 export function graphFromCompositionSpec(spec: CompositionSpec): CompositionGraph {
   assertV2CreationEnabled();
-  if (!Array.isArray(spec.layers) || spec.layers.length === 0) {
-    throw new Error('Composition spec must contain at least one layer');
-  }
+  if (!Array.isArray(spec.layers) || spec.layers.length === 0) { throw new Error('Composition spec must contain at least one layer'); }
   const nodes = spec.layers.map((layer, index) => ({
     id: `layer-${index}`,
     type: 'layer' as const,
@@ -772,74 +588,41 @@ export function graphFromCompositionSpec(spec: CompositionSpec): CompositionGrap
     title: spec.title,
     background: spec.background,
     creativeThesis: spec.creativeThesis,
-    budgets: {
-      maxNodes: nodes.length,
-      maxEdges: edges.length,
-      maxProviderCalls: spec.maxProviderCalls
-        ?? nodes.filter(node => !node.layer.code?.trim()).length,
-    },
+    budgets: { maxNodes: nodes.length, maxEdges: edges.length, maxProviderCalls: spec.maxProviderCalls ?? nodes.filter(node => !node.layer.code?.trim()).length, },
     nodes,
     edges,
   };
 }
-
 export function migrateCompositionGraph(input: LegacyCompositionGraphV1 | CompositionSpec): CompositionGraph {
   assertV2CreationEnabled();
   if ('schema' in input) {
-    if (input.schema !== COMPOSITION_GRAPH_SCHEMA || input.schemaVersion !== '1.0') {
-      throw new Error('Unsupported legacy composition graph version');
-    }
+    if (input.schema !== COMPOSITION_GRAPH_SCHEMA || input.schemaVersion !== '1.0') { throw new Error('Unsupported legacy composition graph version'); }
     const graph = graphFromCompositionSpec(input);
     return { ...graph, id: input.id ?? graph.id, title: input.title, background: input.background };
   }
   return graphFromCompositionSpec(input);
 }
-
-export interface CompositionGraphRollbackState {
-  v2CreationEnabled: boolean;
-  v2ReadOnly: boolean;
-}
-
+export interface CompositionGraphRollbackState { v2CreationEnabled: boolean; v2ReadOnly: boolean; }
 let v2CreationEnabled = true;
-
 export class CompositionGraphRollbackController {
   rollback(): CompositionGraphRollbackState {
     v2CreationEnabled = false;
     return this.state();
   }
-
-  state(): CompositionGraphRollbackState {
-    return { v2CreationEnabled, v2ReadOnly: true };
-  }
-
-  createV2FromLegacy(spec: CompositionSpec | LegacyCompositionGraphV1): CompositionGraph {
-    return migrateCompositionGraph(spec);
-  }
-
+  state(): CompositionGraphRollbackState { return { v2CreationEnabled, v2ReadOnly: true }; }
+  createV2FromLegacy(spec: CompositionSpec | LegacyCompositionGraphV1): CompositionGraph { return migrateCompositionGraph(spec); }
   readV2(graph: CompositionGraph): CompositionGraph {
     planCompositionGraph(graph);
     return structuredClone(graph);
   }
-
-  renderV2(graph: CompositionGraph): CompositionSpec {
-    return lowerCompositionGraphForExecution(planCompositionGraph(this.readV2(graph)));
-  }
-
-  exportV2(graph: CompositionGraph): CompositionGraph {
-    return this.readV2(graph);
-  }
+  renderV2(graph: CompositionGraph): CompositionSpec { return lowerCompositionGraphForExecution(planCompositionGraph(this.readV2(graph))); }
+  exportV2(graph: CompositionGraph): CompositionGraph { return this.readV2(graph); }
 }
-
 function assertV2CreationEnabled(): void {
-  if (!v2CreationEnabled) {
-    throw new Error('Composition graph V2 creation is disabled after rollback');
-  }
+  if (!v2CreationEnabled) { throw new Error('Composition graph V2 creation is disabled after rollback'); }
 }
-
 export function prepareComposition(request: CompositionRequest): CompositionSpec {
   const policy = new CompositionGraphRollbackController();
-  const graph = 'schema' in request && request.schemaVersion === COMPOSITION_GRAPH_VERSION
-    ? policy.readV2(request)
-    : policy.createV2FromLegacy(request);
+  const graph = 'schema' in request && request.schemaVersion === COMPOSITION_GRAPH_VERSION ? policy.readV2(request) : policy.createV2FromLegacy(request);
   return lowerCompositionGraphForExecution(planCompositionGraph(graph));
 }

@@ -64,7 +64,7 @@ describe('probeInteraction on canvas pieces (#1702)', () => {
     document.body.innerHTML = '<button id="b">noop</button><p id="tick">0</p>';
     let ticks = 0;
     timer = setInterval(() => { document.getElementById('tick')!.textContent = String(++ticks); }, 10);
-    await expect(probeInteraction()).resolves.toEqual({ actions: 1, stateChanged: null, target: 'control' });
+    await expect(probeInteraction()).resolves.toEqual({ actions: 1, animated: true, stateChanged: null, target: 'control' });
   });
 
   it('tries the canvas after a no-op button and credits the canvas', async () => {
@@ -145,5 +145,54 @@ describe('probeInteraction under the containment census (#1702)', () => {
     document.body.innerHTML = '<button>go</button>';
     await expect(probeInteraction()).resolves.toEqual({ actions: 0, stateChanged: null, target: 'error' });
     expect(census.timers).toBe(2047);
+  });
+});
+
+describe('probeInteraction frozen-clock rAF canvases (#1719)', () => {
+  const originalRaf = globalThis.requestAnimationFrame;
+  const originalCaf = globalThis.cancelAnimationFrame;
+
+  beforeEach(() => {
+    document.body.innerHTML = '';
+    vi.spyOn(HTMLCanvasElement.prototype, 'getBoundingClientRect').mockImplementation(() => ({
+      left: 0, top: 0, right: 40, bottom: 30, x: 0, y: 0, width: 40, height: 30, toJSON: () => ({}),
+    } as DOMRect));
+    globalThis.requestAnimationFrame = () => 0;
+    globalThis.cancelAnimationFrame = () => {};
+  });
+
+  afterEach(() => {
+    globalThis.requestAnimationFrame = originalRaf;
+    globalThis.cancelAnimationFrame = originalCaf;
+    vi.restoreAllMocks();
+  });
+
+  it('credits a pointer-reactive canvas that animates continuously via requestAnimationFrame and performance.now', async () => {
+    document.body.innerHTML = '<canvas id="c" width="40" height="30"></canvas>';
+    const canvas = document.getElementById('c') as HTMLCanvasElement;
+    let pointerHits = 0;
+    canvas.addEventListener('pointerdown', () => { pointerHits += 1; });
+    vi.spyOn(canvas, 'toDataURL').mockImplementation(() => `frame:t=${performance.now()}:p=${pointerHits}`);
+    const tick = () => {
+      canvas.setAttribute('data-t', String(performance.now()));
+      canvas.setAttribute('data-p', String(pointerHits));
+      requestAnimationFrame(tick);
+    };
+    const running = probeInteraction();
+    requestAnimationFrame(tick);
+    await expect(running).resolves.toEqual({ actions: 1, stateChanged: true, target: 'canvas-pointer' });
+  });
+
+  it('reports no change for an always-animated canvas that ignores pointer input', async () => {
+    document.body.innerHTML = '<canvas id="c" width="40" height="30"></canvas>';
+    const canvas = document.getElementById('c') as HTMLCanvasElement;
+    vi.spyOn(canvas, 'toDataURL').mockImplementation(() => `frame:t=${performance.now()}:p=0`);
+    const tick = () => {
+      canvas.setAttribute('data-t', String(performance.now()));
+      requestAnimationFrame(tick);
+    };
+    const running = probeInteraction();
+    requestAnimationFrame(tick);
+    await expect(running).resolves.toEqual({ actions: 1, stateChanged: false, target: 'canvas-pointer' });
   });
 });

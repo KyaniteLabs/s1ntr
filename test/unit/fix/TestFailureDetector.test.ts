@@ -13,7 +13,7 @@ vi.mock('child_process', async (importOriginal) => {
   const actual = await importOriginal<typeof import('child_process')>();
   return {
     ...actual,
-    execSync: mockExecSync,
+    execFileSync: mockExecSync,
   };
 });
 
@@ -222,7 +222,8 @@ describe('TestFailureDetector', () => {
       const result = detector.detectPattern('test/unit/foo.test.ts');
 
       expect(mockExecSync).toHaveBeenCalledWith(
-        'pnpm test test/unit/foo.test.ts',
+        'pnpm',
+        ['test', 'test/unit/foo.test.ts'],
         expect.any(Object),
       );
       expect(result.success).toBe(true);
@@ -235,7 +236,7 @@ describe('TestFailureDetector', () => {
       detector.detect();
 
       // Second call should use original command
-      expect(mockExecSync).toHaveBeenLastCalledWith('pnpm test', expect.any(Object));
+      expect(mockExecSync).toHaveBeenLastCalledWith('pnpm', ['test'], expect.any(Object));
     });
   });
 
@@ -336,6 +337,70 @@ describe('TestFailureDetector', () => {
     it('exports TestFailureDetector as a first-class member of the fix subsystem', async () => {
       const fixModule = await import('../../../src/fix/index.js');
       expect(fixModule.TestFailureDetector).toBe(TestFailureDetector);
+    });
+  });
+
+  // ── Security & fallback regressions ────────────────────────────────
+  describe('command validation and fallback honesty', () => {
+    it('preserves embedded double and single quotes and rejects unclosed quotes when tokenizing commands', () => {
+      mockExecSync.mockReturnValue('All tests passed');
+      const detector = new TestFailureDetector({ testCommand: 'pnpm test' });
+
+      const dbl = detector.detect('pnpm test --grep="foo bar"');
+      expect(dbl.success).toBe(true);
+      expect(mockExecSync).toHaveBeenLastCalledWith('pnpm', ['test', '--grep=foo bar'], expect.anything());
+
+      const sgl = detector.detect("pnpm test --grep='baz qux'");
+      expect(sgl.success).toBe(true);
+      expect(mockExecSync).toHaveBeenLastCalledWith('pnpm', ['test', '--grep=baz qux'], expect.anything());
+
+      mockExecSync.mockClear();
+      const unclosed = detector.detect('pnpm test --grep="unclosed');
+      expect(unclosed.success).toBe(false);
+      expect(unclosed.error).toContain('Invalid empty test command');
+      expect(mockExecSync).not.toHaveBeenCalled();
+    });
+
+    it('rejects shell metacharacters and disallowed prefixes in commandOverride', () => {
+      const detector = new TestFailureDetector({ testCommand: 'pnpm test' });
+      for (const bad of ['pnpm test; rm -rf /', 'pnpm test && echo hi', 'pnpm test | cat', 'pnpm $(id)', 'sh -c whoami']) {
+        const result = detector.detect(bad);
+        expect(result.success).toBe(false);
+        expect(result.error).toContain('Invalid test command override');
+      }
+      expect(mockExecSync).not.toHaveBeenCalled();
+    });
+
+    it('rejects flag injection, traversal, and absolute paths in detectPattern', () => {
+      const detector = new TestFailureDetector({ testCommand: 'pnpm test' });
+      for (const bad of ['--config=evil.ts', '--exec=whoami', '-u', '../secret.test.ts', '/etc/passwd']) {
+        const result = detector.detectPattern(bad);
+        expect(result.success).toBe(false);
+        expect(result.error).toContain('Invalid test pattern');
+      }
+      expect(mockExecSync).not.toHaveBeenCalled();
+    });
+
+    it('ignores plain and passing test paths in parseFallback instead of inventing failedCount=1', () => {
+      const error = new Error('Command failed');
+      (error as { stdout?: string }).stdout = [
+        'Loaded test/unit/loaded.test.ts',
+        'Loaded test/unit/error-handler.test.ts',
+        'Loaded test/unit/error.test.ts',
+        'PASS test/unit/passed.test.ts',
+        '✓ test/unit/ok.test.ts (3 tests) 10ms',
+        'Process exited 137 (OOM)',
+      ].join('\n');
+      mockExecSync.mockImplementation(() => { throw error; });
+
+      const detector = new TestFailureDetector({
+        testCommand: 'pnpm test',
+        sourceMapper: () => undefined,
+      });
+      const result = detector.detect();
+      expect(result.success).toBe(false);
+      expect(result.failures).toEqual([]);
+      expect(result.totalFailedTests).toBe(0);
     });
   });
 });

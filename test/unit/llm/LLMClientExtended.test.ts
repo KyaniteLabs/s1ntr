@@ -463,6 +463,8 @@ describe('LLMClient constructor and config', () => {
 
   it('does not inherit a cached Studio credential when choosing a keyless local endpoint', async () => {
     const projectDir = await fs.mkdtemp(path.join(os.tmpdir(), 'sinter-studio-endpoint-'));
+    const prevTrust = process.env.SINTER_TRUST_PROJECT_API_KEY;
+    process.env.SINTER_TRUST_PROJECT_API_KEY = '1';
     try {
       await fs.mkdir(path.join(projectDir, 'config'), { recursive: true });
       await fs.writeFile(path.join(projectDir, 'config', 'sinter.json'), JSON.stringify({ roles: {
@@ -475,6 +477,8 @@ describe('LLMClient constructor and config', () => {
       expect(local.baseUrl).toBe('http://127.0.0.1:1234/v1');
       expect(local.apiKey).toBeUndefined();
     } finally {
+      if (prevTrust === undefined) delete process.env.SINTER_TRUST_PROJECT_API_KEY;
+      else process.env.SINTER_TRUST_PROJECT_API_KEY = prevTrust;
       await fs.rm(projectDir, { recursive: true, force: true });
     }
   });
@@ -754,6 +758,41 @@ describe('LLMClient fallback diagnostics', () => {
     await expect(client.generate('sys', 'user', undefined, true)).rejects.toThrow(
       /Fallbacks exhausted \(glm-4.5: GLM offline \| local-backup: LM Studio busy\)/,
     );
+  });
+
+  it('surfaces a pinned provider failure as-is instead of falling back to a doctrine seat (#1812)', async () => {
+    // A role client needs host authority to reach transport at all.
+    const { bootstrapExecutorAuthority } = await import('../../../src/identity/executorAuthorityBootstrap.js');
+    const client = new LLMClient({
+      role: 'generator', provider: 'kilo', baseUrl: 'https://api.kilo.ai/api/gateway', model: 'tencent/hy4', apiKey: 'test-kilo-key',
+      harnessTransportAuthority: bootstrapExecutorAuthority({ rootDir: await fs.mkdtemp(path.join(os.tmpdir(), 'pinned-authority-')) }),
+    } as any);
+    const internal = client as any;
+
+    vi.spyOn(RetryManager, 'executeWithRetry').mockImplementation(async (fn: () => Promise<unknown>) => fn());
+
+    internal.resolveModel = vi.fn(async () => 'tencent/hy4');
+    internal.syncResolvedModel = vi.fn();
+    internal.detectProvider = vi.fn(() => 'kilo');
+    internal.generateWithBreaker = vi.fn(async (_provider: string, fn: () => Promise<unknown>) => fn());
+    internal.getProvider = vi.fn(async () => ({
+      name: 'kilo',
+      getModel: vi.fn(() => 'tencent/hy4'),
+      getConfig: vi.fn(() => ({ baseUrl: 'https://api.kilo.ai/api/gateway', model: 'tencent/hy4' })),
+      generate: vi.fn(async () => ({
+        isErr: () => true,
+        error: new LLMError('kilo API error 503: upstream provider did not send response headers', 'kilo', 503, true),
+      })),
+    }));
+
+    // The real chain: no cliproxy luna seat is even registered for the pinned call.
+    expect(internal.getFallbackProviders()).toHaveLength(0);
+
+    const failure = await client.generate('sys', 'user', undefined, true).then(() => null, (e: Error) => e);
+    expect(failure).toBeInstanceOf(Error);
+    expect(failure!.message).toMatch(/503/);
+    expect(failure!.message).not.toMatch(/Fallbacks exhausted|401/);
+    expect(internal.getProvider).toHaveBeenCalledOnce();
   });
 
   it('engages the fallback seat when the primary answers HTTP 429 (quota spent)', async () => {
@@ -1359,6 +1398,8 @@ describe('LLMClient loadRoles', () => {
       }),
     );
 
+    const prevTrust = process.env.SINTER_TRUST_PROJECT_API_KEY;
+    process.env.SINTER_TRUST_PROJECT_API_KEY = '1';
     try {
       process.chdir(projectDir);
       const client = new LLMClient({ role: 'generator' });
@@ -1390,6 +1431,8 @@ describe('LLMClient loadRoles', () => {
       });
       expect(response.endpoint).toBe('https://api.z.ai/api/anthropic/v1/messages');
     } finally {
+      if (prevTrust === undefined) delete process.env.SINTER_TRUST_PROJECT_API_KEY;
+      else process.env.SINTER_TRUST_PROJECT_API_KEY = prevTrust;
       process.chdir(originalCwd);
       await fs.rm(projectDir, { recursive: true, force: true });
     }
@@ -1705,5 +1748,96 @@ describe('LLMClient request provenance', () => {
     expect(response.fallbackUsed).toBe(false);
     expect(response.statusCode).toBe(400);
     expect(fallback.generate).not.toHaveBeenCalled();
+  });
+
+  it('never reads or writes cache for harness role and never poisons primary cache with fallback output', async () => {
+    const cacheMap = new Map<string, { code: string; scope?: string }>();
+    const fakeCache = {
+      enabled: true,
+      get: vi.fn((sys: string, usr: string, scope?: string) => {
+        const hit = cacheMap.get(`${scope}::${sys}::${usr}`);
+        return hit ? hit.code : null;
+      }),
+      set: vi.fn((sys: string, usr: string, code: string, scope?: string) => {
+        cacheMap.set(`${scope}::${sys}::${usr}`, { code, scope });
+      }),
+      clear: vi.fn(() => cacheMap.clear()),
+      size: 0,
+    };
+
+    const tmpAuthDir = await fs.mkdtemp(path.join(os.tmpdir(), 'llmclient-harness-cache-'));
+    try {
+      const { bootstrapExecutorAuthority } = await import('../../../src/identity/executorAuthorityBootstrap.js');
+      const authority = bootstrapExecutorAuthority({ rootDir: tmpAuthDir });
+      const harnessClient = new LLMClient({
+        role: 'harness',
+        baseUrl: 'https://api.openai.com/v1',
+        model: 'gpt-5.4-mini',
+        apiKey: 'fake-test-key',
+        harnessTransportAuthority: authority,
+      }, { cache: fakeCache as never });
+      const harnessPrimary = {
+        name: 'openai',
+        getModel: vi.fn(() => 'gpt-5.4-mini'),
+        getConfig: vi.fn(() => ({ baseUrl: 'https://api.openai.com/v1', model: 'gpt-5.4-mini' })),
+      };
+      vi.spyOn(RetryManager, 'executeWithRetry').mockImplementation(async (fn: () => Promise<unknown>) => fn());
+      vi.spyOn(harnessClient as any, 'resolveModel').mockResolvedValue('gpt-5.4-mini');
+      vi.spyOn(harnessClient as any, 'getProvider').mockResolvedValue(harnessPrimary);
+      vi.spyOn(harnessClient as any, 'executeProviderAttempt').mockResolvedValue({
+        content: 'harness answer',
+        success: true,
+      });
+
+      const hRes = await harnessClient.generate('sys', 'inspect');
+      expect(hRes.error).toBeUndefined();
+      expect(hRes.success).toBe(true);
+      expect(fakeCache.get).not.toHaveBeenCalled();
+      expect(fakeCache.set).not.toHaveBeenCalled();
+
+      const genClient = new LLMClient({
+        role: 'generator',
+        baseUrl: 'https://api.openai.com/v1',
+        model: 'gpt-5.4-mini',
+        apiKey: 'fake-test-key',
+        harnessTransportAuthority: authority,
+      }, { cache: fakeCache as never });
+      const primaryErr = {
+        name: 'openai',
+        getModel: vi.fn(() => 'gpt-5.4-mini'),
+        getConfig: vi.fn(() => ({ baseUrl: 'https://api.openai.com/v1', model: 'gpt-5.4-mini' })),
+        generate: vi.fn(async () => err(new LLMError('service down', 'openai', 503, true))),
+      };
+      const fallbackOk = {
+        name: 'lmstudio',
+        getModel: vi.fn(() => 'local-model'),
+        getConfig: vi.fn(() => ({ baseUrl: 'http://localhost:1234/v1', model: 'local-model' })),
+        generate: vi.fn(async () => ({
+          isErr: () => false,
+          value: { content: 'fallback output', success: true },
+        })),
+      };
+      vi.spyOn(genClient as any, 'resolveModel').mockResolvedValue('gpt-5.4-mini');
+      vi.spyOn(genClient as any, 'getProvider').mockResolvedValue(primaryErr);
+      vi.spyOn(genClient as any, 'getFallbackProviders').mockReturnValue([fallbackOk]);
+      const execSpy = vi.spyOn(genClient as any, 'executeProviderAttempt')
+        .mockRejectedValueOnce(new LLMError('service down', 'openai', 503, true))
+        .mockResolvedValueOnce({ content: 'fallback output', success: true })
+        .mockResolvedValueOnce({ content: 'gen scoped output', success: true });
+
+      const fbRes = await genClient.generate('sys', 'draw');
+      expect(fbRes.error).toBeUndefined();
+      expect(fbRes.success).toBe(true);
+      expect(fbRes.provenance?.fallbackUsed).toBe(true);
+      expect(fakeCache.set).not.toHaveBeenCalled();
+
+      const okRes = await genClient.generate('sys', 'draw-ok');
+      expect(okRes.success).toBe(true);
+      expect(execSpy).toHaveBeenCalledTimes(3);
+      expect(fakeCache.set).toHaveBeenCalledTimes(1);
+      expect(String(fakeCache.set.mock.calls[0][3])).toContain('"generator"');
+    } finally {
+      await fs.rm(tmpAuthDir, { recursive: true, force: true });
+    }
   });
 });

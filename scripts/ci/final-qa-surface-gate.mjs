@@ -6,59 +6,18 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { validateCreativeDomainArtifact, validateCreativeDomainArtifactWithCompileCheck } from '../lib/creative-domain-artifact-validation.mjs';
 import { loadLedger } from '../lib/final-qa-ledger.mjs';
-
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const LAUNCH_CREATIVE_DOMAINS = ['p5', 'svg', 'glsl', 'three', 'hydra', 'strudel', 'tone', 'ascii', 'kinetic', 'textgen', 'html', 'dataviz'];
 const DEFAULT_RECEIPT = path.join(ROOT, '.omx/proof/domain-gauntlet-live.json');
 const DEFAULT_LEDGER = path.join(ROOT, 'docs/launch/final-qa-test-surface-ledger.json');
 const DEFAULT_PROOF_OUT = path.join(ROOT, '.omx/proof/final-qa-surface-gate.json');
 const DEFAULT_RECEIPT_MAX_AGE_MS = 24 * 60 * 60 * 1000;
-// Keep this list in sync with DEFAULT_SOURCE_FINGERPRINT_EXCLUDES and
-// NON_RUNTIME_ROOT_MD_FILES in src/runtime-core/ProofReceiptValidator.ts.
-// The two must be identical so the TS validator and this CI gate compute the
-// same fingerprint. When adding an exclusion, update BOTH files.
-//
-// Paths excluded here are verified NON-runtime (changing them cannot affect
-// what the product generates or validates). Runtime inputs that MUST stay IN:
-//   SOUL.md, PROJECT_RULES.md, docs/domains/**, .skills/**/SKILL.md,
-//   src/**, bin/**, scripts/**, package.json, pnpm-lock.yaml, tsconfig*, etc.
-const DEFAULT_SOURCE_FINGERPRINT_EXCLUDES = [
-  '.omx/proof/',
-  'docs/adr/',
-  'docs/agent-law/',
-  'docs/launch/',
-  'docs/notes/',
-  'docs/validation/',
-  'docs/plans/',
-  'docs/archive/',
-  'docs/marketing/',
-  'docs/research/',
-  'docs/fable-handoffs/',
-  'docs/factory/',
-  'docs/audits/',
-  'docs/ci-investigations/',
-  'docs/codex-budget/',
-  'docs/contracts/',
-  'docs/features/',
-  'docs/integrations/',
-  'docs/styles/',
-  'docs/superpowers/',
-  'docs/textgen/',
-  'docs/tutorials/',
-];
-const NON_RUNTIME_ROOT_MD_FILES = new Set([
-  'README.md',
-  'CHANGELOG.md',
-  'CONTRIBUTING.md',
-  'SECURITY.md',
-  'CODE_OF_CONDUCT.md',
-  'HANDOFF.md',
-]);
-
+const DEFAULT_SOURCE_FINGERPRINT_EXCLUDES = [ '.omx/proof/', 'docs/adr/', 'docs/agent-law/', 'docs/launch/', 'docs/notes/', 'docs/validation/', 'docs/plans/', 'docs/archive/', 'docs/marketing/', 'docs/research/', 'docs/fable-handoffs/', 'docs/factory/', 'docs/audits/', 'docs/ci-investigations/', 'docs/codex-budget/', 'docs/contracts/', 'docs/features/', 'docs/integrations/', 'docs/styles/', 'docs/superpowers/', 'docs/textgen/', 'docs/tutorials/', ];
+const NON_RUNTIME_ROOT_MD_FILES = new Set(['README.md', 'CHANGELOG.md', 'CONTRIBUTING.md', 'SECURITY.md', 'CODE_OF_CONDUCT.md', 'HANDOFF.md',]);
 const REQUIRED_PACKAGE_SCRIPTS = {
   'typecheck': 'tsc --noEmit',
   'build': 'node scripts/build-atomic.mjs',
-  'lint': 'eslint src/ --cache --cache-location .eslintcache',
+  'lint': 'eslint src/ --max-warnings 0 --cache --cache-location .eslintcache',
   'check:orphans': 'bash scripts/check-orphans.sh',
   'check:script-targets': 'node scripts/ci/check-package-script-targets.mjs',
   'check:doc-links': 'node scripts/ci/check-doc-links.mjs',
@@ -69,11 +28,10 @@ const REQUIRED_PACKAGE_SCRIPTS = {
   'gui:build': 'pnpm --dir gui build',
   'verify:integration': 'npm run build && vitest run test/integration --coverage=false',
   'test:e2e': 'vitest run test/e2e --coverage=false',
-  'test:ci:slow': 'LIMINAL_CI_SLOW=1 vitest run --pool=forks',
+  'test:ci:slow': 'LIMINAL_CI_SLOW=1 vitest run --pool=forks --maxWorkers=${LIMINAL_SLOW_MAX_WORKERS:-2}',
   'proof:live-creative-domains': 'tsx scripts/proof/live-creative-domain-execution.ts',
   'qa:creative-domains:static': 'node scripts/qa-creative-domains.mjs --no-serve',
 };
-
 const INCLUDED_SURFACES = [
   ['Root typecheck', 'pnpm typecheck'],
   ['Root build', 'pnpm build'],
@@ -90,99 +48,52 @@ const INCLUDED_SURFACES = [
   ['Live creative-domain proof', 'pnpm proof:live-creative-domains'],
   ['Creative-domain QA cockpit', 'pnpm qa:creative-domains:static'],
 ];
-
-const GATED_SURFACES = [
-  ['Cloud provider tests', 'RUN_CLOUD_MODEL_TESTS=1 pnpm test:cloud', 'requires live provider credentials'],
-  ['Live provider smoke', 'pnpm proof:live-provider-smoke', 'requires configured provider credentials'],
-  ['Manual creative-domain senses pass', 'node scripts/qa-creative-domains.mjs --open', 'requires human visual/audio review'],
-];
-
+const GATED_SURFACES = [ ['Cloud provider tests', 'RUN_CLOUD_MODEL_TESTS=1 pnpm test:cloud', 'requires live provider credentials'], ['Live provider smoke', 'pnpm proof:live-provider-smoke', 'requires configured provider credentials'], ['Manual creative-domain senses pass', 'node scripts/qa-creative-domains.mjs --open', 'requires human visual/audio review'], ];
 function usage() {
   return `Usage: node scripts/ci/final-qa-surface-gate.mjs [--receipt <path>] [--ledger <path>] [--proof-out <path>] [--no-write-proof]`;
 }
-
 function parseArgs(argv) {
-  const options = {
-    receipt: DEFAULT_RECEIPT,
-    ledger: DEFAULT_LEDGER,
-    proofOut: DEFAULT_PROOF_OUT,
-    writeProof: true,
-  };
-
+  const options = { receipt: DEFAULT_RECEIPT, ledger: DEFAULT_LEDGER, proofOut: DEFAULT_PROOF_OUT, writeProof: true, };
   for (let index = 0; index < argv.length; index += 1) {
     const arg = argv[index];
-    if (arg === '--help' || arg === '-h') {
-      options.help = true;
-    } else if (arg === '--receipt') {
-      options.receipt = path.resolve(argv[++index] || '');
-    } else if (arg.startsWith('--receipt=')) {
-      options.receipt = path.resolve(arg.slice('--receipt='.length));
-    } else if (arg === '--ledger') {
-      options.ledger = path.resolve(argv[++index] || '');
-    } else if (arg.startsWith('--ledger=')) {
-      options.ledger = path.resolve(arg.slice('--ledger='.length));
-    } else if (arg === '--proof-out') {
-      options.proofOut = path.resolve(argv[++index] || '');
-    } else if (arg.startsWith('--proof-out=')) {
-      options.proofOut = path.resolve(arg.slice('--proof-out='.length));
-    } else if (arg === '--no-write-proof') {
-      options.writeProof = false;
-    } else {
+    if (arg === '--help' || arg === '-h') { options.help = true; } else if (arg === '--receipt') { options.receipt = path.resolve(argv[++index] || ''); } else if (arg.startsWith('--receipt=')) { options.receipt = path.resolve(arg.slice('--receipt='.length)); } else if (arg === '--ledger') { options.ledger = path.resolve(argv[++index] || ''); } else if (arg.startsWith('--ledger=')) { options.ledger = path.resolve(arg.slice('--ledger='.length)); } else if (arg === '--proof-out') { options.proofOut = path.resolve(argv[++index] || ''); } else if (arg.startsWith('--proof-out=')) { options.proofOut = path.resolve(arg.slice('--proof-out='.length)); } else if (arg === '--no-write-proof') { options.writeProof = false; } else {
       throw new Error(`Unknown argument: ${arg}\n${usage()}`);
     }
   }
-
   return options;
 }
-
-function readJson(filePath) {
-  return JSON.parse(fs.readFileSync(filePath, 'utf8'));
-}
-
+function readJson(filePath) { return JSON.parse(fs.readFileSync(filePath, 'utf8')); }
 function readCurrentGitCommit(repoRoot) {
   const gitDir = resolveGitDir(repoRoot);
   if (!gitDir) return null;
-
   const headPath = path.join(gitDir, 'HEAD');
   const head = readText(headPath)?.trim();
   if (!head) return null;
   if (/^[0-9a-f]{40}$/i.test(head)) return head;
-
   const refPrefix = 'ref: ';
   if (!head.startsWith(refPrefix)) return null;
   const refName = head.slice(refPrefix.length).trim();
   const directRef = readText(path.join(gitDir, refName))?.trim();
   if (directRef && /^[0-9a-f]{40}$/i.test(directRef)) return directRef;
-
   const commonDir = resolveCommonGitDir(gitDir);
   const commonRef = commonDir ? readText(path.join(commonDir, refName))?.trim() : null;
   if (commonRef && /^[0-9a-f]{40}$/i.test(commonRef)) return commonRef;
-
   const packedRefs = commonDir ? readText(path.join(commonDir, 'packed-refs')) : readText(path.join(gitDir, 'packed-refs'));
-  const packed = packedRefs
-    ?.split('\n')
-    .map(line => line.trim())
+  const packed = packedRefs ?.split('\n') .map(line => line.trim())
     .find(line => line.endsWith(` ${refName}`))
     ?.split(' ')[0];
   return packed && /^[0-9a-f]{40}$/i.test(packed) ? packed : null;
 }
-
 function computeProofSourceFingerprint(repoRoot, excludedPathPrefixes = DEFAULT_SOURCE_FINGERPRINT_EXCLUDES) {
-  const files = listGitSourceFiles(repoRoot)
-    ?.map(normalizeRepoPath)
-    .filter(file => file.length > 0 && !isExcludedProofPath(file, excludedPathPrefixes))
-    .sort();
+  const files = listGitSourceFiles(repoRoot) ?.map(normalizeRepoPath) .filter(file => file.length > 0 && !isExcludedProofPath(file, excludedPathPrefixes)) .sort();
   if (!files) return null;
-
   const hash = createHash('sha256');
   for (const file of files) {
     const fullPath = path.join(repoRoot, file);
     let stat;
     try {
       stat = fs.statSync(fullPath);
-    } catch {
-      continue;
-    }
+    } catch { continue; }
     if (!stat.isFile()) continue;
     hash.update('path\0');
     hash.update(file);
@@ -192,29 +103,21 @@ function computeProofSourceFingerprint(repoRoot, excludedPathPrefixes = DEFAULT_
   }
   return `sha256:${hash.digest('hex')}`;
 }
-
 function readProofSubjectGitCommit(repoRoot, excludedPathPrefixes = DEFAULT_SOURCE_FINGERPRINT_EXCLUDES) {
   const head = readCurrentGitCommit(repoRoot);
   if (!head) return null;
-
   let commit = head;
   for (let depth = 0; depth < 200; depth += 1) {
     const parents = gitOutput(repoRoot, ['show', '-s', '--format=%P', commit])?.trim().split(/\s+/).filter(Boolean) ?? [];
     const firstParent = parents[0];
     if (!firstParent) return commit;
-
-    const changedPaths = gitOutput(repoRoot, ['diff', '--name-only', firstParent, commit])
-      ?.split('\n')
-      .map(normalizeRepoPath)
-      .filter(Boolean);
+    const changedPaths = gitOutput(repoRoot, ['diff', '--name-only', firstParent, commit]) ?.split('\n') .map(normalizeRepoPath) .filter(Boolean);
     if (!changedPaths) return head;
     if (changedPaths.some(file => !isExcludedProofPath(file, excludedPathPrefixes))) return commit;
     commit = firstParent;
   }
-
   return head;
 }
-
 function resolveGitDir(repoRoot) {
   const dotGit = path.join(repoRoot, '.git');
   if (!fs.existsSync(dotGit)) return null;
@@ -226,44 +129,26 @@ function resolveGitDir(repoRoot) {
   const gitDir = content.slice(prefix.length).trim();
   return path.resolve(repoRoot, gitDir);
 }
-
-function listGitSourceFiles(repoRoot) {
-  return gitOutput(repoRoot, ['ls-files', '--cached'])
-    ?.split('\n')
-    .filter(Boolean) ?? null;
-}
-
+function listGitSourceFiles(repoRoot) { return gitOutput(repoRoot, ['ls-files', '--cached']) ?.split('\n') .filter(Boolean) ?? null; }
 function gitOutput(repoRoot, args) {
   try {
     return execFileSync('git', args, { cwd: repoRoot, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
-  } catch {
-    return null;
-  }
+  } catch { return null; }
 }
-
-function normalizeRepoPath(filePath) {
-  return filePath.trim().replaceAll(path.sep, '/');
-}
-
+function normalizeRepoPath(filePath) { return filePath.trim().replaceAll(path.sep, '/'); }
 function isExcludedProofPath(filePath, excludedPathPrefixes) {
-  // Keep this logic in sync with isExcludedProofPath in ProofReceiptValidator.ts.
   if (!filePath.includes('/') && filePath.endsWith('.md') && NON_RUNTIME_ROOT_MD_FILES.has(filePath)) return true;
   return excludedPathPrefixes.some(prefix => filePath === prefix.replace(/\/$/, '') || filePath.startsWith(prefix));
 }
-
 function resolveCommonGitDir(gitDir) {
   const commonDir = readText(path.join(gitDir, 'commondir'))?.trim();
   return commonDir ? path.resolve(gitDir, commonDir) : gitDir;
 }
-
 function readText(filePath) {
   try {
     return fs.readFileSync(filePath, 'utf8');
-  } catch {
-    return null;
-  }
+  } catch { return null; }
 }
-
 function walkFiles(dir) {
   if (!fs.existsSync(dir)) return [];
   const files = [];
@@ -274,7 +159,6 @@ function walkFiles(dir) {
     try {
       entries = fs.readdirSync(current, { withFileTypes: true });
     } catch (error) {
-      // Parallel tests may remove their ephemeral directories between discovery and traversal.
       if (error?.code === 'ENOENT') continue;
       throw error;
     }
@@ -286,24 +170,18 @@ function walkFiles(dir) {
   }
   return files.sort();
 }
-
-function relativeToRoot(filePath) {
-  return path.relative(ROOT, filePath).replaceAll(path.sep, '/');
-}
-
+function relativeToRoot(filePath) { return path.relative(ROOT, filePath).replaceAll(path.sep, '/'); }
 function stripComments(content) {
   return content
     .replace(/\/\*[\s\S]*?\*\//g, '')
     .replace(/^\s*\/\/.*$/gm, '');
 }
-
 function findPendingTests() {
   return walkFiles(path.join(ROOT, 'test/pending'))
     .filter(file => /\.(?:test|spec)\.[cm]?[jt]sx?$/.test(file))
     .map(relativeToRoot)
     .sort();
 }
-
 function findSkippedOrGatedTests() {
   const skipPattern = /\b(?:describe|it|test)\.skip(?:If)?\s*\(/;
   return walkFiles(path.join(ROOT, 'test'))
@@ -315,7 +193,6 @@ function findSkippedOrGatedTests() {
     .map(relativeToRoot)
     .sort();
 }
-
 function validatePackageScripts(errors) {
   const pkg = readJson(path.join(ROOT, 'package.json'));
   for (const [scriptName, expected] of Object.entries(REQUIRED_PACKAGE_SCRIPTS)) {
@@ -324,13 +201,11 @@ function validatePackageScripts(errors) {
     }
   }
 }
-
 function validateLedger(ledgerPath, errors) {
   if (!fs.existsSync(ledgerPath)) {
     errors.push(`Missing final QA test surface ledger: ${relativeToRoot(ledgerPath)}`);
     return { pending: [], skipped: [], pendingCount: 0, skippedCount: 0 };
   }
-
   const ledger = loadLedger(ledgerPath, errors, relativeToRoot);
   const pendingEntries = ledger.pendingTests;
   const skippedEntries = ledger.skippedOrGatedTests;
@@ -338,7 +213,6 @@ function validateLedger(ledgerPath, errors) {
   const skippedPaths = new Set(skippedEntries.map(entry => entry.path));
   const pending = findPendingTests();
   const skipped = findSkippedOrGatedTests();
-
   for (const entry of pendingEntries) {
     errors.push(`Ledger still lists resolved pending test: ${entry.path || '<unknown>'}`);
   }
@@ -354,15 +228,8 @@ function validateLedger(ledgerPath, errors) {
       if (!entry[key]) errors.push(`Ledger entry missing ${key}: ${entry.path || '<unknown>'}`);
     }
   }
-
-  return {
-    pending,
-    skipped,
-    pendingCount: pending.length,
-    skippedCount: skipped.length,
-  };
+  return { pending, skipped, pendingCount: pending.length, skippedCount: skipped.length, };
 }
-
 function normalizeReceiptResults(receipt) {
   if (Array.isArray(receipt)) return receipt;
   if (Array.isArray(receipt?.domains)) return receipt.domains;
@@ -370,21 +237,16 @@ function normalizeReceiptResults(receipt) {
   if (receipt?.results && typeof receipt.results === 'object') return Object.values(receipt.results);
   return [];
 }
-
 function resolveArtifactPath(rawPath, receiptPath) {
   if (!rawPath || typeof rawPath !== 'string') return null;
-  const candidates = path.isAbsolute(rawPath)
-    ? [rawPath]
-    : [path.resolve(ROOT, rawPath), path.resolve(path.dirname(receiptPath), rawPath)];
+  const candidates = path.isAbsolute(rawPath) ? [rawPath] : [path.resolve(ROOT, rawPath), path.resolve(path.dirname(receiptPath), rawPath)];
   return candidates.find(candidate => fs.existsSync(candidate) && fs.statSync(candidate).isFile()) || null;
 }
-
 async function validateLiveReceipt(receiptPath, errors) {
   if (!fs.existsSync(receiptPath)) {
     errors.push(`Missing live creative-domain receipt: ${relativeToRoot(receiptPath)}`);
     return { covered: [], missing: [...LAUNCH_CREATIVE_DOMAINS] };
   }
-
   const receipt = readJson(receiptPath);
   validateReceiptIntegrity(receipt, errors);
   const results = normalizeReceiptResults(receipt);
@@ -393,7 +255,6 @@ async function validateLiveReceipt(receiptPath, errors) {
     const domain = String(result?.domain || result?.name || '').toLowerCase();
     if (LAUNCH_CREATIVE_DOMAINS.includes(domain)) byDomain.set(domain, result);
   }
-
   const covered = [];
   const missing = [];
   for (const domain of LAUNCH_CREATIVE_DOMAINS) {
@@ -403,9 +264,7 @@ async function validateLiveReceipt(receiptPath, errors) {
     const hasBytes = Number(result?.codeBytes ?? (artifactPath ? fs.statSync(artifactPath).size : 0)) > 0;
     const artifactValidation = artifactPath ? await validateCreativeDomainArtifactWithCompileCheck(domain, artifactPath, fs.readFileSync(artifactPath, 'utf8')) : null;
     const receiptValidationPass = result?.artifactValidation?.status === 'pass';
-    if (result && statusPass && artifactPath && hasBytes && artifactValidation?.status === 'pass' && receiptValidationPass) {
-      covered.push(domain);
-    } else {
+    if (result && statusPass && artifactPath && hasBytes && artifactValidation?.status === 'pass' && receiptValidationPass) { covered.push(domain); } else {
       missing.push(domain);
       if (artifactValidation?.status === 'fail') {
         errors.push(`${domain} artifact failed domain validation: ${artifactValidation.errors.join('; ')}`);
@@ -415,60 +274,38 @@ async function validateLiveReceipt(receiptPath, errors) {
       }
     }
   }
-
   if (missing.length > 0) {
     errors.push(`Missing creative-domain live artifacts: ${missing.join(', ')}`);
   }
-
   return { covered, missing };
 }
-
 function validateReceiptIntegrity(receipt, errors) {
   if (!(receipt?.status === 'pass' || receipt?.ready === true)) {
     errors.push(`Live creative-domain receipt status ${String(receipt?.status ?? receipt?.ready ?? 'unknown')} is not pass`);
   }
-
   if (receipt?.mode !== 'live-execution') {
     errors.push(`Live creative-domain receipt mode ${String(receipt?.mode ?? 'missing')} is not live-execution`);
   }
-
-  if (typeof receipt?.generatedAt !== 'string') {
-    errors.push('Live creative-domain receipt missing generatedAt');
-  } else {
+  if (typeof receipt?.generatedAt !== 'string') { errors.push('Live creative-domain receipt missing generatedAt'); } else {
     const generatedAt = Date.parse(receipt.generatedAt);
-    if (Number.isNaN(generatedAt)) {
-      errors.push('Live creative-domain receipt generatedAt is unreadable');
-    } else if (Date.now() - generatedAt > DEFAULT_RECEIPT_MAX_AGE_MS) {
+    if (Number.isNaN(generatedAt)) { errors.push('Live creative-domain receipt generatedAt is unreadable'); } else if (Date.now() - generatedAt > DEFAULT_RECEIPT_MAX_AGE_MS) {
       errors.push(`Live creative-domain receipt is stale (${receipt.generatedAt})`);
     } else if (generatedAt - Date.now() > 5 * 60 * 1000) {
       errors.push(`Live creative-domain receipt generatedAt is in the future (${receipt.generatedAt})`);
     }
   }
-
   const sourceFingerprint = computeProofSourceFingerprint(ROOT);
   const proofSubjectCommit = readProofSubjectGitCommit(ROOT);
   if (typeof receipt?.sourceFingerprint === 'string' && receipt.sourceFingerprint.length > 0) {
-    if (!sourceFingerprint) {
-      errors.push('Current source fingerprint unavailable for live creative-domain receipt validation');
-    } else if (receipt.sourceFingerprint !== sourceFingerprint) {
+    if (!sourceFingerprint) { errors.push('Current source fingerprint unavailable for live creative-domain receipt validation'); } else if (receipt.sourceFingerprint !== sourceFingerprint) {
       errors.push(`Live creative-domain receipt sourceFingerprint ${receipt.sourceFingerprint} does not match current ${sourceFingerprint}`);
     }
-  } else if (!proofSubjectCommit) {
-    errors.push('Current proof subject git commit unavailable for live creative-domain receipt validation');
-  } else if (typeof receipt?.gitCommit !== 'string' || receipt.gitCommit.length === 0) {
-    errors.push('Live creative-domain receipt missing gitCommit');
-  } else if (receipt.gitCommit !== proofSubjectCommit) {
+  } else if (!proofSubjectCommit) { errors.push('Current proof subject git commit unavailable for live creative-domain receipt validation'); } else if (typeof receipt?.gitCommit !== 'string' || receipt.gitCommit.length === 0) { errors.push('Live creative-domain receipt missing gitCommit'); } else if (receipt.gitCommit !== proofSubjectCommit) {
     errors.push(`Live creative-domain receipt gitCommit ${receipt.gitCommit} does not match current proof subject ${proofSubjectCommit}`);
   }
-
-  if (typeof receipt?.provider !== 'string' || receipt.provider.trim().length === 0) {
-    errors.push('Live creative-domain receipt missing provider');
-  }
-  if (typeof receipt?.model !== 'string' || receipt.model.trim().length === 0) {
-    errors.push('Live creative-domain receipt missing model');
-  }
+  if (typeof receipt?.provider !== 'string' || receipt.provider.trim().length === 0) { errors.push('Live creative-domain receipt missing provider'); }
+  if (typeof receipt?.model !== 'string' || receipt.model.trim().length === 0) { errors.push('Live creative-domain receipt missing model'); }
 }
-
 function printReport({ ledgerResult, receiptResult }) {
   console.log('Included surfaces');
   for (const [label, command] of INCLUDED_SURFACES) {
@@ -484,22 +321,18 @@ function printReport({ ledgerResult, receiptResult }) {
   console.log(`Pending tests open: ${ledgerResult.pendingCount}`);
   console.log(`Skipped/gated tests classified: ${ledgerResult.skippedCount}/${ledgerResult.skippedCount}`);
 }
-
 async function main(argv = process.argv.slice(2)) {
   const options = parseArgs(argv);
   if (options.help) {
     console.log(usage());
     return;
   }
-
   const errors = [];
   validatePackageScripts(errors);
   const ledgerResult = validateLedger(options.ledger, errors);
   const receiptResult = await validateLiveReceipt(options.receipt, errors);
   const passed = errors.length === 0;
-
   printReport({ ledgerResult, receiptResult });
-
   const proof = {
     contract: 'sinter-final-qa-surface-gate-v1',
     generatedAt: new Date().toISOString(),
@@ -514,22 +347,14 @@ async function main(argv = process.argv.slice(2)) {
     skippedOrGatedTestsClassified: ledgerResult.skippedCount,
     errors,
   };
-
   if (options.writeProof) {
     fs.mkdirSync(path.dirname(options.proofOut), { recursive: true });
     fs.writeFileSync(options.proofOut, `${JSON.stringify(proof, null, 2)}\n`);
     console.log(`Proof: ${options.proofOut}`);
   }
-
   if (!passed) {
     for (const error of errors) console.error(error);
   }
-
-  // Always force-exit. validateCreativeDomainArtifactWithCompileCheck may open a
-  // shared puppeteer browser (GLSL compile check) that keeps the Node event loop
-  // alive after main() returns — which made the fast suite hang until the CI
-  // 30-minute job timeout and report as cancelled rather than pass/fail.
   process.exit(passed ? 0 : 1);
 }
-
 main();

@@ -20,9 +20,11 @@ describe('SecurityHeaders', () => {
     expect(NAMED_HEADERS).not.toContain("'unsafe-eval'");
   });
 
-  it('sets nosniff and a strict referrer policy', () => {
-    expect(NAMED_HEADERS).toContain('<meta http-equiv="X-Content-Type-Options" content="nosniff">');
-    expect(NAMED_HEADERS).toContain('content="strict-origin-when-cross-origin"');
+  it('sets a strict referrer policy and locks base and form targets', () => {
+    expect(NAMED_HEADERS).toContain('<meta name="referrer" content="strict-origin-when-cross-origin">');
+    expect(NAMED_HEADERS).toContain("base-uri 'none'");
+    expect(NAMED_HEADERS).toContain("form-action 'none'");
+    expect(NAMED_HEADERS).not.toContain('http-equiv="X-Content-Type-Options"');
   });
 
   it('the p5 sensor policy blocks all three motion and orientation events', () => {

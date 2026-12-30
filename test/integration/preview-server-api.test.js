@@ -14,7 +14,7 @@ describe('PreviewServer API', () => {
   let testPort;
 
   const testGalleryDir = path.join(process.cwd(), 'test-api-gallery-temp');
-  const testOutputDir = path.join(process.cwd(), 'test-api-export-temp');
+  const testOutputDir = path.join(process.cwd(), 'output', 'test-api-export-temp');
 
   beforeAll(async () => {
     await fs.mkdir(testGalleryDir, { recursive: true });
@@ -85,6 +85,11 @@ describe('PreviewServer API', () => {
       const data = await res.json();
       expect(data.iterations).toEqual([]);
     });
+
+    it('rejects project path traversal with 400', async () => {
+      const res = await fetch(`http://localhost:${testPort}/api/gallery/..%2F..%2Fetc`);
+      expect(res.status).toBe(400);
+    });
   });
 
   describe('POST /api/export', () => {
@@ -152,7 +157,7 @@ function draw() {
           outputPath: outPath,
           projectName: 'api-test',
           iterations: [
-            { version: 1, code: 'code1', timestamp: new Date().toISOString() },
+            { version: 1, code: sampleCode.replace('400, 400', '300, 300'), timestamp: new Date().toISOString() },
             { version: 2, code: sampleCode, timestamp: new Date().toISOString() }
           ]
         })

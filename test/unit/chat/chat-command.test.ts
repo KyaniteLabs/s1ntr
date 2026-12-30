@@ -1,9 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const { mockReflect } = vi.hoisted(() => ({ mockReflect: vi.fn() }));
-vi.mock('../../../src/chat/commands/chatReflect.js', () => ({ runChatReflect: mockReflect }));
+vi.mock('../../../src/conversation/commands/chatReflect.js', () => ({ runChatReflect: mockReflect }));
 
-import { chatCommand } from '../../../src/chat/commands/chat.js';
+import { chatCommand } from '../../../src/conversation/commands/chat.js';
 
 describe('chatCommand (old name for chat reflect)', () => {
   const originalExitCode = process.exitCode;

@@ -24,7 +24,10 @@ describe('HeadlessRenderer blender delegation', () => {
     const result = await renderer.render(SCRIPT, { domain: 'blender', hardDeadlineMs: 7_123 });
 
     expect(renderBlenderMock).toHaveBeenCalledTimes(1);
-    expect(renderBlenderMock).toHaveBeenCalledWith(SCRIPT, { timeoutMs: 7_123 });
+    expect(renderBlenderMock).toHaveBeenCalledWith(SCRIPT, {
+      timeoutMs: 7_123,
+      signal: expect.any(AbortSignal),
+    });
     expect(initialize).not.toHaveBeenCalled();
     expect(result.success).toBe(true);
     expect(result.rendered).toBe(true);

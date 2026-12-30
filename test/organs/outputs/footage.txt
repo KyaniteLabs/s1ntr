@@ -1,0 +1,20 @@
+sinter organ check: footage
+source: src/footage/FootageLibrary.ts
+test: test/organs/ultra-audit-organs.test.ts
+
+[checkLicence]
+CC-BY-4.0 -> ok=true
+CC-BY-NC-4.0 -> ok=false (commercial use forbidden)
+CC-BY-ND-4.0 -> ok=false (derivatives forbidden)
+
+[addUserClip + get]
+id=wave
+kind=user
+licence=USER-SUPPLIED
+creditLine=Wave by Artist (USER-SUPPLIED)
+sha256=verified (64 hex chars)
+promptContext contains "wave: Wave Study"
+
+[tamper check]
+modified bytes in wave.mp4
+FootageLibrary.get("wave") -> FootageError: sha256 does not match its manifest (file changed or corrupt)

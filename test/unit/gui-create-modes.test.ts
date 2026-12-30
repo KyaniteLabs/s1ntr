@@ -12,25 +12,29 @@ import {
 } from '../../gui/src/gui/createModes';
 
 describe('createModes', () => {
-  it('exposes the full creative mode catalog', () => {
+  it('exposes the full 16 live release mediums plus auto and organism', () => {
     expect(CREATE_MODE_OPTIONS.map((option) => option.id)).toEqual([
       'auto',
       'p5',
       'three',
-      'svg',
       'glsl',
       'hydra',
-      'strudel',
-      'tone',
-      'hyperframes',
+      'svg',
+      'html',
+      'dataviz',
       'kinetic',
       'ascii',
-      'revideo',
+      'textgen',
+      'strudel',
+      'tone',
+      'nbe',
+      'datamosh',
+      'blender',
+      'freeform',
       'organism',
     ]);
-    expect(CREATE_MODE_OPTIONS.find((option) => option.id === 'hyperframes')?.label).toContain('HyperFrames');
-    expect(CREATE_MODE_OPTIONS.map((option) => option.id)).not.toContain('html');
-    // 'text' is not offered: it mis-routed to p5 (no TEXTGEN preview path). 'ascii' covers text art.
+    expect(CREATE_MODE_OPTIONS.map((option) => option.id)).not.toContain('revideo');
+    expect(CREATE_MODE_OPTIONS.map((option) => option.id)).not.toContain('hyperframes');
     expect(CREATE_MODE_OPTIONS.map((option) => option.id)).not.toContain('text');
   });
 
@@ -39,7 +43,8 @@ describe('createModes', () => {
     expect(buildWorkbenchPrompt('three', 'make a flower')).toContain('Three.js 3D scene');
     expect(buildWorkbenchPrompt('svg', 'make a flower')).toContain('raw SVG vector asset');
     expect(buildWorkbenchPrompt('glsl', 'make a flower')).toContain('GLSL fragment shader');
-    expect(buildWorkbenchPrompt('hyperframes', 'make a promo')).toContain('HyperFrames composition');
+    expect(buildWorkbenchPrompt('html', 'make a light chamber')).toContain('net.art');
+    expect(buildWorkbenchPrompt('datamosh', 'melt waves')).toContain('datamosh');
     expect(buildWorkbenchPrompt('kinetic', 'make moving typography')).toContain('CSS kinetic typography');
   });
 
@@ -49,15 +54,10 @@ describe('createModes', () => {
     expect(prompt).toContain('Hydra video synth');
     expect(prompt).not.toContain('Tone.js audio');
     expect(detectPromptCreateMode('make a hydra visual')).toBe('hydra');
-    expect(detectPromptCreateMode('make a HyperFrames promo with clips')).toBe('hyperframes');
+    expect(detectPromptCreateMode('make a net.art chamber in CSS')).toBe('html');
     expect(detectPromptCreateMode('make kinetic typography')).toBe('kinetic');
-    expect(detectPromptCreateMode('make an HTML landing page')).toBe('hyperframes');
-  });
-
-  it('routes common video and timeline language to Revideo', () => {
-    expect(detectPromptCreateMode('make a product video with timeline cuts')).toBe('revideo');
-    expect(detectPromptCreateMode('render an mp4 motion graphics piece')).toBe('revideo');
-    expect(buildWorkbenchPrompt('auto', 'make a product video with timeline cuts')).toContain('Revideo composition');
+    expect(detectPromptCreateMode('datamosh two drifting waves')).toBe('datamosh');
+    expect(detectPromptCreateMode('fluid light simulation with vortices')).toBe('nbe');
   });
 
   it('keeps organism as the dedicated paired music and visual API mode', () => {
@@ -68,6 +68,9 @@ describe('createModes', () => {
     }
     expect(requiresBridgeSession('organism')).toBe(false);
     expect(getCreateModeOption('missing').id).toBe('auto');
+    expect(getCreateModeOption('custom').id).toBe('freeform');
+    expect(getCreateModeOption('meta').id).toBe('freeform');
+    expect(getCreateModeOption('invented').id).toBe('freeform');
   });
 
   it('builds fast draft run options separately from the slower prove path', () => {

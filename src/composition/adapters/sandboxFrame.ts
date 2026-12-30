@@ -14,80 +14,76 @@
  *  - the host only sees what the frame posts back (a small, typed state
  *    object). Messages are accepted only from this frame's own window.
  */
-
 import { readVendorAsset } from '../../utils/vendorAssets.js';
 import { scriptSafe } from '../../utils/scriptEmbed.js';
-
 export const SANDBOX_ATTRIBUTE = 'allow-scripts';
-
 export const SANDBOX_CSP =
-  "default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval'; style-src 'unsafe-inline'; img-src data: blob:; media-src data: blob:";
-
+  "default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval'; style-src 'unsafe-inline'; img-src data: blob:; media-src data: blob:; base-uri 'none'; form-action 'none';";
 export const SANDBOX_MESSAGE_TAG = 's1ntr-sandbox-state';
 export const SANDBOX_ERROR_TAG = 's1ntr-sandbox-error';
-
-export interface SandboxFrameOptions {
-  /** Vendored library sources, inlined in order before the sketch. */
-  libs: string[];
-  /** Adapter bootstrap plus the generated code, as one script body. */
-  script: string;
-  width: number;
-  height: number;
-  transparent?: boolean;
-  /** Short label for the iframe title (accessibility). */
-  title: string;
-  /** Give up waiting for the first report after this long (ms). Default 10000; 0 disables. */
-  settleTimeoutMs?: number;
+const UNSAFE_STATE_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+function sanitizeStateValue(
+  value: unknown, memo: WeakMap<object, { done: boolean; clean: unknown }> = new WeakMap(),
+): unknown {
+  if (value === null || typeof value !== 'object') return value;
+  const visited = memo.get(value);
+  if (visited) return visited.done ? visited.clean : undefined;
+  const entry = { done: false, clean: undefined as unknown };
+  memo.set(value, entry);
+  if (Array.isArray(value)) {
+    entry.clean = value.map((item) => sanitizeStateValue(item, memo));
+    entry.done = true;
+    return entry.clean;
+  }
+  const proto = Object.getPrototypeOf(value);
+  if (proto !== Object.prototype && proto !== null) {
+    entry.clean = value;
+    entry.done = true;
+    return value;
+  }
+  const clean: Record<string, unknown> = {};
+  for (const key of Object.keys(value)) {
+    if (UNSAFE_STATE_KEYS.has(key)) continue;
+    Object.defineProperty(clean, key, { value: sanitizeStateValue((value as Record<string, unknown>)[key], memo), writable: true, enumerable: true, configurable: true, });
+  }
+  entry.done = true;
+  entry.clean = clean;
+  return clean;
 }
-
+export interface SandboxFrameOptions { libs: string[]; script: string; width: number; height: number; transparent?: boolean; title: string; settleTimeoutMs?: number; }
 export const DEFAULT_SETTLE_TIMEOUT_MS = 10_000;
-
 export interface SandboxFrame {
   iframe: HTMLIFrameElement;
-  /** Latest values the frame reported (numbers, strings, booleans, plain data). */
   readonly state: Record<string, unknown>;
-  /** True once the frame has reported its first state (the sketch ran a frame). */
   readonly ready: boolean;
-  /** First uncaught error the sketch raised inside the frame, if any. */
   readonly error: string | null;
-  /**
-   * Call with the frame's outcome: ready first (true), or errored / stayed
-   * silent past the settle timeout first (false). The first outcome is final;
-   * a callback registered later is called at once with it.
-   */
   whenSettled(cb: (ok: boolean) => void): void;
   destroy(): void;
 }
-
-/** Vendored source for a library: fetched in the browser, read from disk in Node. */
 export async function loadSandboxLib(urlPath: string): Promise<string> {
   if (typeof window !== 'undefined' && typeof fetch === 'function') {
     try {
-      const res = await fetch(urlPath);
+      const res = await fetch(urlPath, { signal: AbortSignal.timeout(DEFAULT_SETTLE_TIMEOUT_MS) });
       if (res.ok) return await res.text();
+      await res.body?.cancel?.().catch(() => undefined);
     } catch {
       // No network origin to resolve against (tests, Node): read the vendored file.
     }
   }
   return readVendorAsset(urlPath);
 }
-
 function attrEscape(text: string): string {
   return text.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
 }
-
-/** The document the frame loads. Exported so tests can inspect it. */
 export function buildSandboxSrcdoc(opts: SandboxFrameOptions): string {
   const bg = opts.transparent ? 'transparent' : '#000';
-  // Libraries and the sketch are separate scripts so a syntax error in the
-  // sketch cannot stop the library from defining its globals.
   const libs = opts.libs.map((src) => `<script>${scriptSafe(src)}</script>`).join('\n');
   const bridge = `
 window.__s1ntrReport = function (state) {
-  try { parent.postMessage({ tag: ${JSON.stringify(SANDBOX_MESSAGE_TAG)}, state: state }, '*'); } catch (_e) {}
+  try { parent.postMessage({ tag: ${JSON.stringify(SANDBOX_MESSAGE_TAG)}, state: state }, '*'); } catch (err) { console.debug('[sinter] best-effort step failed (src/composition/adapters/sandboxFrame.ts):', err); }
 };
 function __s1ntrFail(m) {
-  try { parent.postMessage({ tag: ${JSON.stringify(SANDBOX_ERROR_TAG)}, message: String(m).slice(0, 500) }, '*'); } catch (_e) {}
+  try { parent.postMessage({ tag: ${JSON.stringify(SANDBOX_ERROR_TAG)}, message: String(m).slice(0, 500) }, '*'); } catch (err) { console.debug('[sinter] best-effort step failed (src/composition/adapters/sandboxFrame.ts):', err); }
 }
 window.addEventListener('error', function (e) { __s1ntrFail(e && e.message ? e.message : 'error'); });
 window.addEventListener('unhandledrejection', function (e) { __s1ntrFail(e && e.reason && e.reason.message ? e.reason.message : 'unhandled rejection'); });`;
@@ -104,8 +100,6 @@ window.addEventListener('unhandledrejection', function (e) { __s1ntrFail(e && e.
     '</body></html>',
   ].join('\n');
 }
-
-/** Mount a sandboxed frame in `container`. */
 export function mountSandboxFrame(container: HTMLElement, opts: SandboxFrameOptions): SandboxFrame {
   const iframe = document.createElement('iframe');
   iframe.setAttribute('sandbox', SANDBOX_ATTRIBUTE);
@@ -116,7 +110,6 @@ export function mountSandboxFrame(container: HTMLElement, opts: SandboxFrameOpti
   iframe.width = String(opts.width);
   iframe.height = String(opts.height);
   iframe.srcdoc = buildSandboxSrcdoc(opts);
-
   const state: Record<string, unknown> = {};
   let ready = false;
   let error: string | null = null;
@@ -143,9 +136,9 @@ export function mountSandboxFrame(container: HTMLElement, opts: SandboxFrameOpti
     if (data.tag !== SANDBOX_MESSAGE_TAG) return;
     if (data.state && typeof data.state === 'object' && !Array.isArray(data.state)) {
       const incoming = data.state as Record<string, unknown>;
-      for (const [k, v] of Object.entries(incoming)) {
-        if (k === '__proto__' || k === 'constructor' || k === 'prototype') continue;
-        state[k] = v;
+      for (const key of Object.keys(incoming)) {
+        if (UNSAFE_STATE_KEYS.has(key)) continue;
+        Object.defineProperty(state, key, { value: sanitizeStateValue(incoming[key]), writable: true, enumerable: true, configurable: true, });
       }
       if (!ready) {
         ready = true;
@@ -155,7 +148,6 @@ export function mountSandboxFrame(container: HTMLElement, opts: SandboxFrameOpti
   };
   window.addEventListener('message', onMessage);
   container.appendChild(iframe);
-
   const timeoutMs = opts.settleTimeoutMs ?? DEFAULT_SETTLE_TIMEOUT_MS;
   if (timeoutMs > 0) {
     timer = setTimeout(() => {
@@ -165,7 +157,6 @@ export function mountSandboxFrame(container: HTMLElement, opts: SandboxFrameOpti
       settle(false);
     }, timeoutMs);
   }
-
   return {
     iframe,
     state,
@@ -183,28 +174,16 @@ export function mountSandboxFrame(container: HTMLElement, opts: SandboxFrameOpti
     },
   };
 }
-
-/** What an adapter's render() returns: the frame (null when blocked) and its mirrored state. */
 export interface SandboxedInstance {
   iframe: HTMLIFrameElement | null;
   readonly state: Record<string, unknown>;
-  /** True once the frame reported its first state. */
   readonly ready: boolean;
-  /** First uncaught error the sketch raised inside the frame. */
   readonly error: string | null;
-  /** Fires once when the frame first reports (true) or first errors (false). */
   whenSettled(cb: (ok: boolean) => void): void;
-  /** Violations that stopped the code from being mounted at all. */
   blocked: string[];
-  /** Send a command to the frame (frames listen with `__s1ntrOnCommand`). */
   send(command: string): void;
   destroy(): void;
 }
-
-/**
- * Cross-layer imports as a script prelude. Only plain data crosses into the
- * frame (numbers, strings, booleans); anything else is dropped.
- */
 export function importsPrelude(imports: Record<string, unknown> | undefined): string {
   if (!imports) return '';
   const lines: string[] = [];
@@ -218,23 +197,18 @@ export function importsPrelude(imports: Record<string, unknown> | undefined): st
   }
   return lines.join('\n');
 }
-
-/** In-frame command listener used by Tone's start/stop buttons. */
 export const COMMAND_LISTENER = `
 window.addEventListener('message', function (e) {
   if (e.source === parent && e.data && typeof e.data.cmd === 'string' && typeof window.__s1ntrOnCommand === 'function') {
     window.__s1ntrOnCommand(e.data.cmd);
   }
 });`;
-
 /**
  * Pre-check, then mount. `violations` come from GeneratedCodeGuard plus the
  * adapter's own pattern list; when any exist the code is never mounted.
  */
 export function mountGuardedFrame(
-  container: HTMLElement,
-  violations: string[],
-  opts: SandboxFrameOptions,
+  container: HTMLElement, violations: string[], opts: SandboxFrameOptions,
 ): SandboxedInstance {
   if (violations.length > 0) {
     return { iframe: null, state: {}, ready: false, error: null, whenSettled(cb) { cb(false); }, blocked: violations, send() {}, destroy() {} };
@@ -247,9 +221,29 @@ export function mountGuardedFrame(
     get error() { return frame.error; },
     whenSettled: (cb) => frame.whenSettled(cb),
     blocked: [],
-    send(command: string): void {
-      frame.iframe.contentWindow?.postMessage({ cmd: command }, '*');
-    },
+    send(command: string): void { frame.iframe.contentWindow?.postMessage({ cmd: command }, '*'); },
     destroy: () => frame.destroy(),
   };
+}
+const DANGEROUS_SANDBOX_PATTERNS: ReadonlyArray<{ pattern: RegExp; name: string }> = [
+  { pattern: /\bwindow\s*[[.]/i, name: 'window access' }, { pattern: /\bdocument\s*[[.]/i, name: 'document access' },
+  { pattern: /\bfetch\s*\(/i, name: 'fetch API' }, { pattern: /\beval\s*\(/i, name: 'eval()' },
+  { pattern: /\bnew\s+Function\s*\(/i, name: 'Function constructor' }, { pattern: /\bFunction\s*\(/i, name: 'Function constructor' },
+  { pattern: /\bsetTimeout\s*\(\s*['"`]/i, name: 'setTimeout string execution' }, { pattern: /\bsetInterval\s*\(\s*['"`]/i, name: 'setInterval string execution' },
+  { pattern: /\bimport\s*\(/i, name: 'dynamic import()' }, { pattern: /\bimportScripts\s*\(/i, name: 'importScripts()' },
+  { pattern: /\bXMLHttpRequest\b/i, name: 'XMLHttpRequest' }, { pattern: /\bWebSocket\b/i, name: 'WebSocket' },
+  { pattern: /\bWorker\b/i, name: 'Web Worker' }, { pattern: /\blocalStorage\b/i, name: 'localStorage' },
+  { pattern: /\bsessionStorage\b/i, name: 'sessionStorage' }, { pattern: /\bindexedDB\b/i, name: 'indexedDB' },
+  { pattern: /\bopen\s*\(\s*['"`]/i, name: 'window.open()' }, { pattern: /\blocation\s*[=.]/i, name: 'location access' },
+  { pattern: /\bparent\s*[[.]/i, name: 'parent access' }, { pattern: /\btop\s*[[.]/i, name: 'top access' },
+];
+const DANGEROUS_SANDBOX_MARKUP_PATTERNS: ReadonlyArray<{ pattern: RegExp; name: string }> = [
+  { pattern: /<script\b/i, name: 'script tag' }, { pattern: /\son\w+\s*=/i, name: 'inline event handler' },
+  { pattern: /javascript:/i, name: 'javascript URL' }, { pattern: /data:text\/javascript/i, name: 'javascript data URL' },
+];
+export function findDangerousSandboxCodePatterns(code: string, includeMarkup = false): string[] {
+  const out: string[] = [];
+  for (const { pattern, name } of DANGEROUS_SANDBOX_PATTERNS) if (pattern.test(code)) out.push(name);
+  if (includeMarkup) for (const { pattern, name } of DANGEROUS_SANDBOX_MARKUP_PATTERNS) if (pattern.test(code)) out.push(name);
+  return out;
 }

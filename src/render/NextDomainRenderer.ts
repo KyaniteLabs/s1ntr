@@ -1,24 +1,21 @@
-/**
- * NextDomainRenderer - adapts flag-gated next-release domain renderers to the RenderResult the judges consume.
- * The domain's own output (video, contact sheet, card) is written under a scratch dir; the judge sees the
- * contact sheet as its screenshot and the evidence in logs.
- */
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { assertNextDomainEnabled } from '../config/nextDomains.js';
+import { assertNextDomainEnabled, isNextDomainId } from '../config/nextDomains.js';
 import sharp from 'sharp';
 import { DATAMOSH_DEFAULT_TIMEOUT_MS, renderDatamosh } from './DatamoshRenderer.js';
 import type { RenderResult } from './HeadlessRenderer.js';
-
-
 export async function renderNextDomain(
   domain: string,
   code: string,
   env: Readonly<Record<string, string | undefined>> = process.env,
-  limits = { timeoutMs: DATAMOSH_DEFAULT_TIMEOUT_MS, maximumOutputBytes: 2 * 1024 * 1024 },
+  limits: { timeoutMs: number; maximumOutputBytes: number; signal?: AbortSignal } = { timeoutMs: DATAMOSH_DEFAULT_TIMEOUT_MS, maximumOutputBytes: 2 * 1024 * 1024, },
 ): Promise<RenderResult> {
-  assertNextDomainEnabled(domain, env);
+  if (isNextDomainId(domain)) assertNextDomainEnabled(domain, env);
+  if (limits.signal?.aborted) {
+    const error = 'datamosh render aborted before start';
+    return { rendered: false, success: false, error, logs: [], errors: [error], pageErrors: [] };
+  }
   if (domain !== 'datamosh') {
     const error = `next domain "${domain}" has no renderer yet`;
     return { rendered: false, success: false, error, logs: [], errors: [error], pageErrors: [] };
@@ -30,7 +27,7 @@ export async function renderNextDomain(
   }
   const outputDir = mkdtempSync(path.join(os.tmpdir(), 'sinter-datamosh-'));
   try {
-    const result = await renderDatamosh(code, { outputDir, timeoutMs: limits.timeoutMs, isolated: true });
+    const result = await renderDatamosh(code, { outputDir, timeoutMs: limits.timeoutMs, isolated: true, signal: limits.signal });
     if (!result.success || !result.contactSheetPath || !result.evidence) {
       const error = `datamosh ${result.failureKind ?? 'render'} failure: ${result.error ?? 'unknown'}`;
       return { rendered: false, success: false, error, logs: [], errors: [error], pageErrors: [] };
@@ -43,7 +40,6 @@ export async function renderNextDomain(
       ...credits.map((credit) => `credit: ${credit}`)];
     const containment = {
       networkIsolated: true, permissionsDenied: true, cleanupSucceeded: true, blockedRequests: 0,
-      // Codec children have hard deadlines. Trusted host-side work has cooperative checks.
       routeInstalled: false, timeoutEnforced: false, outputLimitEnforced: true,
       outputBytes, assetDigests: [videoSha256],
     };

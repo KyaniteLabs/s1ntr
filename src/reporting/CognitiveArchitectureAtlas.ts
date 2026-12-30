@@ -1,43 +1,9 @@
-/**
- * CognitiveArchitectureAtlas
- *
- * Machine-readable finish-line contract for Sinter's creative body and
- * learning-inspired cognitive organs. This keeps proof slices from silently
- * becoming product scope.
- */
-
 export type CapabilityMaturity = 'gold' | 'beta' | 'scaffold' | 'paused';
-
-export interface CreativeDomainCapability {
-  id: string;
-  label: string;
-  maturity: CapabilityMaturity;
-  role: string;
-  gates: string[];
-}
-
-export interface CognitiveOrganCapability {
-  id: string;
-  label: string;
-  role: string;
-  sourcePaths: string[];
-}
-
-export interface CognitiveLoop {
-  name: string;
-  steps: string[];
-}
-
-export interface CognitiveArchitectureReport {
-  title: string;
-  purpose: string;
-  domains: CreativeDomainCapability[];
-  organs: CognitiveOrganCapability[];
-  loops: CognitiveLoop[];
-}
-
+export interface CreativeDomainCapability { id: string; label: string; maturity: CapabilityMaturity; role: string; gates: string[]; }
+export interface CognitiveOrganCapability { id: string; label: string; role: string; sourcePaths: string[]; }
+export interface CognitiveLoop { name: string; steps: string[]; }
+export interface CognitiveArchitectureReport { title: string; purpose: string; domains: CreativeDomainCapability[]; organs: CognitiveOrganCapability[]; loops: CognitiveLoop[]; }
 const DOMAIN_GATES = ['generate', 'validate', 'preview/export', 'evaluate honestly', 'revise'];
-
 export class CognitiveArchitectureAtlas {
   build(): CognitiveArchitectureReport {
     return {
@@ -57,7 +23,7 @@ export class CognitiveArchitectureAtlas {
         this.domain('nbe', 'NBE', 'scaffold', 'Cascade neural-field fluid-art renders'),
       ],
       organs: [
-        { id: 'perception', label: 'Perception', role: 'Captures prompts, artifacts, previews, failures, user reactions, provider behavior, and repair attempts.', sourcePaths: ['src/core/TelemetryBridge.ts', 'src/cortex/CortexPerceptionBus.ts', 'src/tui-bridge/TuiBridgeService.ts'] },
+        { id: 'perception', label: 'Perception', role: 'Captures prompts, artifacts, previews, failures, user reactions, provider behavior, and repair attempts.', sourcePaths: ['src/cortex/CortexPerceptionBus.ts', 'src/tui-bridge/TuiBridgeService.ts'] },
         { id: 'memory', label: 'Memory', role: 'Stores episodic, semantic, taste, procedural, and model-role experience outside the model context window.', sourcePaths: ['src/brain/archive/EpisodicMemory.ts', 'src/brain/archive/SemanticArtMemory.ts', 'src/harness/HarnessMemory.ts'] },
         { id: 'compost', label: 'Compost', role: 'Digests discarded or completed material into reusable seeds, motifs, warnings, and creative nutrients.', sourcePaths: ['src/compost/CompostMill.ts', 'src/compost/CompostRehydrator.ts', 'src/compost/SeedBank.ts'] },
         { id: 'dreaming', label: 'Dreaming', role: 'Runs offline recombination and cross-modal transfer so past work can become new possibilities.', sourcePaths: ['src/dreaming/DreamPlanner.ts', 'src/dreaming/DreamQueue.ts', 'src/dreaming/RecombinationEngine.ts'] },
@@ -67,14 +33,9 @@ export class CognitiveArchitectureAtlas {
         { id: 'immune-truth', label: 'Immune / Truth System', role: 'Keeps failures visible with validation, guardrails, honest scoring, artifact receipts, and no fake fallbacks.', sourcePaths: ['src/core/validators', 'src/guardrails', 'src/harness/FailureLogger.ts', 'src/aesthetic'] },
         { id: 'model-assimilation', label: 'Model Assimilation', role: 'Auditions new models by role and domain, promotes from evidence, and preserves fallback provenance.', sourcePaths: ['src/harness/MultiProviderConfig.ts', 'src/config', 'scripts/proof'] },
       ],
-      loops: [
-        { name: 'Creative Loop', steps: ['intent', 'route', 'generate', 'preview/export', 'evaluate', 'user reaction', 'memory', 'compost', 'dream', 'next creation'] },
-        { name: 'Self-Improvement Loop', steps: ['failure perceived', 'weakness classified', 'repair proposed', 'isolated worktree patch', 'verification', 'procedural memory'] },
-        { name: 'Model Assimilation Loop', steps: ['new model added', 'domain/role audition', 'compare baseline', 'promote or demote route', 'show provenance', 'reuse evidence'] },
-      ],
+      loops: [ { name: 'Creative Loop', steps: ['intent', 'route', 'generate', 'preview/export', 'evaluate', 'user reaction', 'memory', 'compost', 'dream', 'next creation'] }, { name: 'Self-Improvement Loop', steps: ['failure perceived', 'weakness classified', 'repair proposed', 'isolated worktree patch', 'verification', 'procedural memory'] }, { name: 'Model Assimilation Loop', steps: ['new model added', 'domain/role audition', 'compare baseline', 'promote or demote route', 'show provenance', 'reuse evidence'] }, ],
     };
   }
-
   format(report: CognitiveArchitectureReport = this.build()): string {
     const lines: string[] = [`=== ${report.title} ===`, `  ${report.purpose}`, '', 'Creative Body:'];
     for (const domain of report.domains) lines.push(`  - ${domain.label} [${domain.maturity}] — ${domain.role}`);
@@ -84,8 +45,5 @@ export class CognitiveArchitectureAtlas {
     for (const loop of report.loops) lines.push(`  ${loop.name}: ${loop.steps.join(' -> ')}`);
     return lines.join('\n');
   }
-
-  private domain(id: string, label: string, maturity: CapabilityMaturity, role: string): CreativeDomainCapability {
-    return { id, label, maturity, role, gates: [...DOMAIN_GATES] };
-  }
+  private domain(id: string, label: string, maturity: CapabilityMaturity, role: string): CreativeDomainCapability { return { id, label, maturity, role, gates: [...DOMAIN_GATES] }; }
 }

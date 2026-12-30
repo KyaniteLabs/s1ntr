@@ -1,13 +1,5 @@
-/**
- * DatamoshPlan - the only thing the model writes for the datamosh domain.
- *
- * The model returns a small JSON plan (which footage, which seconds, which frames to hold). No model
- * code ever runs: the renderer turns the plan into real ffmpeg + bitstream edits. Every field is
- * range-checked here so a bad plan fails before ffmpeg starts.
- */
 import { MAX_HOLD_REPEAT } from './Mpeg4Mosh.js';
 import { pickCodeBlock, splitThinking } from '../llm/ModelOutput.js';
-
 export interface MoshSegment { clip: string; start: number; duration: number }
 export interface MoshPlan {
   segments: MoshSegment[];
@@ -18,12 +10,9 @@ export interface MoshPlan {
   holds: Array<{ at: number; repeat: number }>;
   post: { saturation: number; hue: number; contrast: number };
 }
-
 export const MAX_TOTAL_SECONDS = 12;
 export class PlanError extends Error {}
-
 const CLIP_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
-
 function num(value: unknown, name: string, min: number, max: number, fallback?: number): number {
   if (value === undefined && fallback !== undefined) return fallback;
   if (typeof value !== 'number' || !Number.isFinite(value) || value < min || value > max) {
@@ -31,7 +20,6 @@ function num(value: unknown, name: string, min: number, max: number, fallback?: 
   }
   return value;
 }
-
 function extractJson(text: string): unknown {
   const fence = pickCodeBlock(splitThinking(text).answer, ['json']);
   const body = (fence ? fence.body : text).trim();
@@ -40,7 +28,6 @@ function extractJson(text: string): unknown {
   if (start < 0 || end < start) throw new PlanError('plan is not JSON: no object found');
   try { return JSON.parse(body.slice(start, end + 1)); } catch { throw new PlanError('plan is not valid JSON'); }
 }
-
 export function parseMoshPlan(text: string): { plan: MoshPlan } {
   const raw = extractJson(text) as Record<string, unknown>;
   if (!raw || typeof raw !== 'object') throw new PlanError('plan must be a JSON object');

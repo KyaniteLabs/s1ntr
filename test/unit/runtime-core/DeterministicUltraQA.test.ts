@@ -125,6 +125,22 @@ describe('DeterministicUltraQA', () => {
     expect(() => assertCleanRepository(root)).toThrow('dirty, staged, or untracked');
   });
 
+  it('tolerates the tracked release root that Ultra QA rewrites mid-run', () => {
+    const root = repository();
+    const releaseRoot = path.join(root, '.quality/wave-8/release/release-root.json');
+    fs.mkdirSync(path.dirname(releaseRoot), { recursive: true });
+    fs.writeFileSync(releaseRoot, '{"stale":true}\n');
+    fixtureGit(root, ['add', '-f', '.quality/wave-8/release/release-root.json']);
+    fixtureGit(root, ['commit', '-qm', 'freeze root']);
+    expect(() => assertCleanRepository(root)).not.toThrow();
+
+    fs.writeFileSync(releaseRoot, '{"reproved":true}\n');
+    expect(() => assertCleanRepository(root)).not.toThrow();
+
+    fs.writeFileSync(path.join(root, 'src/runtime-core/Wave8ReleaseRoot.ts'), 'export {};\n');
+    expect(() => assertCleanRepository(root)).toThrow('dirty, staged, or untracked');
+  });
+
   it('binds command receipt status, logs, artifact digests, tool version, and frozen source', () => {
     const root = repository(); const command = FIXED_ULTRAQA_COMMANDS[0]; const { frozen, result, receipt, target } = issued(root, command);
     expect(receipt.payload.logs).toEqual({ stdout: 'logs/frozen-install.stdout.log', stderr: 'logs/frozen-install.stderr.log', toolVersion: 'logs/frozen-install.tool-version.log' });
@@ -258,7 +274,8 @@ describe('DeterministicUltraQA', () => {
   it('uses the real non-shell executor for the safe startup command and persists recomputable evidence', async () => {
     const repoRoot = process.cwd(); const command = FIXED_ULTRAQA_COMMANDS.find(item => item.kind === 'startup')!;
     const result = await executeFixedUltraQACommand(command, repoRoot);
-    expect(result.exitCode).toBe(0); expect(`${result.stdout}${result.stderr}`).toContain('🎨 S1NTR: a tool for coding art.');
+    expect(result.exitCode).toBe(0); // help banner: themed swatch (TTY) before the tagline, so assert the tagline text itself
+    expect(`${result.stdout}${result.stderr}`).toContain('S1NTR: a tool for coding art.');
     const root = repository(); const frozen = freezeUltraQASource(root); materializeArtifacts(root, command); const persisted = evidence(root, command, result);
     const receipt = createUltraQACommandReceipt(command, result, frozen, 'b'.repeat(64), 'c'.repeat(64), root, { stdout: result.stdout, stderr: result.stderr, toolVersion: result.toolVersion, paths: persisted.logs });
     expect(validateUltraQACommandReceipt(receipt, command, frozen, persisted.target, result, root)).toEqual([]);

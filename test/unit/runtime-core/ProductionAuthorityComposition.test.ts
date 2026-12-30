@@ -21,6 +21,12 @@ describe('production authority inventory composition', () => {
     const retiredConstructors = new Set([
       'src/generators/kinetic/KineticGenerator.ts:provider',
       'src/generators/tone/ToneGenerator.ts:provider',
+      'src/guardrails/SemanticValidator.ts:provider',
+      // One-off milestone runners deleted in the wave-script cleanup (keep inventory == discovered).
+      'scripts/quality/prove-wave5-evidence-consolidation.mjs:activation',
+      'scripts/quality/prove-wave5-autoresearch-experiment.mjs:source-change',
+      // The public export barrel moved to src/publicExports.ts in the entrypoint split.
+      'src/index.ts:product-surface',
     ]);
     for (const old of baseline) {
       if (retiredConstructors.has(old.locator)) {

@@ -41,4 +41,13 @@ describe('analyzeVoiceFrame (FFT + YIN path)', () => {
     expect(frame.centroid).toBeGreaterThanOrEqual(0);
     expect(frame.centroid).toBeLessThanOrEqual(1);
   });
+
+  it('sanitizes NaN and Infinity samples without returning non-finite metrics', () => {
+    const dirty = new Float32Array([NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY, 0.25, -0.25]);
+    const frame = analyzeVoiceFrame({ samples: dirty, sampleRate: SR, previousSpectrum: null });
+    expect(Number.isFinite(frame.rms)).toBe(true);
+    expect(Number.isFinite(frame.centroid)).toBe(true);
+    expect(Number.isFinite(frame.brightness)).toBe(true);
+    expect(Number.isFinite(frame.breathiness)).toBe(true);
+  });
 });

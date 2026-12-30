@@ -47,7 +47,7 @@ describe('E2E full loop (cloud LLM)', () => {
     restoreEnv(envBackup);
   });
 
-  test.skipIf(process.env.CI || !process.env.RUN_CLOUD_MODEL_TESTS)('run() full loop with configured cloud provider: result has code, iterations, output files', async () => {
+  test.skipIf(process.env.CI || !process.env.RUN_CLOUD_MODEL_TESTS)('run() full loop with configured cloud provider: result has code, iterations, output files', async (ctx) => {
     const repoRoot = process.cwd();
     const providerConfig = applyProviderEnv('glm');
     expect(providerConfig, 'configured GLM provider is required for cloud full-loop proof').toMatchObject({
@@ -57,7 +57,7 @@ describe('E2E full loop (cloud LLM)', () => {
 
     const distPath = path.join(repoRoot, 'dist', 'index.js');
     if (!fs.existsSync(distPath)) {
-      console.warn('Skipping E2E cloud test: dist/index.js not found (run npm run build first).');
+      ctx.skip('dist/index.js not found (run pnpm build first)');
       return;
     }
 
@@ -79,13 +79,7 @@ describe('E2E full loop (cloud LLM)', () => {
       expect(result).toMatchObject({ iterations: expect.any(Number), code: expect.any(String) });
       expect(result.code.length).toBeGreaterThan(0);
       expect(typeof result.code).toBe('string');
-
-      // Skip assertions if the LLM backend was unreachable (code contains error comment)
-      if (/LLM generation failed|LLM improvement failed/.test(result.code)) {
-        console.warn('Skipping E2E cloud test assertions: LLM backend returned an error.');
-        return;
-      }
-
+      expect(result.code).not.toMatch(/LLM generation failed|LLM improvement failed/);
       expect(result.iterations).toBeGreaterThanOrEqual(1);
       expect(result.code).toMatch(/function\s+setup\s*\(/);
       expect(result.code).toMatch(/function\s+draw\s*\(/);
@@ -96,11 +90,9 @@ describe('E2E full loop (cloud LLM)', () => {
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       if (
-        /ECONNREFUSED|ENOTFOUND|ETIMEDOUT|400|401|403|network|fetch failed|no api key|AbortError/i.test(msg)
+        /ECONNREFUSED|ENOTFOUND|ETIMEDOUT|401|403|network|fetch failed|no api key/i.test(msg)
       ) {
-        console.warn(
-          'Skipping E2E cloud test: backend not available (no API key, unreachable, or timeout).'
-        );
+        ctx.skip(`E2E cloud backend unavailable: ${msg}`);
         return;
       }
       throw err;

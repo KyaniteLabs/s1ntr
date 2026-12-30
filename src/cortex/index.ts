@@ -1,10 +1,3 @@
-/**
- * Cortex module — Phase 13
- *
- * Background executive autonomy: perception, goals, priority allocation,
- * runtime supervision, and explainability.
- */
-
 export { CortexPerceptionBus } from './CortexPerceptionBus.js';
 export { GoalStore } from './GoalStore.js';
 export { BudgetTracker } from './BudgetTracker.js';
@@ -14,20 +7,9 @@ export { ActionProposer } from './ActionProposer.js';
 export type { ActionProposal } from './ActionProposer.js';
 export { SinterCortex } from './SinterCortex.js';
 export type { CortexEvent, SinterCortexDeps } from './SinterCortex.js';
-export {
-  CortexLivingLoopConductor,
-  FileCortexCycleStore,
-  LIVING_LOOP_STEPS,
-  CORTEX_LIVING_LOOP_SCHEMA_VERSION,
-} from './CortexLivingLoop.js';
+export { CortexLivingLoopConductor, FileCortexCycleStore, LIVING_LOOP_STEPS, CORTEX_LIVING_LOOP_SCHEMA_VERSION, } from './CortexLivingLoop.js';
 export { StudioLivingLoopExecutor } from './StudioLivingLoopExecutor.js';
-export type {
-  StudioLivingLoopExecutorOptions,
-  StudioLivingLoopProviderBoundary,
-  StudioLivingLoopLiveTransport,
-  StudioLivingLoopProviderRequest,
-  StudioLivingLoopProviderResponse,
-} from './StudioLivingLoopExecutor.js';
+export type { StudioLivingLoopExecutorOptions, StudioLivingLoopProviderBoundary, StudioLivingLoopLiveTransport, StudioLivingLoopProviderRequest, StudioLivingLoopProviderResponse, } from './StudioLivingLoopExecutor.js';
 export type {
   LivingLoopAuthority,
   LivingLoopBudgets,

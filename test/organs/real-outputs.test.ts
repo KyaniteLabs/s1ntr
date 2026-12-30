@@ -51,7 +51,7 @@ describe('real organ outputs (24 organs previously only export-probed)', () => {
     emit('brain', 'ArtKnowledgeGraph seed data', [`techniques=${t.length} p5=${p5.length} hydra=${hydra.length}`, `first p5: ${p5.slice(0, 5).map(c => c.name).join(', ')}`, `first hydra: ${hydra.slice(0, 5).map(c => c.name).join(', ')}`]);
   });
   it('chat: interview answers become a brief', async () => {
-    const { buildCreativeBrief } = await import('../../src/chat/CreativeBrief.js');
+    const { buildCreativeBrief } = await import('../../src/conversation/CreativeBrief.js');
     const a = buildCreativeBrief({ intent: 'a flock of particles following a flow field', mood: 'calm', preferredDomain: 'p5' });
     const b = buildCreativeBrief({ intent: 'a pulsing noise texture', mood: 'tense', preferredDomain: 'shader' });
     expect(j(a)).not.toBe(j(b));

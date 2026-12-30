@@ -1,7 +1,6 @@
 import type { SwarmPersona } from './types.js';
 import { TOKEN_LIMIT_SMALL, TOKEN_LIMIT_MEDIUM, TOKEN_LIMIT_LARGE } from '../constants/limits.js';
 import { SWARM_PERSONA_PROMPTS } from '../prompts/personaCatalog.js';
-
 export const DEFAULT_PERSONAS: SwarmPersona[] = [
   {
     id: 'kai',

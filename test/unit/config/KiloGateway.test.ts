@@ -14,8 +14,6 @@ import {
   KILO_SEAT_MODELS,
   KILO_SEAT_FALLBACKS,
   MINIMAX_REPAIR_LANE,
-  MINIMAX_EVALUATOR_SEAT,
-  OLLAMA_CLOUD_BASE_URL,
   CODEX_PROXY_HARNESS_SEAT,
   CODEX_PROXY_GENERATOR_SEAT,
   CODEX_PROXY_EVALUATOR_SEAT,
@@ -43,6 +41,8 @@ const ENV_KEYS = [
   'SINTER_CODEX_PROXY_API_KEY', 'LIMINAL_CODEX_PROXY_API_KEY',
   'SINTER_CONFIG_PATH', 'LIMINAL_CONFIG_PATH',
   'SINTER_LLM_BASE_URL', 'LIMINAL_LLM_BASE_URL', 'SINTER_LLM_MODEL', 'LIMINAL_LLM_MODEL',
+  'SINTER_GENERATOR_BASE_URL', 'LIMINAL_GENERATOR_BASE_URL',
+  'SINTER_GENERATOR_MODEL', 'LIMINAL_GENERATOR_MODEL',
   'SINTER_LLM_PROVIDER', 'LIMINAL_LLM_PROVIDER', 'SINTER_LLM_API_KEY', 'LIMINAL_LLM_API_KEY',
   'SINTER_EVALUATOR_BASE_URL', 'LIMINAL_EVALUATOR_BASE_URL',
   'SINTER_EVALUATOR_MODEL', 'LIMINAL_EVALUATOR_MODEL',
@@ -95,8 +95,6 @@ describe('Kilo gateway detection', () => {
   it('resolves MINIMAX_API_KEY for the repair-lane endpoint only', () => {
     expect(apiKeyEnvNamesForEndpoint(MINIMAX_REPAIR_LANE.baseUrl, MINIMAX_REPAIR_LANE.model)).toContain('MINIMAX_API_KEY');
     expect(detectProviderAdapter({ baseUrl: MINIMAX_REPAIR_LANE.baseUrl, model: MINIMAX_REPAIR_LANE.model })).toBe('minimax');
-    // Deprecated alias still points at the repair lane (not an evaluator seat).
-    expect(MINIMAX_EVALUATOR_SEAT).toEqual(MINIMAX_REPAIR_LANE);
   });
 
   it('registers the kilo provider defaults and alias (Opus 5 reserved default)', () => {
@@ -128,10 +126,11 @@ describe('Kilo gateway detection', () => {
 
 describe('Doctrine seat endpoints (cliproxy + Codex proxy)', () => {
   it('still detects Ollama Cloud for explicit endpoints (not a doctrine seat)', () => {
-    expect(isOllamaCloudUrl(OLLAMA_CLOUD_BASE_URL)).toBe(true);
-    expect(detectProviderAdapter({ baseUrl: OLLAMA_CLOUD_BASE_URL, model: 'kimi-k3' })).toBe('openai');
-    expect(detectProviderLabel(OLLAMA_CLOUD_BASE_URL)).toBe('ollama');
-    expect(apiKeyEnvNamesForEndpoint(OLLAMA_CLOUD_BASE_URL, 'kimi-k3')).toEqual(['OLLAMA_API_KEY']);
+    const ollamaCloudBaseUrl = 'https://ollama.com/v1';
+    expect(isOllamaCloudUrl(ollamaCloudBaseUrl)).toBe(true);
+    expect(detectProviderAdapter({ baseUrl: ollamaCloudBaseUrl, model: 'kimi-k3' })).toBe('openai');
+    expect(detectProviderLabel(ollamaCloudBaseUrl)).toBe('ollama');
+    expect(apiKeyEnvNamesForEndpoint(ollamaCloudBaseUrl, 'kimi-k3')).toEqual(['OLLAMA_API_KEY']);
   });
 
   it('createProvider builds OpenAIProvider for cliproxy harness endpoint', () => {
@@ -386,5 +385,28 @@ describe('Doctrine seat fallback defaults', () => {
     expect(fallbacksFor('generator')).toHaveLength(0);
     expect(fallbacksFor('evaluator')).toHaveLength(0);
     expect(KILO_SEAT_FALLBACKS.generator).toHaveLength(1);
+  });
+
+  it('registers no doctrine fallback for a seat the caller pinned for this call (#1812)', async () => {
+    process.env.KILO_API_KEY = 'test-kilo-key';
+    process.env.CODEX_PROXY_API_KEY = 'test-proxy-key';
+    writeRoleConfig({
+      roles: { generator: { baseUrl: KILO_GATEWAY_BASE_URL, model: 'tencent/hy4' } },
+    });
+    await LLMClient.loadRoles(projectDir);
+
+    // Unpinned: the file seat alone still gets the cliproxy luna fallback.
+    expect(fallbacksFor('generator').map(p => p.getModel())).toEqual(['gpt-5.6-luna']);
+
+    // Pinned by the generator lane env (what `--provider`/`--model` set): the
+    // Kilo failure must surface as-is, never as a cliproxy 401.
+    process.env.LIMINAL_GENERATOR_BASE_URL = KILO_GATEWAY_BASE_URL;
+    process.env.LIMINAL_GENERATOR_MODEL = 'tencent/hy4';
+    expect(fallbacksFor('generator')).toHaveLength(0);
+
+    const explicit = new LLMClient({
+      role: 'generator', provider: 'kilo', baseUrl: KILO_GATEWAY_BASE_URL, model: 'tencent/hy4', apiKey: 'test-kilo-key',
+    });
+    expect((explicit as unknown as { getFallbackProviders(): BaseProvider[] }).getFallbackProviders()).toHaveLength(0);
   });
 });

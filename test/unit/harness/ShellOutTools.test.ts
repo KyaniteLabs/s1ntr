@@ -127,10 +127,11 @@ describe('LSPTool', () => {
   it('diagnostics parses errors and warnings and runs tsc against the given file', async () => {
     cp.next.value = {
       stdout: 'src/a.ts(1,2): error TS2304: Cannot find name \'foo\'.\n'
+        + 'src/other.ts(1,1): error TS2304: Ignored other file error.\n'
         + 'src/a.ts(4,9): warning TS6133: \'bar\' is declared but never used.\nnoise line\n',
     };
     const res = await new LSPTool().execute({ operation: 'diagnostics', path: 'src/a.ts' });
-    expect(lastCall().args).toEqual(['tsc', '--noEmit', '--pretty', 'false', '--project', 'tsconfig.json', 'src/a.ts']);
+    expect(lastCall().args).toEqual(['tsc', '--noEmit', '--pretty', 'false', '--project', 'tsconfig.json']);
     expect(res.success).toBe(false);
     expect(res.data).toEqual({
       errorCount: 1,
@@ -143,18 +144,36 @@ describe('LSPTool', () => {
   });
 
   it('diagnostics succeeds on a clean file and uses stdout of a failing exit', async () => {
-    expect((await new LSPTool().execute({ operation: 'diagnostics', path: 'x.ts' })).success).toBe(true);
-    cp.next.value = { error: Object.assign(new Error('exit 2'), { stdout: 'x.ts(1,1): error TS1005: ; expected.' }) };
-    const res = await new LSPTool().execute({ operation: 'diagnostics', path: 'x.ts' });
+    expect((await new LSPTool().execute({ operation: 'diagnostics', path: 'src/x.ts' })).success).toBe(true);
+    cp.next.value = { error: Object.assign(new Error('exit 2'), { stdout: 'src/x.ts(1,1): error TS1005: ; expected.' }) };
+    const res = await new LSPTool().execute({ operation: 'diagnostics', path: 'src/x.ts' });
     expect(res.success).toBe(false);
     expect((res.data as { errorCount: number }).errorCount).toBe(1);
   });
 
   it('diagnostics caps the list at 10 entries but counts them all', async () => {
-    cp.next.value = { stdout: Array.from({ length: 12 }, (_, i) => `a.ts(${i + 1},1): error TS1: e`).join('\n') };
-    const res = await new LSPTool().execute({ operation: 'diagnostics', path: 'a.ts' });
+    cp.next.value = { stdout: Array.from({ length: 12 }, (_, i) => `src/a.ts(${i + 1},1): error TS1: e`).join('\n') };
+    const res = await new LSPTool().execute({ operation: 'diagnostics', path: 'src/a.ts' });
     const data = res.data as { diagnostics: unknown[]; errorCount: number };
     expect(data.diagnostics).toHaveLength(10);
     expect(data.errorCount).toBe(12);
+  });
+
+  it('diagnostics reports file-less project-level tsc errors as failures', async () => {
+    cp.next.value = {
+      error: Object.assign(new Error('exit 2'), {
+        code: 2,
+        stdout: "error TS2688: Cannot find type definition file for 'foo'.\n",
+      }),
+    };
+    const res = await new LSPTool().execute({ operation: 'diagnostics', path: 'src/a.ts' });
+    expect(res.success).toBe(false);
+    expect(res.data).toEqual({
+      errorCount: 1,
+      warningCount: 0,
+      diagnostics: [
+        { file: 'tsconfig.json', line: 1, character: 1, severity: 'error', code: 'TS2688', message: "Cannot find type definition file for 'foo'.", source: 'tsc' },
+      ],
+    });
   });
 });

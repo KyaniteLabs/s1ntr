@@ -282,12 +282,26 @@ describe('ThreeValidator', () => {
         'scene.background = new THREE.Color(0x0a0a1a);',
         'const renderer = new THREE.WebGLRenderer();',
         'const camera = new THREE.PerspectiveCamera();',
-        'const mat = new THREE.MeshBasicMaterial({ color: 0xff8844 });',
+        'const mat = new THREE.MeshBasicMaterial({ color: 0x111111 });',
         'scene.add(new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), mat));',
         'renderer.render(scene, camera);',
       ].join('\n'));
 
       expect(result.errors.some((e) => e.includes('background/clear color 0x0a0a1a is too dark'))).toBe(true);
+    });
+
+    it('allows a dark ground when a material is at least 0.35 luminance away', () => {
+      const result = ThreeValidator.validate([
+        'const scene = new THREE.Scene();',
+        'scene.background = new THREE.Color(0x0a0a1a);',
+        'const renderer = new THREE.WebGLRenderer();',
+        'const camera = new THREE.PerspectiveCamera();',
+        'const mat = new THREE.MeshBasicMaterial({ color: 0xffcc66 });',
+        'scene.add(new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), mat));',
+        'renderer.render(scene, camera);',
+      ].join('\n'));
+
+      expect(result.errors.some((e) => e.includes('background/clear color 0x0a0a1a is too dark'))).toBe(false);
     });
 
     it('allows mid-tone literal backgrounds for image proof', () => {

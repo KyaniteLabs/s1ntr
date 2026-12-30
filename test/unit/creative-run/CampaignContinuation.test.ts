@@ -603,4 +603,98 @@ describe('CampaignContinuation durable product path', () => {
         .toContain(`rule_id=${f.evidence.provisional.ruleId}`);
     },
   );
+
+  it('records failed phases instead of rewinding to pending and guards illegal transitions (#2079)', async () => {
+    const f = await fixture();
+    const { assertPhaseTransition, IllegalPhaseTransitionError, PHASE_RECEIPT_STAND_IN_POLICY } = await import(
+      '../../../src/creative-run/CampaignContinuation.js'
+    );
+    expect(() => assertPhaseTransition('closure', 'completed', 'running')).toThrow(IllegalPhaseTransitionError);
+    expect(PHASE_RECEIPT_STAND_IN_POLICY).toEqual({
+      closure: 'digest-stand-in',
+      treatment: 'payload-required-fail-closed',
+      control: 'payload-required-fail-closed',
+      evaluation: 'payload-required-fail-closed',
+      dream: 'digest-stand-in',
+      origin: 'digest-stand-in',
+    });
+    const compose = vi.fn(async () => {
+      throw new Error('SIMULATED_TREATMENT_FAILURE');
+    });
+    const created = host(f, { compose });
+    const continuation = new CampaignContinuation(created.value);
+    await expect(continuation.run(runInput(f, continuation))).rejects.toThrow('SIMULATED_TREATMENT_FAILURE');
+    const key = `campaign-continuation:${f.manifest.campaignRunId}:${f.manifest.manifestDigest}`;
+    const persisted = JSON.parse((await f.persistence.read(key))!);
+    expect(persisted.phases.treatment).toBe('failed');
+    expect(persisted.phaseFailures.treatment).toContain('SIMULATED_TREATMENT_FAILURE');
+  });
+
+  it('stands in digest-only journal receipts without re-dispatching closure or dream (#2079)', async () => {
+    const f = await fixture();
+    const key = `campaign-continuation:${f.manifest.campaignRunId}:${f.manifest.manifestDigest}`;
+    const journalKey = `campaign-progress:${f.manifest.campaignRunId}:${f.manifest.manifestDigest}`;
+    const closureDigest = digest('pre-existing-closure');
+    const dreamDigest = digest('pre-existing-dream');
+    const closeSpy = vi.fn(async () => closure(f));
+    const dreamSpy = vi.fn(async () => ({ generation: { recommendation: { recommendationDigest: dreamDigest } } }));
+    const created = host(f, { dream: dreamSpy });
+    created.value.close = closeSpy;
+    const continuation = new CampaignContinuation(created.value);
+    const input = runInput(f, continuation);
+    await continuation.run(input);
+    expect(closeSpy).toHaveBeenCalledTimes(1);
+    expect(dreamSpy).toHaveBeenCalledTimes(1);
+
+    // Simulate crash where journal recorded closure + dream receipts but continuation record lost markers.
+    const saved = JSON.parse((await f.persistence.read(key))!);
+    const { recordDigest: _ignored, closureDigest: _c, dreamRecommendationDigest: _d, ...rest } = saved;
+    const modifiedBody = {
+      ...rest,
+      phases: { ...rest.phases, closure: 'running', dream: 'running', origin: 'pending' },
+    };
+    const { createHash: sha } = await import('node:crypto');
+    const journal = JSON.parse((await f.persistence.read(journalKey))!);
+    const { origin: _origin, journalDigest: _jd, ...journalBody } = journal;
+    const nextJournalBody = { ...journalBody, status: 'ready-for-origin' };
+    const nextJournalDigest = sha('sha256').update(stable(nextJournalBody)).digest('hex');
+    await f.persistence.write(journalKey, JSON.stringify({ ...nextJournalBody, journalDigest: nextJournalDigest }));
+    void closureDigest;
+    const newDigest = sha('sha256').update(stable(modifiedBody)).digest('hex');
+    await f.persistence.write(key, JSON.stringify({ ...modifiedBody, recordDigest: newDigest }));
+
+    const recovered = await continuation.run(input);
+    expect(closeSpy).toHaveBeenCalledTimes(1);
+    expect(dreamSpy).toHaveBeenCalledTimes(1);
+    expect(recovered.closureDigest).toBe(saved.closureDigest);
+    expect(recovered.dreamRecommendationDigest).toBe(dreamDigest);
+  });
+
+  it('fails closed when a payload-required phase has a durable receipt without record payload (#2079)', async () => {
+    const f = await fixture();
+    const key = `campaign-continuation:${f.manifest.campaignRunId}:${f.manifest.manifestDigest}`;
+    const composeSpy = vi.fn(async (
+      _admission: CampaignRunAdmission, _request: CompositionRequest, _options: unknown,
+      stageId: 'transfer-treatment' | 'transfer-control',
+    ) => composition(f, stageId));
+    const created = host(f, { compose: composeSpy });
+    const continuation = new CampaignContinuation(created.value);
+    const input = runInput(f, continuation);
+    await continuation.run(input);
+    expect(composeSpy).toHaveBeenCalledTimes(2);
+
+    const saved = JSON.parse((await f.persistence.read(key))!);
+    const { recordDigest: _ignored, treatmentHtml: _t, ...rest } = saved;
+    const modifiedBody = { ...rest, phases: { ...rest.phases, treatment: 'running' } };
+    const { createHash: sha } = await import('node:crypto');
+    await f.persistence.write(key, JSON.stringify({
+      ...modifiedBody,
+      recordDigest: sha('sha256').update(stable(modifiedBody)).digest('hex'),
+    }));
+
+    await expect(continuation.run(input)).rejects.toThrow('CAMPAIGN_CONTINUATION_UNRECOVERABLE_RECEIPT:treatment');
+    expect(composeSpy).toHaveBeenCalledTimes(2);
+    const after = JSON.parse((await f.persistence.read(key))!);
+    expect(after.phases.treatment).toBe('failed');
+  });
 });

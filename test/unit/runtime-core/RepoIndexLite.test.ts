@@ -250,10 +250,10 @@ describe('RepoIndexLite', () => {
       'src/generators/registerGenerators.ts',
       'src/generators/strudel/StrudelGenerator.ts',
       'src/generators/tone/ToneGenerator.ts',
-      'src/generators/revideo/RevideoGenerator.ts',
       'src/generators/svg/SVGGenerator.ts',
+      'src/generators/hydra/HydraGenerator.ts',
     ]);
-    expect(context.deferredSecondaryFiles).toContain('src/generators/hydra/HydraGenerator.ts');
+    expect(context.deferredSecondaryFiles).toContain('src/generators/three/ThreeGenerator.ts');
     expect(context.creativeDomains).toEqual(expect.arrayContaining(['Strudel', 'Tone.js', 'Blender', 'SVG', 'Hydra']));
   });
 

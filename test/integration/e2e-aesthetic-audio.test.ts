@@ -45,7 +45,7 @@ describe('E2E: audio + aesthetic wiring', () => {
   });
 
   it('InterviewPhase includes audio and aesthetic questions', async () => {
-    const { getAllQuestions } = await import('../../src/chat/InterviewPhase.js');
+    const { getAllQuestions } = await import('../../src/conversation/InterviewPhase.js');
     const questions = getAllQuestions();
     const ids = questions.map(q => q.id);
     expect(ids).toContain('audioPreference');
@@ -53,7 +53,7 @@ describe('E2E: audio + aesthetic wiring', () => {
   });
 
   it('CreativeBrief has optional audio and design fields', async () => {
-    const mod = await import('../../src/chat/types.js');
+    const mod = await import('../../src/conversation/types.js');
     // Type-level check: CreativeBrief should accept these fields
     const brief: any = {
       intent: 'test', context: '', mood: '', constraints: [], references: [],

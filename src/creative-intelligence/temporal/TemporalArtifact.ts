@@ -1,8 +1,5 @@
 import { createHash } from 'node:crypto';
-import {
-  MOTION_TEMPORAL_CONTRACTS,
-  type MotionTemporalPrincipleId,
-} from './MotionTemporalContracts.js';
+import { MOTION_TEMPORAL_CONTRACTS, type MotionTemporalPrincipleId, } from './MotionTemporalContracts.js';
 import {
   applyBoundedTemporalRevision,
   buildTemporalEvidence,
@@ -15,39 +12,10 @@ import {
   type TemporalSample,
   type TemporalSamplingSchedule,
 } from './TemporalEvidence.js';
-import {
-  compileCreativeThesis,
-  creativeThesisIdentity,
-  embedCreativeThesisIdentity,
-  projectCreativePrinciple,
-  validateCreativeThesis,
-  type CreativeThesis,
-  type CreativeThesisIdentity,
-} from '../CreativeIntelligence.js';
-
+import { compileCreativeThesis, creativeThesisIdentity, embedCreativeThesisIdentity, projectCreativePrinciple, validateCreativeThesis, type CreativeThesis, type CreativeThesisIdentity, } from '../CreativeIntelligence.js';
 export const TEMPORAL_ARTIFACT_SCHEMA = 'sinter.temporal-artifact' as const;
 export const TEMPORAL_ARTIFACT_VERSION = 1 as const;
-
-/**
- * A revision apply request. The builder refuses to apply a revision whose
- * bound exceeds the operator's declared bound — the "bounded" half of
- * "bounded temporal revision."
- */
-export interface TemporalArtifactRevisionRequest {
-  readonly revisionId: string;
-  readonly bound: number;
-}
-
-/**
- * Options for building a temporal artifact. The artifact is no-spend:
- * no provider reservation is consulted; the artifact is built deterministically
- * from the compiled thesis, principle, schedule, and clock.
- *
- * The builder compiles a Creative Thesis from `brief` (using the canonical
- * `compileCreativeThesis`) and refuses to build when that thesis is unsupported
- * or its principle is not a motion/time principle. Pass `thesis` to override
- * the compiled thesis (e.g. when a coordinator has already compiled one).
- */
+export interface TemporalArtifactRevisionRequest { readonly revisionId: string; readonly bound: number; }
 export interface TemporalArtifactOptions {
   readonly brief: string;
   readonly thesis?: CreativeThesis;
@@ -58,12 +26,6 @@ export interface TemporalArtifactOptions {
   readonly revisionApplications?: readonly TemporalArtifactRevisionRequest[];
   readonly sampleGenerator?: TemporalEvidenceBuildOptions['sampleGenerator'];
 }
-
-/**
- * Canonical revision operators that match the frozen motion/temporal contracts.
- * The builder applies these only when a matching request is supplied; they are
- * exposed as the canonical, contract-bound revisions callers should reuse.
- */
 export const DEFAULT_TEMPORAL_REVISIONS: readonly TemporalRevisionOperator[] = Object.freeze([
   Object.freeze({
     schema: 'sinter.temporal-revision-operator' as const,
@@ -93,13 +55,6 @@ export const DEFAULT_TEMPORAL_REVISIONS: readonly TemporalRevisionOperator[] = O
     bound: 4,
   }),
 ]);
-
-/**
- * The recorded outcome of one revision apply. The `before/after` evidence lets
- * callers prove the revision produced an observable change in the artifact.
- * The entry is intentionally flat (`revisionId`/`bound` at the top level) so
- * callers and tests can audit the revision without reaching into the request.
- */
 export interface TemporalArtifactRevisionLogEntry {
   readonly revisionId: string;
   readonly bound: number;
@@ -108,7 +63,6 @@ export interface TemporalArtifactRevisionLogEntry {
   readonly beforeDigest: string;
   readonly afterDigest: string;
 }
-
 export interface TemporalArtifact {
   readonly schema: typeof TEMPORAL_ARTIFACT_SCHEMA;
   readonly schemaVersion: typeof TEMPORAL_ARTIFACT_VERSION;
@@ -130,50 +84,23 @@ export interface TemporalArtifact {
   readonly clockFingerprint: string;
   readonly observedChange: TemporalEvidence['observedChange'];
 }
-
-function digest(value: string): string {
-  return createHash('sha256').update(value).digest('hex');
-}
-
+function digest(value: string): string { return createHash('sha256').update(value).digest('hex'); }
 function htmlEscape(value: string): string {
   return value.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 }
-
-function isMotionTemporalPrincipleId(id: string): id is MotionTemporalPrincipleId {
-  return id === 'temporal-arc' || id === 'temporal-rhythm';
-}
-
-/**
- * Compile a Creative Thesis for the brief, then verify it carries a supported
- * motion/time principle. Throws "supported thesis" if the thesis is unsupported
- * — that message is the contract callers and tests rely on for the fail-closed
- * path.
- */
-function compileMotionTemporalThesis(brief: string, supplied?: CreativeThesis): {
-  thesis: CreativeThesis;
-  principleId: MotionTemporalPrincipleId;
-  contractVersion: number;
-  projectionDigest: string;
-} {
+function isMotionTemporalPrincipleId(id: string): id is MotionTemporalPrincipleId { return id === 'temporal-arc' || id === 'temporal-rhythm'; }
+function compileMotionTemporalThesis(brief: string, supplied?: CreativeThesis): { thesis: CreativeThesis; principleId: MotionTemporalPrincipleId; contractVersion: number; projectionDigest: string; } {
   const thesis = supplied ?? compileCreativeThesis(brief);
   const validated = validateCreativeThesis(thesis);
-  if (validated.disposition !== 'supported') {
-    throw new Error('Temporal artifact requires a supported Creative Thesis; unsupported briefs cannot govern a time-based artifact');
-  }
+  if (validated.disposition !== 'supported') { throw new Error('Temporal artifact requires a supported Creative Thesis; unsupported briefs cannot govern a time-based artifact'); }
   const principle = validated.principles.find((item) => item.disposition !== 'unsupported');
   if (!principle) throw new Error('Creative Thesis has no supported principle');
   const principleId = principle.contractIdentity.principleId;
   if (!isMotionTemporalPrincipleId(principleId)) {
     throw new Error(`Temporal artifact requires a motion/time principle; found '${principleId}'`);
   }
-  return {
-    thesis: validated,
-    principleId,
-    contractVersion: principle.contractIdentity.contractVersion,
-    projectionDigest: principle.contractIdentity.projectionDigest,
-  };
+  return { thesis: validated, principleId, contractVersion: principle.contractIdentity.contractVersion, projectionDigest: principle.contractIdentity.projectionDigest, };
 }
-
 function assertContractProjection(principleId: MotionTemporalPrincipleId, projectionDigest: string): void {
   const contract = MOTION_TEMPORAL_CONTRACTS[principleId];
   const expected = digest(projectCreativePrinciple(contract));
@@ -181,13 +108,11 @@ function assertContractProjection(principleId: MotionTemporalPrincipleId, projec
     throw new Error(`Temporal artifact projection digest mismatch for ${principleId} (expected ${expected.slice(0, 12)}, got ${projectionDigest.slice(0, 12)})`);
   }
 }
-
 function sampleListLabel(index: number, total: number): string {
   if (index === 0) return 'First sample';
   if (index === total - 1) return 'Last sample';
   return `Sample ${index + 1}`;
 }
-
 function renderSchedule(schedule: TemporalSamplingSchedule): string {
   return [
     `<tr><th scope="row">schedule id</th><td>${htmlEscape(schedule.id)}</td></tr>`,
@@ -198,7 +123,6 @@ function renderSchedule(schedule: TemporalSamplingSchedule): string {
     `<tr><th scope="row">declared last t</th><td>${schedule.lastT}</td></tr>`,
   ].join('');
 }
-
 function renderObservedSamples(samples: readonly TemporalSample[]): string {
   return samples
     .map((sample, index) => {
@@ -207,11 +131,8 @@ function renderObservedSamples(samples: readonly TemporalSample[]): string {
     })
     .join('');
 }
-
 function renderRevisionLog(revisions: readonly TemporalArtifactRevisionLogEntry[]): string {
-  if (revisions.length === 0) {
-    return '<p>No bounded temporal revision was applied to this artifact.</p>';
-  }
+  if (revisions.length === 0) { return '<p>No bounded temporal revision was applied to this artifact.</p>'; }
   return revisions
     .map((entry) => {
       const op = entry.apply.appliedRevision;
@@ -226,7 +147,6 @@ function renderRevisionLog(revisions: readonly TemporalArtifactRevisionLogEntry[
     })
     .join('');
 }
-
 function assembleHtml(args: {
   thesis: CreativeThesis;
   thesisIdentity: CreativeThesisIdentity;
@@ -334,24 +254,12 @@ function assembleHtml(args: {
   const html = head + body;
   return embedCreativeThesisIdentity(html, thesis);
 }
-
 function samplesDigest(samples: readonly TemporalSample[]): string {
-  const material = JSON.stringify(samples.map((sample) => ({
-    id: sample.id, t: sample.t, unit: sample.unit, value: sample.value, label: sample.label,
-  })));
+  const material = JSON.stringify(samples.map((sample) => ({ id: sample.id, t: sample.t, unit: sample.unit, value: sample.value, label: sample.label, })));
   return digest(material);
 }
-
-/**
- * Build a no-spend deterministic time-based artifact bound to a supported
- * motion/temporal principle. Throws if the thesis is unsupported, the principle
- * is not a motion/time principle, or the projection digest does not match the
- * canonical projection of the frozen contract.
- */
 export function buildTemporalArtifact(options: TemporalArtifactOptions): TemporalArtifact {
-  if ((options.revisionApplications?.length ?? 0) > 1) {
-    throw new Error('Temporal artifact permits at most one revision');
-  }
+  if ((options.revisionApplications?.length ?? 0) > 1) { throw new Error('Temporal artifact permits at most one revision'); }
   const { thesis, principleId, contractVersion, projectionDigest } = compileMotionTemporalThesis(options.brief, options.thesis);
   assertContractProjection(principleId, projectionDigest);
   const thesisIdentity = creativeThesisIdentity(thesis);
@@ -377,14 +285,7 @@ export function buildTemporalArtifact(options: TemporalArtifactOptions): Tempora
     evidence = apply.evidence;
     revisionLog.push({ revisionId: request.revisionId, bound: request.bound, request, apply, beforeDigest: before, afterDigest: after });
   }
-  const html = assembleHtml({
-    thesis,
-    thesisIdentity,
-    brief: options.brief,
-    principleId,
-    evidence,
-    revisions: revisionLog,
-  });
+  const html = assembleHtml({ thesis, thesisIdentity, brief: options.brief, principleId, evidence, revisions: revisionLog, });
   const evidenceDigest = temporalEvidenceDigest(evidence);
   const samples = samplesDigest(evidence.samples);
   const artifactMaterial = JSON.stringify({
@@ -397,12 +298,7 @@ export function buildTemporalArtifact(options: TemporalArtifactOptions): Tempora
     projectionDigest,
     evidenceDigest,
     samplesDigest: samples,
-    revisionLog: revisionLog.map((entry) => ({
-      revisionId: entry.request.revisionId,
-      bound: entry.request.bound,
-      beforeDigest: entry.beforeDigest,
-      afterDigest: entry.afterDigest,
-    })),
+    revisionLog: revisionLog.map((entry) => ({ revisionId: entry.request.revisionId, bound: entry.request.bound, beforeDigest: entry.beforeDigest, afterDigest: entry.afterDigest, })),
   });
   const artifactDigest = digest(artifactMaterial);
   return Object.freeze({

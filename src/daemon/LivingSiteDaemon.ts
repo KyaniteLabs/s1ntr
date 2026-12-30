@@ -1,28 +1,7 @@
-/**
- * LivingSiteDaemon — orchestrates the living website evolution cycle.
- *
- * For each managed slot, the daemon:
- * 1. Checks if challenger has enough PostHog data to evaluate
- * 2. Promotes winners and discards losers
- * 3. Generates new challengers for slots that need them
- * 4. Deploys variant HTML to the nginx-served directory
- * 5. Creates PostHog feature flags for A/B experiments
- *
- * Gated on LIMINAL_POSTHOG_KEY — all operations are no-ops without it.
- */
-
-import {
-	SlotManager,
-	type SiteSlot,
-	type SlotVariant,
-} from "../site/SlotManager.js";
+import { SlotManager, type SiteSlot, type SlotVariant, } from "../site/SlotManager.js";
 import { EngagementFitness } from "../evolution/EngagementFitness.js";
 import { FitnessCombiner } from "../evolution/FitnessCombiner.js";
-import {
-	PostHogClient,
-	ENGAGEMENT_EVENTS,
-	ENGAGEMENT_PROPS,
-} from "../analytics/PostHogClient.js";
+import { PostHogClient, ENGAGEMENT_EVENTS, ENGAGEMENT_PROPS, } from "../analytics/PostHogClient.js";
 import { HTMLWrapper } from "../utils/htmlWrapper.js";
 import { MapElites } from "../evolution/MapElites.js";
 import { RenderAndScorePipeline } from "../render/RenderAndScorePipeline.js";
@@ -33,132 +12,58 @@ import { registerAllGenerators } from "../generators/registerGenerators.js";
 import { Logger } from "../utils/Logger.js";
 import { randomBytes } from "node:crypto";
 import { writeFile, mkdir } from "node:fs/promises";
+import { homedir } from "node:os";
 import { join } from "node:path";
-
-export interface DaemonConfig {
-	/** Directory to write variant HTML files (served by nginx) */
-	assetDir: string;
-	/** Minimum visitors per variant before evaluating A/B results */
-	minSampleSize: number;
-	/** Default cycle interval in milliseconds (6h = 21600000) */
-	cycleIntervalMs: number;
-	/** Number of days between wildcard (novelty-biased) generations */
-	wildcardIntervalDays: number;
-	/** Minimum visual score to deploy a variant (0-1) */
-	minVisualScore: number;
-}
-
+export interface DaemonConfig { assetDir: string; minSampleSize: number; cycleIntervalMs: number; wildcardIntervalDays: number; minVisualScore: number; }
 const MAX_CHALLENGER_ITERATIONS = 5;
-
 export const DEFAULT_DAEMON_CONFIG: DaemonConfig = {
-	assetDir: "/var/www/kyanitelabs/sinter-asset",
+	assetDir: process.env.SINTER_SITE_ASSET_DIR ?? join(homedir(), ".sinter", "site-assets"),
 	minSampleSize: 200,
 	cycleIntervalMs: 21_600_000, // 6 hours
 	wildcardIntervalDays: 7,
 	minVisualScore: 0.65,
 };
-
-/**
- * Aesthetic-fitness gap below which two variants are treated as a visual tie.
- * Within a tie, the PostHog engagement sensorium acts only as a tiebreaker —
- * never as the primary objective (ADR 0002).
- */
 const AESTHETIC_TIE_EPSILON = 0.02;
-
-/**
- * Which rule decided a challenger evaluation. Neither basis is a controlled
- * experiment: there is no significance test, confidence interval, or
- * repeated-measures check (#1322). A promotion is a point-estimate decision,
- * not confirmation that the challenger is better.
- */
 export type ChallengerDecisionBasis = "aesthetic-fitness-delta" | "engagement-tiebreak";
-
 export class LivingSiteDaemon {
 	private readonly engagement = new EngagementFitness();
 	private readonly slotGrids = new Map<string, MapElites>();
 	private generatorsRegistered = false;
-
 	constructor(
-		private readonly slotManager: SlotManager,
-		private readonly posthog: PostHogClient,
-		private readonly config: DaemonConfig = DEFAULT_DAEMON_CONFIG,
+		private readonly slotManager: SlotManager, private readonly posthog: PostHogClient, private readonly config: DaemonConfig = DEFAULT_DAEMON_CONFIG,
 	) {}
-
-	/** Ensure generators are registered (idempotent) */
 	private async ensureGenerators(): Promise<void> {
 		if (this.generatorsRegistered) return;
 		await registerAllGenerators();
 		this.generatorsRegistered = true;
 		Logger.info("LivingSiteDaemon", "Generators registered");
 	}
-
 	generatorAttemptLimit(slotId?: string): number {
-		if (slotId) {
-			return this.slotManager.getSlot(slotId) ? MAX_CHALLENGER_ITERATIONS : 0;
-		}
+		if (slotId) { return this.slotManager.getSlot(slotId) ? MAX_CHALLENGER_ITERATIONS : 0; }
 		return this.slotManager.getAllSlots().length * MAX_CHALLENGER_ITERATIONS;
 	}
-
-	/**
-	 * Run a single evolution cycle.
-	 * For each slot: evaluate challengers → promote → generate new challengers.
-	 */
 	async runCycle(dryRun = false, slotId?: string): Promise<void> {
 		if (!this.posthog.isConfigured()) {
-			Logger.info("LivingSiteDaemon", "PostHog not configured, skipping cycle");
+			Logger.warn("LivingSiteDaemon", "PostHog not configured (requires SINTER_TELEMETRY_OPT_IN=1 plus LIMINAL_POSTHOG_KEY and LIMINAL_POSTHOG_HOST), skipping cycle");
 			return;
 		}
-
 		const allSlots = this.slotManager.getAllSlots();
 		const slots = slotId ? allSlots.filter((s) => s.id === slotId) : allSlots;
 		if (slotId && slots.length === 0) {
 			Logger.warn("LivingSiteDaemon", `Requested slot "${slotId}" not found, skipping cycle`);
 			return;
 		}
-
 		for (const slot of slots) {
-			// 1. Evaluate challenger if one exists
-			if (slot.challenger) {
-				await this.evaluateChallenger(slot, dryRun);
-			}
-
-			// 2. Generate new challenger if needed
-			if (this.slotManager.needsChallenger(slot.id)) {
-				await this.generateAndDeployChallenger(slot, dryRun);
-			}
+			if (slot.challenger) { await this.evaluateChallenger(slot, dryRun); }
+			if (this.slotManager.needsChallenger(slot.id)) { await this.generateAndDeployChallenger(slot, dryRun); }
 		}
-
-		// Save state after cycle
-		if (!dryRun) {
-			await this.slotManager.save();
-		}
+		if (!dryRun) { await this.slotManager.save(); }
 	}
-
-	/**
-	 * Evaluate a challenger variant against the active variant.
-	 * Promotes the challenger when it has higher aesthetic/visual fitness.
-	 * Engagement (PostHog) is recorded as a sensorium signal and only breaks
-	 * ties between visually-equivalent variants — never the objective (ADR 0002).
-	 *
-	 * Promotion is NOT statistically confirmed: `minSampleSize` only gates on
-	 * visitor count. Every evaluated/promoted/rejected event carries
-	 * `decisionBasis` and `confidenceControlled: false` so downstream readers do
-	 * not treat a promotion as an experimental result. An exact engagement tie
-	 * retains the incumbent.
-	 */
 	async evaluateChallenger(slot: SiteSlot, dryRun: boolean): Promise<void> {
 		if (!slot.challenger) return;
-
-		const [activeResult, challengerResult] = await Promise.all([
-			this.posthog.getVariantEngagementMetrics(slot.active.experimentId),
-			this.posthog.getVariantEngagementMetrics(slot.challenger.experimentId),
-		]);
-
+		const [activeResult, challengerResult] = await Promise.all([this.posthog.getVariantEngagementMetrics(slot.active.experimentId), this.posthog.getVariantEngagementMetrics(slot.challenger.experimentId),]);
 		if (
-			!activeResult ||
-			!challengerResult ||
-			activeResult.visitors < this.config.minSampleSize ||
-			challengerResult.visitors < this.config.minSampleSize
+			!activeResult || !challengerResult || activeResult.visitors < this.config.minSampleSize || challengerResult.visitors < this.config.minSampleSize
 		) {
 			this.posthog.trackEvent("liminal_challenger_waiting_for_samples", {
 				slotId: slot.id,
@@ -171,23 +76,15 @@ export class LivingSiteDaemon {
 			});
 			return;
 		}
-
-		// Aesthetic/visual fitness is the objective function. ADR 0002: PostHog
-		// engagement is an aesthetic sensorium, not the objective — it is recorded
-		// below and only breaks ties between visually-equivalent variants.
 		const activeAesthetic = slot.active.fitness;
 		const challengerAesthetic = slot.challenger.fitness;
 		const aestheticDelta = challengerAesthetic - activeAesthetic;
-
 		const activeScore = this.engagement.score(activeResult.metrics);
 		const challengerScore = this.engagement.score(challengerResult.metrics);
-
 		const decisionBasis: ChallengerDecisionBasis =
 			Math.abs(aestheticDelta) > AESTHETIC_TIE_EPSILON ? "aesthetic-fitness-delta" : "engagement-tiebreak";
-		const challengerWins =
-			decisionBasis === "aesthetic-fitness-delta" ? aestheticDelta > 0 : challengerScore > activeScore;
+		const challengerWins = decisionBasis === "aesthetic-fitness-delta" ? aestheticDelta > 0 : challengerScore > activeScore;
 		const decisionLabel = { decisionBasis, aestheticDelta, confidenceControlled: false as const };
-
 		this.posthog.trackEvent("liminal_challenger_evaluated", {
 			slotId: slot.id,
 			challengerExperimentId: slot.challenger.experimentId,
@@ -199,71 +96,32 @@ export class LivingSiteDaemon {
 			...decisionLabel,
 			dryRun,
 		});
-
 		if (challengerWins) {
-			if (!dryRun) {
-				this.slotManager.promoteChallenger(slot.id);
-			}
-			this.posthog.trackEvent("liminal_challenger_promoted", {
-				slotId: slot.id,
-				challengerExperimentId: challengerResult.variantId,
-				activeExperimentId: activeResult.variantId,
-				activeScore,
-				challengerScore,
-				...decisionLabel,
-				dryRun,
-			});
+			if (!dryRun) { this.slotManager.promoteChallenger(slot.id); }
+			this.posthog.trackEvent("liminal_challenger_promoted", { slotId: slot.id, challengerExperimentId: challengerResult.variantId, activeExperimentId: activeResult.variantId, activeScore, challengerScore, ...decisionLabel, dryRun, });
 			Logger.info(
 				"LivingSiteDaemon",
 				`Promoted challenger for slot ${slot.id} (basis=${decisionBasis}, not confidence-controlled)`,
 			);
 			return;
 		}
-
-		if (!dryRun) {
-			this.slotManager.clearChallenger(slot.id);
-		}
-		this.posthog.trackEvent("liminal_challenger_rejected", {
-			slotId: slot.id,
-			challengerExperimentId: challengerResult.variantId,
-			activeExperimentId: activeResult.variantId,
-			activeScore,
-			challengerScore,
-			...decisionLabel,
-			dryRun,
-		});
+		if (!dryRun) { this.slotManager.clearChallenger(slot.id); }
+		this.posthog.trackEvent("liminal_challenger_rejected", { slotId: slot.id, challengerExperimentId: challengerResult.variantId, activeExperimentId: activeResult.variantId, activeScore, challengerScore, ...decisionLabel, dryRun, });
 		Logger.info("LivingSiteDaemon", `Rejected challenger for slot ${slot.id}`);
 	}
-
-	/**
-	 * Generate a new variant using real LLM inference, wrap it, and deploy as challenger.
-	 * Uses GeneratorRegistry to dispatch to the right generator (p5, GLSL, Three, etc.)
-	 * based on the slot's configured domains.
-	 */
 	async generateAndDeployChallenger(
-		slot: SiteSlot,
-		dryRun: boolean,
+		slot: SiteSlot, dryRun: boolean,
 	): Promise<void> {
 		await this.ensureGenerators();
-
 		const hash = randomBytes(6).toString("hex");
 		const filename = `${slot.id}-${hash}.html`;
 		const htmlPath = join(this.config.assetDir, filename);
 		const experimentId = `sinter-${slot.id}-${hash}`;
-
-		// Build a brand-specific creative prompt for this slot.
 		const isWildcard = this.isWildcardDay();
 		const prompt = this.buildCreativePrompt(slot, isWildcard);
-
-		// Use RalphLoop so living-site output gets iterative generation, evaluation,
-		// repair, and render scoring instead of a single-shot prompt response.
-		const loopResult = await RalphLoop.run(
-			prompt,
-			this.buildRalphLoopOptions(slot),
-		);
+		const loopResult = await RalphLoop.run(prompt, this.buildRalphLoopOptions(slot),);
 		const code = loopResult.code;
 		const model = loopResult.model ?? "unknown";
-
 		if (!code || code.trim().length < 20) {
 			Logger.error(
 				"LivingSiteDaemon",
@@ -271,7 +129,6 @@ export class LivingSiteDaemon {
 			);
 			return;
 		}
-
 		const detectedDomain = HTMLWrapper.detectDomain(code);
 		const renderScore = await this.scoreVariantForDeploy(code, detectedDomain);
 		if (!this.passesVisualDeployGate(renderScore)) {
@@ -290,19 +147,11 @@ export class LivingSiteDaemon {
 			);
 			return;
 		}
-
-		// Wrap in HTML with PostHog injection and variant-specific engagement events.
-		const html = this.injectVariantEngagementTracking(
-			HTMLWrapper.wrap(code, { analytics: true }),
-			slot,
-			experimentId,
-		);
-
+		const html = this.injectVariantEngagementTracking(HTMLWrapper.wrap(code, { analytics: true }), slot, experimentId,);
 		if (!dryRun) {
 			await mkdir(this.config.assetDir, { recursive: true });
 			await writeFile(htmlPath, html, "utf-8");
 		}
-
 		const variant: SlotVariant = {
 			htmlPath,
 			experimentId,
@@ -310,17 +159,9 @@ export class LivingSiteDaemon {
 			deployedAt: new Date().toISOString(),
 			model,
 			domain:
-				detectedDomain === "p5"
-					? Domain.P5
-					: detectedDomain === "three"
-						? Domain.THREE
-						: detectedDomain === "shader"
-							? Domain.SHADER
-							: Domain.P5,
+				detectedDomain === "p5" ? Domain.P5 : detectedDomain === "three" ? Domain.THREE : detectedDomain === "shader" ? Domain.SHADER : Domain.P5,
 		};
-
 		this.slotManager.setChallenger(slot.id, variant);
-
 		this.posthog.trackEvent("liminal_variant_generated", {
 			slotId: slot.id,
 			variantHash: hash,
@@ -331,22 +172,13 @@ export class LivingSiteDaemon {
 			minVisualScore: this.config.minVisualScore,
 			dryRun,
 		});
-
 		Logger.info(
 			"LivingSiteDaemon",
 			`Generated challenger for ${slot.id}: ${filename} (${code.length} chars, model: ${model})`,
 		);
 	}
-
-	/**
-	 * Inject variant-specific engagement events for PostHog readback.
-	 */
 	injectVariantEngagementTracking(html: string, slot: SiteSlot, variantId: string): string {
-		const payload = JSON.stringify({
-			[ENGAGEMENT_PROPS.slotId]: slot.id,
-			[ENGAGEMENT_PROPS.page]: slot.page,
-			[ENGAGEMENT_PROPS.variantId]: variantId,
-		});
+		const payload = JSON.stringify({ [ENGAGEMENT_PROPS.slotId]: slot.id, [ENGAGEMENT_PROPS.page]: slot.page, [ENGAGEMENT_PROPS.variantId]: variantId, });
 		const script = `<script>
 (function(){
   var base = ${payload};
@@ -377,15 +209,10 @@ export class LivingSiteDaemon {
 			? html.replace("</body>", `${script}\n</body>`)
 			: `${html}\n${script}`;
 	}
-
-	/**
-	 * Build a brand-specific generation prompt for a website slot.
-	 */
 	buildCreativePrompt(slot: SiteSlot, wildcard: boolean): string {
 		const noveltyBrief = wildcard
 			? "This is a controlled wildcard: introduce one memorable visual surprise. Do not abandon the KyaniteLabs brand system."
 			: "Create a refined, brand-consistent visual that feels intentional rather than decorative.";
-
 		return [
 			"Generate one production-quality creative-coded website visual for KyaniteLabs.",
 			`Slot: ${slot.id}`,
@@ -402,28 +229,14 @@ export class LivingSiteDaemon {
 			"Return only valid creative code for the selected domain.",
 		].join("\n");
 	}
-
-	/**
-	 * RalphLoop options for high-quality living-site generation.
-	 */
 	buildRalphLoopOptions(slot: SiteSlot): LoopOptions {
 		return {
 			maxIterations: MAX_CHALLENGER_ITERATIONS,
 			minQualityScore: 0.78,
 			collabDomain: slot.domains[0],
-			evaluationCriteria: [
-				"aesthetic",
-				"technical",
-				"novelty",
-				"emergence",
-				"interestingness",
-			],
+			evaluationCriteria: ["aesthetic", "technical", "novelty", "emergence", "interestingness",],
 			useRenderScoring: true,
-			renderScoringOptions: {
-				scoreVisual: true,
-				scoreAudio: false,
-				timeout: 30_000,
-			},
+			renderScoringOptions: { scoreVisual: true, scoreAudio: false, timeout: 30_000, },
 			useAestheticGuardrails: true,
 			useHumanPerceptionGuardrails: true,
 			useEvolution: true,
@@ -431,43 +244,18 @@ export class LivingSiteDaemon {
 			project: "kyanitelabs-living-site",
 		};
 	}
-
-	/**
-	 * Render-score a generated variant before allowing deployment.
-	 */
 	async scoreVariantForDeploy(
-		code: string,
-		detectedDomain: ReturnType<typeof HTMLWrapper.detectDomain>,
+		code: string, detectedDomain: ReturnType<typeof HTMLWrapper.detectDomain>,
 	): Promise<{ success: boolean; score: number; error?: string }> {
-		const pipeline = new RenderAndScorePipeline({
-			scoreVisual: true,
-			scoreAudio: false,
-			timeout: 30_000,
-		});
+		const pipeline = new RenderAndScorePipeline({ scoreVisual: true, scoreAudio: false, timeout: 30_000, });
 		try {
 			const domainHint = detectedDomain === "three" ? "three" : detectedDomain === "shader" ? "glsl" : "p5";
 			return await pipeline.process(code, domainHint);
-		} catch (error) {
-			return {
-				success: false,
-				score: 0,
-				error: error instanceof Error ? error.message : String(error),
-			};
-		} finally {
+		} catch (error) { return { success: false, score: 0, error: error instanceof Error ? error.message : String(error), }; } finally {
 			await pipeline.close();
 		}
 	}
-
-	/**
-	 * Conservative deploy gate: failed renders and weak visuals do not reach nginx.
-	 */
-	passesVisualDeployGate(result: { success: boolean; score: number }): boolean {
-		return result.success && result.score >= this.config.minVisualScore;
-	}
-
-	/**
-	 * Check if today is a wildcard day (novelty-biased generation).
-	 */
+	passesVisualDeployGate(result: { success: boolean; score: number }): boolean { return result.success && result.score >= this.config.minVisualScore; }
 	isWildcardDay(lastWildcardDate?: string): boolean {
 		if (!lastWildcardDate) return true;
 		const last = new Date(lastWildcardDate);
@@ -475,10 +263,6 @@ export class LivingSiteDaemon {
 		const daysSince = (now.getTime() - last.getTime()) / (1000 * 60 * 60 * 24);
 		return daysSince >= this.config.wildcardIntervalDays;
 	}
-
-	/**
-	 * Get or create a MAP-Elites grid for a specific slot.
-	 */
 	getGridForSlot(slotId: string, dims: number[] = [10, 10]): MapElites {
 		let grid = this.slotGrids.get(slotId);
 		if (!grid) {
@@ -487,20 +271,8 @@ export class LivingSiteDaemon {
 		}
 		return grid;
 	}
-
-	/**
-	 * Create a FitnessCombiner with optional wildcard-biased weights.
-	 */
 	createFitnessCombiner(wildcard = false): FitnessCombiner {
-		if (wildcard) {
-			return new FitnessCombiner({
-				novelty: 0.5,
-				quality: 0.2,
-				technical: 0.1,
-				diversity: 0.1,
-				engagement: 0.1,
-			});
-		}
+		if (wildcard) { return new FitnessCombiner({ novelty: 0.5, quality: 0.2, technical: 0.1, diversity: 0.1, engagement: 0.1, }); }
 		return new FitnessCombiner();
 	}
 }

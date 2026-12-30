@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 
 const { mockLaunch, framesToVideo, probe } = vi.hoisted(() => ({ mockLaunch: vi.fn(), framesToVideo: vi.fn(), probe: vi.fn() }));
-vi.mock('puppeteer', () => ({ default: { launch: mockLaunch } }));
+vi.mock('playwright', () => ({ chromium: { launch: mockLaunch } }));
 vi.mock('../../../src/export/VideoExporter.js', () => ({
   VideoExporter: class { framesToVideo = framesToVideo; probe = probe; },
 }));
@@ -17,7 +17,7 @@ vi.mock('../../../src/utils/browserAssetFallbacks.js', async (importOriginal) =>
 }));
 import { CanvasRecorder } from '../../../src/render/CanvasRecorder.js';
 import { RENDER_ORIGIN } from '../../../src/render/HeadlessRenderer.js';
-import { readVendorAsset } from '../../../src/utils/vendorAssets.js';
+import { readVendorAsset, readVendorAssetBytes } from '../../../src/utils/vendorAssets.js';
 
 type Step = 'load' | 'frame';
 
@@ -29,9 +29,13 @@ function fakePage(opts: { throwAt?: Step; noCanvas?: boolean } = {}) {
   const page = Object.assign(new EventEmitter(), {
     html: '',
     visited: [] as string[],
-    setViewport: vi.fn(),
+    setViewportSize: vi.fn(),
     intercepting: false,
-    setRequestInterception: vi.fn(async (on: boolean) => { page.intercepting = on; }),
+    routeHandler: undefined as undefined | ((route: unknown) => void),
+    route: vi.fn(async (_pattern: string, handler: (route: unknown) => void) => {
+      page.intercepting = true;
+      page.routeHandler = handler;
+    }),
     goto: vi.fn(async (url: string) => {
       if (!page.intercepting) throw new Error('goto before interception: the private origin would hit the network');
       page.visited.push(url);
@@ -51,11 +55,11 @@ function fakePage(opts: { throwAt?: Step; noCanvas?: boolean } = {}) {
   return page;
 }
 
-/** Sends one request through the page's request handler and reports the answer. */
+/** Sends one request through the page's route handler and reports the answer. */
 async function request(page: ReturnType<typeof fakePage>, url: string) {
-  const answer = { respond: vi.fn(async () => undefined), abort: vi.fn(async () => undefined), continue: vi.fn(async () => undefined) };
-  page.emit('request', { url: () => url, ...answer });
-  await vi.waitFor(() => expect(answer.respond.mock.calls.length + answer.abort.mock.calls.length + answer.continue.mock.calls.length).toBe(1));
+  const answer = { fulfill: vi.fn(async () => undefined), abort: vi.fn(async () => undefined), continue: vi.fn(async () => undefined) };
+  page.routeHandler!({ request: () => ({ url: () => url }), ...answer });
+  await vi.waitFor(() => expect(answer.fulfill.mock.calls.length + answer.abort.mock.calls.length + answer.continue.mock.calls.length).toBe(1));
   return answer;
 }
 
@@ -106,7 +110,8 @@ describe('CanvasRecorder hands the browser a page that can run', () => {
 
   it('inlines p5, which a /vendor/ link would never load at about:blank', async () => {
     await record(P5);
-    expect(page.html).not.toContain('/vendor/');
+    expect(page.html).not.toMatch(/<script\b[^>]*\bsrc\s*=\s*["']\/vendor\//i);
+    expect(page.html).toContain('S1NTR source offer: p5.js 1.9.0');
     expect(page.html).toContain(await vendoredSlice('/vendor/p5/1.9.0/p5.min.js'));
   });
 
@@ -115,20 +120,21 @@ describe('CanvasRecorder hands the browser a page that can run', () => {
     expect(page.visited).toEqual([`${RENDER_ORIGIN}/`]);
     expect(page.html).toContain('"three": "/vendor/three/0.160.0/three.module.js"');
     const module = await request(page, `${RENDER_ORIGIN}/vendor/three/0.160.0/three.module.js`);
-    expect(module.respond).toHaveBeenCalledWith(expect.objectContaining({
+    expect(module.fulfill).toHaveBeenCalledWith(expect.objectContaining({
       status: 200,
-      body: await readVendorAsset('/vendor/three/0.160.0/three.module.js'),
+      contentType: 'application/javascript; charset=utf-8',
+      body: await readVendorAssetBytes('/vendor/three/0.160.0/three.module.js'),
     }));
   });
 
   it('fails the request, once, when a vendored module cannot be read', async () => {
     const vendor = await import('../../../src/utils/vendorAssets.js');
-    const read = vi.spyOn(vendor, 'readVendorAsset').mockRejectedValueOnce(new Error('vendored asset missing on disk'));
+    const read = vi.spyOn(vendor, 'readVendorAssetBytes').mockRejectedValueOnce(new Error('vendored asset missing on disk'));
     await record(THREE, 'three');
     const module = await request(page, `${RENDER_ORIGIN}/vendor/three/0.160.0/three.module.js`);
     expect(module.abort).toHaveBeenCalledOnce();
     expect(module.abort).toHaveBeenCalledWith('failed');
-    expect(module.respond).not.toHaveBeenCalled();
+    expect(module.fulfill).not.toHaveBeenCalled();
     read.mockRestore();
   });
 
@@ -136,7 +142,7 @@ describe('CanvasRecorder hands the browser a page that can run', () => {
     await record(THREE, 'three');
     const other = await request(page, `${RENDER_ORIGIN}/secrets.json`);
     expect(other.abort).toHaveBeenCalledWith('blockedbyclient');
-    expect(other.respond).not.toHaveBeenCalled();
+    expect(other.fulfill).not.toHaveBeenCalled();
   });
 });
 

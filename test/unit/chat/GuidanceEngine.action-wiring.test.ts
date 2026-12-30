@@ -53,9 +53,9 @@ vi.mock('../../../src/harness/HarnessMemory.js', () => ({
   harnessMemory: fakeMemory,
 }));
 
-import { GuidanceEngine } from '../../../src/chat/GuidanceEngine.js';
+import { GuidanceEngine } from '../../../src/conversation/GuidanceEngine.js';
 import { SemanticArtMemory } from '../../../src/brain/archive/SemanticArtMemory.js';
-import type { GenerationContext, Suggestion } from '../../../src/chat/types.js';
+import type { GenerationContext, Suggestion } from '../../../src/conversation/types.js';
 
 const CONTEXT: GenerationContext = {
   prompt: 'a calm generative bloom',
@@ -137,6 +137,41 @@ describe('GuidanceEngine action wiring (B10)', () => {
       });
       expect(adaptations[0].description).toContain('restraint');
       expect(adaptations[0].description).toContain('dim-highlights');
+    });
+  });
+
+  describe('swarm, technique, evolution, and compost suggestion actions', () => {
+    it('records concrete prompt adaptations instead of no-op stubs', async () => {
+      const mockMill = {
+        getSeedCount: async () => 8,
+        getTopSeeds: async () => [{ id: 's1', content: 'woven brass rings', score: 0.9 }],
+      };
+      const engine = new GuidanceEngine(new SemanticArtMemory(), mockMill as any);
+      engine.currentIteration = 4;
+      engine.recentScores = [0.6, 0.6, 0.6, 0.6];
+
+      const suggestions = engine.suggestNextAction(CONTEXT);
+      const expectedApplied = {
+        swarm: 'swarm-divergence',
+        technique: 'technique-shift',
+        parameter: 'evolution-diversity',
+        compost: 'compost-inspiration',
+      } as const;
+      for (const type of ['swarm', 'technique', 'parameter', 'compost'] as const) {
+        const s = suggestions.find(item => item.type === type);
+        expect(s?.type).toBe(type);
+        const res = (await s!.action!()) as { applied: string };
+        expect(res.applied).toBe(expectedApplied[type]);
+      }
+      const names = fakeMemory.getSuccessfulAdaptations().map(a => a.patternName);
+      expect(names).toEqual(expect.arrayContaining([
+        'guidance:swarm-divergence',
+        'guidance:technique-shift',
+        'guidance:evolution-diversity',
+        'guidance:compost-inspiration',
+      ]));
+      const compost = fakeMemory.getSuccessfulAdaptations().find(a => a.patternName === 'guidance:compost-inspiration');
+      expect(compost?.description).toContain('woven brass rings');
     });
   });
 });

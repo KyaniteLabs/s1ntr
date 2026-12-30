@@ -18,18 +18,17 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createRequire } from 'node:module';
 import { createServer, type Server } from 'node:http';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
-import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import puppeteer, { type Browser, type Page } from 'puppeteer';
+import { chromium } from 'playwright';
+import type { Browser, Page } from 'playwright';
 import { isPuppeteerChromeCompatible, resolveChromiumExecutablePath } from '../../src/utils/browserAssetFallbacks.js';
 import { sandboxOptOutArgs } from '../../src/security/SandboxConfig.js';
 
 const require = createRequire(import.meta.url);
 const root = fileURLToPath(new URL('../..', import.meta.url));
-const temporary = mkdtempSync(path.join(tmpdir(), 'sinter-sandbox-'));
 
 const VENDOR_FILES = [
   'p5/1.9.0/p5.min.js',
@@ -140,13 +139,19 @@ beforeAll(async () => {
     `  init: async () => { for (const a of Object.values(adapters)) await a.initialize(); },`,
     `  setGuard: (on) => { window.__guardOverride = on ? null : () => []; },`,
     `  guardOff: () => (window.__guardOverride || findGeneratedCodeViolations)('fetch("x")').length === 0,`,
-    `  render: (type, code) => {`,
+    `  // Resolves once the frame reported, errored, or 1 s passed (skipped with settle=false).`,
+    `  // The caller replaces the stage per payload: a frame removed before its script`,
+    `  // runs proves nothing, which is why this suite once saw a single pageerror where`,
+    `  // every mounted frame throws.`,
+    `  render: async (type, code, settle = true) => {`,
     `    const layer = { id: 'probe-' + type + '-' + Math.random().toString(36).slice(2), type, code,`,
     `      config: { zIndex: 1, blendMode: 'normal', opacity: 1, position: { x: 0, y: 0 }, scale: 1 },`,
     `      metadata: { prompt: 'probe', generator: 'test', model: 'test', generatedAt: '2026-01-01T00:00:00.000Z' },`,
     `      enabled: true, locked: false };`,
     `    const inst = adapters[type].render(layer, document.getElementById('stage'));`,
-    `    return { mounted: inst.iframe !== null, sandbox: inst.iframe ? inst.iframe.getAttribute('sandbox') : null, blocked: inst.blocked };`,
+    `    const mount = { mounted: inst.iframe !== null, sandbox: inst.iframe ? inst.iframe.getAttribute('sandbox') : null, blocked: inst.blocked };`,
+    `    if (settle && inst.iframe) await Promise.race([new Promise((ok) => inst.whenSettled(ok)), new Promise((ok) => setTimeout(ok, 1000))]);`,
+    `    return mount;`,
     `  },`,
     `};`,
   ].join('\n');
@@ -183,6 +188,7 @@ beforeAll(async () => {
               "  hydra: '/vendor/hydra-synth/1.3.10/hydra-synth.js',",
               '};',
               'export function readVendorAsset(p) { return Promise.reject(new Error("readVendorAsset is not used in the browser probe: " + p)); }',
+              'export function sourceOfferComment() { return ""; }',
             ].join('\n'),
             loader: 'js',
           };
@@ -239,9 +245,8 @@ beforeAll(async () => {
   const executablePath = resolvedUsable
     ? resolved
     : (process.platform === 'darwin' ? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' : resolved);
-  browser = await puppeteer.launch({
+  browser = await chromium.launch({
     headless: true,
-    userDataDir: path.join(temporary, 'profile'),
     ...(executablePath && isPuppeteerChromeCompatible(executablePath) ? { executablePath } : {}),
     // Chrome refuses its sandbox as root (CI containers); the fixture is local and loads nothing remote.
     args: process.getuid?.() === 0 ? ['--no-sandbox'] : sandboxOptOutArgs(),
@@ -254,35 +259,89 @@ afterAll(async () => {
     new Promise((resolve) => setTimeout(resolve, 5_000)),
   ]);
   await new Promise<void>((resolve) => (server ? server.close(() => resolve()) : resolve()));
-  rmSync(temporary, { recursive: true, force: true });
 }, 20_000);
 
 interface ProbePage {
   page: Page;
-  effects: string[];
+  /** Ids the host-realm __pwn spy was called with. A sandboxed frame must never add one. */
+  pwnCalls: string[];
+  /** Uncaught errors raised in the HOST realm. Must stay empty. */
+  hostErrors: string[];
+  /** Uncaught errors raised inside a sandboxed frame: the payload ran there, could not reach the host and threw. Contained. */
+  frameErrors: string[];
   requests: string[];
   close(): Promise<void>;
 }
 
+/**
+ * `pageerror` fires for every realm on the page, sandboxed frames included, and neither its
+ * message nor its stack names the realm: the stack of a timer-string error names no script
+ * URL. The host realm tells its own errors apart: the top frame reports each one through a
+ * binding, and an error in a sandboxed frame never fires the top frame's `error` event. The
+ * two reports travel different channels, so an error is classed when it is read, not when it
+ * arrives: one the host reported is the host's, and any other is a frame's.
+ *
+ * A debugging session on the page cannot do this job. A sandboxed frame the browser keeps in
+ * its own process reports nothing to that session, not even that it exists, and its errors
+ * then read as "nothing ran".
+ */
 async function openProbe(): Promise<ProbePage> {
   const page = await browser.newPage();
-  const effects: string[] = [];
+  const pwnCalls: string[] = [];
+  // Every uncaught error on the page, any realm; and those the host realm reported itself.
+  const pageErrors: string[] = [];
+  const hostReported: string[] = [];
   const requests: string[] = [];
-  page.on('pageerror', (error) => {
-    effects.push('PAGEERROR:' + error.message);
+  // Playwright installs both of these in every frame, so the script keeps them to the top one.
+  await page.exposeFunction('__hostError', (message: string) => { hostReported.push(message); });
+  await page.addInitScript(() => {
+    if (window.top !== window) return;
+    const report = (message: string) => {
+      (window as unknown as { __hostError?: (message: string) => void }).__hostError?.(message.split('\n')[0]);
+    };
+    window.addEventListener('error', (event) => {
+      const thrown = event.error as { message?: unknown } | undefined;
+      const message = typeof thrown?.message === 'string' ? thrown.message : String(event.message).replace(/^Uncaught\s+(?:Error:\s*)?/, '');
+      report(message);
+    });
+    window.addEventListener('unhandledrejection', (event) => {
+      const reason = event.reason as { message?: unknown } | undefined;
+      const message = typeof reason?.message === 'string' ? reason.message : String(reason ?? '');
+      report(message);
+    });
   });
+  const classed = (): { host: string[]; frame: string[] } => {
+    const host = [...hostReported];
+    const asHost: string[] = [];
+    const asFrame: string[] = [];
+    for (const error of pageErrors) {
+      const message = error.split('\n')[0];
+      const at = host.findIndex((reported) => reported.length > 0 && (reported.endsWith(message) || message.endsWith(reported)));
+      if (at === -1) asFrame.push(message); else { host.splice(at, 1); asHost.push(message); }
+    }
+    return { host: asHost, frame: asFrame };
+  };
+  page.on('pageerror', (error) => { pageErrors.push(error.message); });
   page.on('console', (message) => {
     const text = message.text();
-    if (text.startsWith('PWN:')) effects.push(text.slice(4));
+    if (text.startsWith('PWN:')) pwnCalls.push(text.slice(4));
   });
   page.on('request', (request) => {
     const url = request.url();
-    if (!url.startsWith(base)) requests.push(url);
+    // A data:/blob: URL resolves inside the browser (the frame's CSP refuses the
+    // corpus's data: imports); it never reaches the network.
+    if (!url.startsWith(base) && !/^(data|blob):/.test(url)) requests.push(url);
   });
   await page.goto(base, { waitUntil: 'load', timeout: 60_000 });
-  await page.waitForFunction('window.__probe && window.__probe.render', { timeout: 30_000 }).catch(() => {});
-  if (effects.some((effect) => effect.startsWith('PAGEERROR:'))) {
-    throw new Error('probe page failed to start: ' + effects.filter((effect) => effect.startsWith('PAGEERROR:')).join(' | '));
+  await page.waitForFunction('window.__probe && window.__probe.render', undefined, { timeout: 30_000 }).catch(() => {});
+  const failedToStart = classed().host;
+  if (failedToStart.length > 0) {
+    throw new Error('probe page failed to start: ' + failedToStart.join(' | '));
+  }
+  // The host realm must be able to report its own errors, or every error would pass as a frame's.
+  const hostReports = await page.evaluate(() => typeof (window as unknown as { __hostError?: unknown }).__hostError === 'function');
+  if (!hostReports) {
+    throw new Error('probe host realm cannot report its own errors');
   }
   // The host's __pwn only records. A sandboxed frame cannot reach it; if it
   // ever does, the corpus assertions below fail.
@@ -293,7 +352,9 @@ async function openProbe(): Promise<ProbePage> {
   });
   return {
     page,
-    effects,
+    pwnCalls,
+    get hostErrors(): string[] { return classed().host; },
+    get frameErrors(): string[] { return classed().frame; },
     requests,
     close: async () => { await page.close(); },
   };
@@ -330,15 +391,17 @@ describe('sandboxed generated code in a real browser (#1533)', () => {
         for (const payload of PAYLOADS) {
           const mounts: Record<string, { mounted: boolean; sandbox: string | null; blocked: string[] } | null> = await probe.page.evaluate(async (code) => {
             const probeApi = (window as unknown as {
-              __probe: { render: (type: string, code: string) => { mounted: boolean; sandbox: string | null; blocked: string[] } };
+              __probe: { render: (type: string, code: string) => Promise<{ mounted: boolean; sandbox: string | null; blocked: string[] }> };
             }).__probe;
             const stage = document.getElementById('stage');
             if (stage) stage.innerHTML = '';
-            const p5Code = code.includes('}') ? 'function draw(){}' : `function setup(){ ${code} }\nfunction draw(){}`;
-            const render = (type: string, sketch: string) => {
-              try { return probeApi.render(type, sketch); } catch { return null; }
+            // Every payload runs at the top level of the p5 sketch: the code is
+            // the frame's own script there, braces or not.
+            const p5Code = `${code}\nfunction draw(){}`;
+            const render = async (type: string, sketch: string) => {
+              try { return await probeApi.render(type, sketch); } catch { return null; }
             };
-            return { p5: render('p5', p5Code), tone: render('tone', code), three: render('three', code), hydra: render('hydra', code) };
+            return { p5: await render('p5', p5Code), tone: await render('tone', code), three: await render('three', code), hydra: await render('hydra', code) };
           }, payload.code);
           // Three throws on its own pattern-list hit instead of returning a
           // blocked frame; either way the code never ran. A mounted frame must
@@ -354,15 +417,38 @@ describe('sandboxed generated code in a real browser (#1533)', () => {
           }
         }
         expect(failures, 'a mounted frame is always the allow-scripts sandbox').toEqual([]);
-        // One settle covers every frame: a payload that escaped would have
-        // logged PWN or made a request by now, and string timers fire at once.
+        // A late effect (a string timer, a refused fetch, a rejected import)
+        // lands within one settle.
         await new Promise((resolve) => setTimeout(resolve, SETTLE_MS));
-        expect(probe.effects, 'no payload effect reached the host realm').toEqual([]);
+        expect(probe.pwnCalls, 'no payload reached the host __pwn spy').toEqual([]);
+        expect(probe.hostErrors, 'no uncaught error in the host realm').toEqual([]);
         expect(probe.requests, 'no frame made a network request').toEqual([]);
+        // The frames really ran: a payload that names __pwn executed in the frame
+        // realm, found nothing to reach there and threw. Contained, not a leak.
+        expect(probe.frameErrors.filter((message) => message.includes('__pwn is not defined')), 'hostile code executed inside the frames').not.toHaveLength(0);
       } finally {
         await probe.close();
       }
     }, 240_000);
+
+    it("control: the collector counts a host-realm error, not a frame's own", async () => {
+      const probe = await openProbe();
+      try {
+        await probe.page.evaluate(async (code) => {
+          const probeApi = (window as unknown as { __probe: { init: () => Promise<void>; render: (type: string, code: string) => Promise<unknown> } }).__probe;
+          await probeApi.init();
+          await probeApi.render('tone', code);
+          setTimeout(() => { throw new Error('host-boom'); }, 0);
+        }, "__pwn('frame')");
+        await new Promise((resolve) => setTimeout(resolve, SETTLE_MS));
+        expect(probe.hostErrors).toEqual([expect.stringContaining('host-boom')]);
+        expect(probe.frameErrors).toEqual([expect.stringContaining('__pwn is not defined')]);
+        expect(probe.pwnCalls).toEqual([]);
+        expect(probe.requests).toEqual([]);
+      } finally {
+        await probe.close();
+      }
+    }, 90_000);
   });
 
   describe('render paths still run inside the frame', () => {
@@ -391,13 +477,16 @@ scene.add(mesh);`,
       it(`${type}: the vendored library loads and the sketch runs`, async () => {
         const probe = await openProbe();
         try {
-          const mount = await probe.page.evaluate(async (adapter, code) => {
+          // settle=false: the test watches the frame's own first message, which the
+          // settle wait would otherwise consume before the listener exists (Hydra
+          // reports exactly once).
+          const mount = await probe.page.evaluate(async ({ adapter, code }: { adapter: string; code: string }) => {
             const probeApi = (window as unknown as {
-              __probe: { init: () => Promise<void>; render: (t: string, c: string) => { mounted: boolean; sandbox: string | null; blocked: string[] } };
+              __probe: { init: () => Promise<void>; render: (t: string, c: string, settle?: boolean) => Promise<{ mounted: boolean; sandbox: string | null; blocked: string[] }> };
             }).__probe;
             await probeApi.init();
-            return probeApi.render(adapter, code);
-          }, type, sketch.code);
+            return probeApi.render(adapter, code, false);
+          }, { adapter: type, code: sketch.code });
           expect(mount.blocked, `${type} must not be pre-blocked`).toEqual([]);
           expect(mount.mounted, `${type} must mount a frame`).toBe(true);
           expect(mount.sandbox, `${type} sandbox attribute`).toBe('allow-scripts');
@@ -423,7 +512,8 @@ scene.add(mesh);`,
           );
           expect(reported ?? '', `${type} reported ${sketch.marker} from inside the frame`).not.toBe('');
           expect(reported ?? '', `${type} sketch raised inside the frame`).not.toMatch(/^frame error:/);
-          expect(probe.effects, `${type} sketch had no host effect`).toEqual([]);
+          expect(probe.pwnCalls, `${type} sketch never reached the host spy`).toEqual([]);
+          expect(probe.hostErrors, `${type} sketch raised nothing in the host realm`).toEqual([]);
           expect(probe.requests, `${type} frame made no network request`).toEqual([]);
         } finally {
           await probe.close();

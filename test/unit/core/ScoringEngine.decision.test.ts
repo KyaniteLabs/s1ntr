@@ -62,7 +62,7 @@ describe('scoreRenderedEvidenceWithDecisionModel', () => {
     };
     const evidence = { ...audible,
       screenshot: { mimeType: 'image/png', width: 800, height: 600, dataBase64: await frame([255, 0, 0]) },
-      lateScreenshot: { mimeType: 'image/png', width: 800, height: 600, dataBase64: await frame([0, 0, 255]) } } as unknown as RenderEvidence;
+      lateScreenshot: { mimeType: 'image/png', width: 800, height: 600, dataBase64: await frame([0, 128, 255]) } } as unknown as RenderEvidence;
     const fetchImpl = vi.fn(async () => new Response(JSON.stringify({ answers: {
       coherent: { noul: 0.9 }, quality: { score: 2, legend } } })));
     const result = await scoreRenderedEvidenceWithDecisionModel(evidence, 'b', d1(fetchImpl), 'p5');
@@ -75,7 +75,7 @@ describe('scoreRenderedEvidenceWithDecisionModel', () => {
     expect([info.width, info.height]).toEqual([DECISION_PANEL.width * 2, DECISION_PANEL.height]);
     const px = (x: number) => [...data.subarray((5 * info.width + x) * info.channels, (5 * info.width + x) * info.channels + 3)];
     expect(px(10)).toEqual([255, 0, 0]);
-    expect(px(DECISION_PANEL.width + 10)).toEqual([0, 0, 255]);
+    expect(px(DECISION_PANEL.width + 10)).toEqual([0, 128, 255]);
   });
 
   it('rejects undecodable frames instead of sending a broken composite', async () => {

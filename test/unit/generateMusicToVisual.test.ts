@@ -10,7 +10,7 @@ import { generateMusicToVisual } from '../../src/musicToVisual/generateMusicToVi
 
 describe('generateMusicToVisual', () => {
   it("returns both musicCode and visualCode for prompt 'ambient glitch'", async () => {
-    const result = await generateMusicToVisual('ambient glitch');
+    const result = await generateMusicToVisual('ambient glitch', { allowTemplateFallback: true });
 
     expect(typeof result.musicCode).toBe('string');
     expect(result.musicCode?.length).toBeGreaterThan(0);
@@ -37,7 +37,7 @@ describe('generateMusicToVisual', () => {
   });
 
   it('includes audioInput when music generates something', async () => {
-    const result = await generateMusicToVisual('ambient glitch');
+    const result = await generateMusicToVisual('ambient glitch', { allowTemplateFallback: true });
 
     expect(result.audioInput).toHaveProperty('bpm');
     expect(typeof (result.audioInput as { bpm?: number }).bpm).toBe('number');
@@ -49,6 +49,7 @@ describe('generateMusicToVisual', () => {
     const result = await generateMusicToVisual('ambient glitch', {
       musicPlatform: 'strudel',
       visualPlatform: 'hydra',
+      allowTemplateFallback: true,
     });
 
     expect(result.musicCode).toMatch(/^<!DOCTYPE html>/);
@@ -58,6 +59,7 @@ describe('generateMusicToVisual', () => {
   it('accepts traits (bpm, palette) and passes them to generators', async () => {
     const result = await generateMusicToVisual('ambient', {
       traits: { bpm: 90, palette: 'mono' },
+      allowTemplateFallback: true,
     });
 
     expect(result.musicCode).toMatch(/^<!DOCTYPE html>/);
@@ -68,8 +70,8 @@ describe('generateMusicToVisual', () => {
   });
 
   it('causally changes artifact-bound visual inputs when the governed music principle changes', async () => {
-    const rhythm = await generateMusicToVisual('Music with a strong rhythmic pulse.');
-    const timbre = await generateMusicToVisual('Music with a shaped spectral timbre.');
+    const rhythm = await generateMusicToVisual('Music with a strong rhythmic pulse.', { allowTemplateFallback: true });
+    const timbre = await generateMusicToVisual('Music with a shaped spectral timbre.', { allowTemplateFallback: true });
 
     expect(rhythm.audioArtifact.audioBase64).not.toBe(timbre.audioArtifact.audioBase64);
     expect(rhythm.audioInput?.artifactDigest).not.toBe(timbre.audioInput?.artifactDigest);

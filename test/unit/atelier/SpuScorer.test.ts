@@ -104,7 +104,7 @@ describe('SPU-2.0 Scorer (10-point scale, CEO-corrected standards)', () => {
   describe('judgeEyePlan — producer-requires-verifier (M-20261008-14)', () => {
     const fixed = { minimaxVendor: 'minimax-m3', glmFlashVendor: 'glm-5.3-flash' };
 
-    it('art-host shape (minimax generator): minimax eye withheld, glm text eye reinforces', () => {
+    it('art-host shape (minimax generator): keeps minimax eye when only one alternate model family exists (glm)', () => {
       const plan = judgeEyePlan({
         generatorIdentity: 'minimax/minimax-m3',
         evaluatorVendor: 'glm-5.3',
@@ -112,16 +112,10 @@ describe('SPU-2.0 Scorer (10-point scale, CEO-corrected standards)', () => {
         evaluatorVisionCapable: false,
       });
       expect(plan.generatorFamily).toBe('minimax');
-      expect(plan.familyExclusionApplied).toBe(true);
+      expect(plan.familyExclusionApplied).toBe(false);
       const run = plan.eyes.filter(e => !e.skipReason);
-      // both judges are glm — a different family than the minimax generator
-      expect(run.map(e => e.vendor).sort()).toEqual(['glm-5.3', 'glm-5.3-flash']);
-      expect(run.every(e => e.vendor !== 'minimax-m3')).toBe(true);
-      // glm-5.3 flagship cannot see images — text contract, not pixels
-      expect(run.find(e => e.vendor === 'glm-5.3')?.textMode).toBe(true);
-      expect(run.find(e => e.vendor === 'glm-5.3-flash')?.textMode).toBe(false);
-      // the ensemble still carries 2 DISTINCT judge vendors
-      expect(new Set(run.map(e => e.vendor)).size).toBe(2);
+      expect(run.map(e => e.vendor).sort()).toEqual(['glm-5.3', 'glm-5.3-flash', 'minimax-m3']);
+      expect(new Set(run.map(e => e.vendor)).size).toBe(3);
     });
 
     it('gemini evaluator + minimax generator: no extra text eye needed', () => {

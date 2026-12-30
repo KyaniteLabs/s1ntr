@@ -328,7 +328,7 @@ describe('ShaderGenerator', () => {
     expect(result.errors).toContain("GLSL: function 'hash21()' is called before declaration");
   });
 
-  it('lifts dark finalColor shaders before preview output', () => {
+  it('does not rewrite a dark finalColor before preview output', () => {
     const gen = new ExposedShaderGenerator();
     const code = [
       'precision mediump float;',
@@ -347,8 +347,8 @@ describe('ShaderGenerator', () => {
 
     const sanitized = (gen as any).sanitizeShaderCode(code);
 
-    expect(sanitized).toContain('finalColor = clamp(finalColor * 1.6 + vec3(0.08), 0.0, 1.0); // sinterPreviewExposureLift');
-    expect(sanitized.indexOf('sinterPreviewExposureLift')).toBeLessThan(sanitized.indexOf('gl_FragColor = vec4(finalColor, 1.0);'));
+    expect(sanitized).not.toContain('sinterPreviewExposureLift');
+    expect(sanitized).toContain('gl_FragColor = vec4(finalColor, 1.0);');
     expect(gen.validate(sanitized).valid).toBe(true);
   });
 
@@ -425,7 +425,7 @@ describe('ShaderGenerator', () => {
     const gen = new ShaderGenerator(llm);
     try { await gen.generate('glowing aurora'); } catch { /* prompt content is what we assert */ }
 
-    expect(loopSpy).toHaveBeenCalledTimes(2);
+    expect(loopSpy).toHaveBeenCalledTimes(1);
     const call = loopSpy.mock.calls[0][0] as { systemPrompt?: string; userPrompt?: string };
     const combined = `${call.systemPrompt || ''} ${call.userPrompt || ''}`;
     // The host declares ONLY u_time / u_resolution / u_mouse

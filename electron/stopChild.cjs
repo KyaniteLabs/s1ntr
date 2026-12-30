@@ -10,6 +10,22 @@ function hasExited(child) {
   return child.exitCode !== null || child.signalCode !== null;
 }
 
+function signalProcess(child, signal) {
+  if (typeof child.pid === 'number' && child.pid > 0) {
+    try {
+      process.kill(-child.pid, signal);
+      return;
+    } catch {
+      // Child may not be a process-group leader; fall back to direct child kill.
+    }
+  }
+  try {
+    child.kill(signal);
+  } catch {
+    // Process already exited between hasExited() and kill().
+  }
+}
+
 function stopChild(child, { graceMs = 5_000, platform = process.platform } = {}) {
   if (!child || hasExited(child)) return;
 
@@ -18,9 +34,9 @@ function stopChild(child, { graceMs = 5_000, platform = process.platform } = {})
     return;
   }
 
-  child.kill('SIGTERM');
+  signalProcess(child, 'SIGTERM');
   setTimeout(() => {
-    if (!hasExited(child)) child.kill('SIGKILL');
+    if (!hasExited(child)) signalProcess(child, 'SIGKILL');
   }, graceMs).unref();
 }
 

@@ -4,11 +4,7 @@ export type ProductionAuthorityKind =
   | 'activation' | 'source-change' | 'assimilation' | 'plugin'
   | 'scheduler' | 'product-surface' | 'projection' | 'research-control'
   | 'doctrine' | 'classification';
-
-export type ProductionAuthorityDisposition =
-  | 'authoritative' | 'proposal-only' | 'exploration-only'
-  | 'projection-only' | 'quarantined-history' | 'migration-pending';
-
+export type ProductionAuthorityDisposition = | 'authoritative' | 'proposal-only' | 'exploration-only' | 'projection-only' | 'quarantined-history' | 'migration-pending';
 export interface ProductionAuthorityPath {
   readonly locator: string;
   readonly kind: ProductionAuthorityKind;
@@ -16,7 +12,6 @@ export interface ProductionAuthorityPath {
   readonly disposition: ProductionAuthorityDisposition;
   readonly migrationOwner?: `#${number}`;
 }
-
 export const authorityRow = (
   locator: string, kind: ProductionAuthorityKind, owner: string,
   disposition: ProductionAuthorityDisposition, migrationOwner?: `#${number}`,

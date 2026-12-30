@@ -13,7 +13,7 @@ const GRANT = /runProductionCli(?:ProviderEffect|CycleEffect|Generate|Compose)|r
 // Files that reach a provider from a CLI entry. Authoritative create/reevaluate carry their own signed authority file.
 const PROVIDER_CALLING = [
   'bin/sinter', 'src/cli/LiminalProductionCompose.ts', 'src/cli/ReverseCli.ts', 'src/cli/SwarmCli.ts',
-  'src/cli/SiteCommand.ts', 'src/cli/HillClimbLive.ts', 'src/ledger/cli.ts', 'src/chat/commands/chatReflect.ts',
+  'src/cli/SiteCommand.ts', 'src/cli/HillClimbLive.ts', 'src/ledger/cli.ts', 'src/conversation/commands/chatReflect.ts',
 ];
 const OWN_AUTHORITY = ['src/cli/LiminalAuthoritativeCreate.ts'];
 

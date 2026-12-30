@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -160,7 +160,7 @@ describe('CliProvider hermes seat (fake hermes binary)', () => {
     expect(result.isOk() && result.value.content).toBe('PONG');
     expect(result.isOk() && result.value.usage).toEqual({ inputTokens: 3197, outputTokens: 4 });
     expect(readFileSync(join(dir, 'stdin'), 'utf8')).toBe('Be terse.\n\nSay PONG');
-    expect(readFileSync(join(dir, 'pwd'), 'utf8').trim()).toBe(join(dir, 'cwd'));
+    expect(realpathSync(readFileSync(join(dir, 'pwd'), 'utf8').trim())).toBe(realpathSync(join(dir, 'cwd')));
     expect(readFileSync(join(dir, 'argv'), 'utf8')).toContain('-m claude-sonnet-5-5 --provider anthropic --reasoning medium');
   });
 

@@ -1,15 +1,6 @@
-/**
- * CommandDispatcher — extracted from TuiBridgeService (F20 split)
- *
- * All slash-command parsing and handling lives here. The dispatch function
- * receives a CommandContext that provides access to managers, state, and
- * streaming callbacks. Returns null when no command matches, signaling the
- * caller to fall through to intent classification.
- */
-
 import type { LLMClient } from '../llm/LLMClient.js';
 import type { TuiBridgeEvent, TuiInputRequest, TuiPendingAction } from './types.js';
-import { ConversationManager } from '../chat/ConversationManager.js';
+import { ConversationManager } from '../conversation/ConversationManager.js';
 import { PRODUCT_MODES } from '../agent/ProductMode.js';
 import type { ProductMode, ModeConfig } from '../agent/ProductMode.js';
 import type { SkillRunner } from '../agent/SkillRunner.js';
@@ -38,13 +29,9 @@ import { formatArtistReviewState } from '../cli/ArtistReviewCli.js';
 import { formatTransferPromotionDecision } from '../cli/TransferPromotionCli.js';
 import type { ArtistReviewActionResult, ArtistReviewState } from '../creative-run/ArtistReviewExperience.js';
 import type { TransferPromotionDecision } from '../creative-run/TransferPromotionGate.js';
-
-// ── Context interface ──
-
 export interface CommandContext {
   emit(sessionId: string, event: TuiBridgeEvent): void;
   emitCommandResponse(sessionId: string, content: string): void;
-
   skillRunner: SkillRunner;
   skillCatalog: SkillCatalog;
   reviewManager: ReviewManager;
@@ -56,93 +43,47 @@ export interface CommandContext {
   workspaceManager: WorkspaceManager;
   autonomyController: AutonomyController;
   modeRegistry: ModeRegistry;
-
   conversations: Map<string, ConversationManager>;
   sessionGraphs: Map<string, SessionGraph>;
   sessions: TuiSessionStore;
   cortexLoop: SinterCortex | null;
   cortexBus: CortexPerceptionBus;
-
   setProductMode(sessionId: string, mode: ProductMode): ModeConfig;
   ensureSessionsHydrated(): void;
   recordReviewPreference(
-    sessionId: string,
-    action: 'pin' | 'reject',
-    artifactId: string,
-    auth?: { nonce: string; eventId: string; source: 'studio-ui' | 'cli'; occurredAt: string },
+    sessionId: string, action: 'pin' | 'reject', artifactId: string, auth?: { nonce: string; eventId: string; source: 'studio-ui' | 'cli'; occurredAt: string },
   ): Promise<{ saved: boolean; causal: boolean; reactionDigest?: string; reason?: string }>;
   getGoalStore(): GoalStore | null;
   getArtistReviewState(sessionId: string): ArtistReviewState;
   executeArtistReviewAction(sessionId: string, token: string): ArtistReviewActionResult;
   getTransferPromotionDecision(sessionId: string): TransferPromotionDecision;
-
   streamGovernedProductCreate: (
-    sessionId: string,
-    userText: string,
-    conversation: ConversationManager,
-    options?: Pick<TuiInputRequest, 'creativePreferences' | 'guidanceAnswers'>,
+    sessionId: string, userText: string, conversation: ConversationManager, options?: Pick<TuiInputRequest, 'creativePreferences' | 'guidanceAnswers'>,
   ) => Promise<void>;
-  streamEngineeringTask: (
-    sessionId: string,
-    userText: string,
-    conversation: ConversationManager,
-    llm: LLMClient,
-  ) => Promise<void>;
-  streamChatResponse: (
-    sessionId: string,
-    userText: string,
-    conversation: ConversationManager,
-    llm: LLMClient,
-    systemPrompt?: string,
-  ) => Promise<void>;
-
+  streamEngineeringTask: (sessionId: string, userText: string, conversation: ConversationManager, llm: LLMClient,) => Promise<void>;
+  streamChatResponse: (sessionId: string, userText: string, conversation: ConversationManager, llm: LLMClient, systemPrompt?: string,) => Promise<void>;
   cortexConfig: CortexConfig;
 }
-
 function logBridge(event: string, fields: Record<string, unknown>): void {
   Logger.info('CommandDispatcher', `${event} ${JSON.stringify(fields)}`);
 }
-
-// ── Dispatch ──
-
 export async function dispatchCommand(
-  ctx: CommandContext,
-  sessionId: string,
-  input: string,
-  llm?: LLMClient,
+  ctx: CommandContext, sessionId: string, input: string, llm?: LLMClient,
 ): Promise<{ reviewRequired: boolean } | null> {
   const text = input.trim();
-
-  // /modes
   if (text === '/modes') {
-    const modes = Object.entries(PRODUCT_MODES).map(([mode, info]) => ({
-      mode,
-      label: info.label,
-      description: info.description,
-    }));
+    const modes = Object.entries(PRODUCT_MODES).map(([mode, info]) => ({ mode, label: info.label, description: info.description, }));
     ctx.emit(sessionId, { type: 'mode.list', sessionId, modes });
     const content = modes.map(m => `  ${m.mode.padEnd(8)} ${m.label} — ${m.description}`).join('\n');
     ctx.emitCommandResponse(sessionId, `Available modes:\n${content}`);
     return { reviewRequired: false };
   }
-
-  // /mode <name>
-  if (input.startsWith('/mode')) {
-    return handleMode(ctx, sessionId, input);
-  }
-
-  // /skills
+  if (input.startsWith('/mode')) { return handleMode(ctx, sessionId, input); }
   if (text === '/skills') {
     const modeConfig = ctx.modeRegistry.getMode(sessionId);
     const entries = await ctx.skillCatalog.list({ mode: modeConfig?.mode });
-    ctx.emit(sessionId, {
-      type: 'skill.list',
-      sessionId,
-      skills: entries.map(e => ({ name: e.name, description: e.description, mode: e.mode })),
-    });
-    if (entries.length === 0) {
-      ctx.emitCommandResponse(sessionId, 'No skills available. Add .skills/<name>/SKILL.md files.');
-    } else {
+    ctx.emit(sessionId, { type: 'skill.list', sessionId, skills: entries.map(e => ({ name: e.name, description: e.description, mode: e.mode })), });
+    if (entries.length === 0) { ctx.emitCommandResponse(sessionId, 'No skills available. Add .skills/<name>/SKILL.md files.'); } else {
       const lines = entries.map(e => {
         const modeTag = e.mode ? ` [${e.mode}]` : '';
         return `  ${e.name.padEnd(20)} ${e.description}${modeTag}`;
@@ -151,12 +92,7 @@ export async function dispatchCommand(
     }
     return { reviewRequired: false };
   }
-
-  // /skill <name>
-  if (input.startsWith('/skill ')) {
-    return handleSkill(ctx, sessionId, input, llm);
-  }
-
+  if (input.startsWith('/skill ')) { return handleSkill(ctx, sessionId, input, llm); }
   if (text === '/artist-review' || text.startsWith('/artist-review ')) {
     const token = text.slice('/artist-review'.length).trim();
     ctx.emitCommandResponse(sessionId, token
@@ -164,13 +100,10 @@ export async function dispatchCommand(
       : formatArtistReviewState(ctx.getArtistReviewState(sessionId)));
     return { reviewRequired: false };
   }
-
   if (text === '/transfer-promotion open') {
-    ctx.emitCommandResponse(sessionId,
-      'Opening transfer promotion requires authenticated UI/API issuance; chat cannot supply or paste authority tokens.');
+    ctx.emitCommandResponse(sessionId, 'Opening transfer promotion requires authenticated UI/API issuance; chat cannot supply or paste authority tokens.');
     return { reviewRequired: false };
   }
-
   if (text === '/transfer-promotion') {
     try {
       const decision = ctx.getTransferPromotionDecision(sessionId);
@@ -181,101 +114,48 @@ export async function dispatchCommand(
     }
     return { reviewRequired: false };
   }
-
-  // Review commands
-  if (input.startsWith('/accept') || input.startsWith('/reject') ||
-      input.startsWith('/pin') || input.startsWith('/diff') ||
-      input.startsWith('/taste') ||
-      text === '/candidates') {
-    return handleReview(ctx, sessionId, input);
-  }
-
-  // /setup
-  if (text === '/setup') {
-    return handleSetup(ctx, sessionId);
-  }
-
-  // /diagnostics
-  if (text === '/diagnostics') {
-    return handleDiagnostics(ctx, sessionId);
-  }
-
-  // /sessions
-  if (text === '/sessions') {
-    return handleSessions(ctx, sessionId);
-  }
-
-  // /report [json|markdown]
-  if (text === '/report' || text === '/report markdown' || text === '/report json') {
-    return handleReport(ctx, sessionId, text);
-  }
-
-  // /workspace
-  if (input.startsWith('/workspace')) {
-    return handleWorkspace(ctx, sessionId, text);
-  }
-
-  // /autonomy
-  if (input.startsWith('/autonomy')) {
-    return handleAutonomy(ctx, sessionId, text);
-  }
-
-  // /goal
-  if (input.startsWith('/goal')) {
-    return handleGoal(ctx, sessionId, text);
-  }
-
-  // /cortex
-  if (text === '/cortex' || text.startsWith('/cortex ')) {
-    return handleCortex(ctx, sessionId, text);
-  }
-
+  if (input.startsWith('/accept') || input.startsWith('/reject') || input.startsWith('/pin') || input.startsWith('/diff') || input.startsWith('/taste') ||
+      text === '/candidates') { return handleReview(ctx, sessionId, input); }
+  if (text === '/setup') { return handleSetup(ctx, sessionId); }
+  if (text === '/diagnostics') { return handleDiagnostics(ctx, sessionId); }
+  if (text === '/sessions') { return handleSessions(ctx, sessionId); }
+  if (text === '/report' || text === '/report markdown' || text === '/report json') { return handleReport(ctx, sessionId, text); }
+  if (input.startsWith('/workspace')) { return handleWorkspace(ctx, sessionId, text); }
+  if (input.startsWith('/autonomy')) { return handleAutonomy(ctx, sessionId, text); }
+  if (input.startsWith('/goal')) { return handleGoal(ctx, sessionId, text); }
+  if (text === '/cortex' || text.startsWith('/cortex ')) { return handleCortex(ctx, sessionId, text); }
   return null;
 }
-
-// ── Handlers ──
-
 function handleMode(ctx: CommandContext, sessionId: string, input: string): { reviewRequired: boolean } {
   const parts = input.trim().split(/\s+/);
   const modeName = parts[1]?.toLowerCase();
-
   if (!modeName || !Object.hasOwn(PRODUCT_MODES, modeName)) {
     const available = Object.keys(PRODUCT_MODES).join(', ');
     ctx.emitCommandResponse(sessionId, `Unknown mode. Available: ${available}`);
     return { reviewRequired: false };
   }
-
   const config = ctx.setProductMode(sessionId, modeName as ProductMode);
   const modeInfo = PRODUCT_MODES[config.mode];
   ctx.emitCommandResponse(sessionId, `Mode switched to ${modeInfo.label} — ${modeInfo.description}`);
   return { reviewRequired: false };
 }
-
 async function handleSkill(
-  ctx: CommandContext,
-  sessionId: string,
-  input: string,
-  llm?: LLMClient,
+  ctx: CommandContext, sessionId: string, input: string, llm?: LLMClient,
 ): Promise<{ reviewRequired: boolean }> {
   const parts = input.trim().split(/\s+/);
   const skillName = parts[1];
-
   if (!skillName) {
     ctx.emitCommandResponse(sessionId, 'Usage: /skill <name> [input text]');
     return { reviewRequired: false };
   }
-
   const userInput = parts.slice(2).join(' ');
   const result = await ctx.skillRunner.resolve(skillName, { input: userInput });
-
   if (!result) {
     ctx.emitCommandResponse(sessionId, `Unknown skill: ${skillName}. Use /skills to list available skills.`);
     return { reviewRequired: false };
   }
-
   logBridge('skill.started', { sessionId, skillName, target: result.target, durationMs: result.durationMs });
   ctx.emit(sessionId, { type: 'skill.started', sessionId, skillName });
-
   let conversation = ctx.conversations.get(sessionId);
   if (!conversation) {
     conversation = new ConversationManager();
@@ -283,27 +163,14 @@ async function handleSkill(
     ctx.conversations.set(sessionId, conversation);
   }
   conversation.appendMessage('user', input);
-
   if (!llm) {
     ctx.emitCommandResponse(sessionId, result.prompt);
     ctx.emit(sessionId, { type: 'skill.completed', sessionId, skillName, durationMs: result.durationMs });
     return { reviewRequired: false };
   }
-
   const routeStart = Date.now();
-  const handleError = (err: unknown) => {
-    ctx.emit(sessionId, { type: 'error', sessionId, message: err instanceof Error ? err.message : String(err) });
-  };
-
-  const emitCompletion = () => {
-    ctx.emit(sessionId, {
-      type: 'skill.completed',
-      sessionId,
-      skillName,
-      durationMs: Date.now() - routeStart,
-    });
-  };
-
+  const handleError = (err: unknown) => { ctx.emit(sessionId, { type: 'error', sessionId, message: err instanceof Error ? err.message : String(err) }); };
+  const emitCompletion = () => { ctx.emit(sessionId, { type: 'skill.completed', sessionId, skillName, durationMs: Date.now() - routeStart, }); };
   if (result.target !== 'chat') {
     const skillActionKind = result.target === 'creative' ? 'creative' as const : 'engineering' as const;
     if (ctx.autonomyController.requiresReview(skillActionKind, sessionId)) {
@@ -327,37 +194,25 @@ async function handleSkill(
       return { reviewRequired: true };
     }
   }
-
   switch (result.target) {
     case 'creative':
-      ctx.streamGovernedProductCreate(sessionId, result.prompt, conversation)
-        .then(() => emitCompletion())
-        .catch(handleError);
+      ctx.streamGovernedProductCreate(sessionId, result.prompt, conversation) .then(() => emitCompletion()) .catch(handleError);
       break;
     case 'engineering':
-      ctx.streamEngineeringTask(sessionId, result.prompt, conversation, llm)
-        .then(() => emitCompletion())
-        .catch(handleError);
+      ctx.streamEngineeringTask(sessionId, result.prompt, conversation, llm) .then(() => emitCompletion()) .catch(handleError);
       break;
     default:
-      ctx.streamChatResponse(sessionId, result.prompt, conversation, llm, STUDIO_SYSTEM_PROMPT)
-        .then(() => emitCompletion())
-        .catch(handleError);
+      ctx.streamChatResponse(sessionId, result.prompt, conversation, llm, STUDIO_SYSTEM_PROMPT) .then(() => emitCompletion()) .catch(handleError);
       break;
   }
-
   return { reviewRequired: false };
 }
-
 async function handleReview(ctx: CommandContext, sessionId: string, input: string): Promise<{ reviewRequired: boolean }> {
   const parts = input.trim().split(/\s+/);
   const cmd = parts[0];
-
   if (cmd === '/candidates') {
     const candidates = ctx.reviewManager.list({ sessionId });
-    if (candidates.length === 0) {
-      ctx.emitCommandResponse(sessionId, 'No review candidates for this session.');
-    } else {
+    if (candidates.length === 0) { ctx.emitCommandResponse(sessionId, 'No review candidates for this session.'); } else {
       const lines = candidates.map(c => {
         const statusTag = c.status === 'accepted' ? ' ✓' : c.status === 'rejected' ? ' ✗' : ' …';
         return `  ${c.id.slice(0, 20).padEnd(22)} ${c.score.toFixed(2)}  ${c.label}${statusTag}`;
@@ -366,7 +221,6 @@ async function handleReview(ctx: CommandContext, sessionId: string, input: strin
     }
     return { reviewRequired: false };
   }
-
   if (cmd === '/accept') {
     const candidateId = parts[1];
     if (!candidateId) {
@@ -389,7 +243,6 @@ async function handleReview(ctx: CommandContext, sessionId: string, input: strin
     }
     return { reviewRequired: false };
   }
-
   if (cmd === '/reject') {
     const candidateId = parts[1];
     if (!candidateId) {
@@ -413,7 +266,6 @@ async function handleReview(ctx: CommandContext, sessionId: string, input: strin
     }
     return { reviewRequired: false };
   }
-
   if (cmd === '/pin') {
     const candidateId = parts[1];
     if (!candidateId) {
@@ -430,7 +282,6 @@ async function handleReview(ctx: CommandContext, sessionId: string, input: strin
     }
     return { reviewRequired: false };
   }
-
   if (cmd === '/taste') {
     const action = parts[1];
     const artifactId = parts[2];
@@ -444,21 +295,11 @@ async function handleReview(ctx: CommandContext, sessionId: string, input: strin
     }
     const nonce = parts[3];
     const eventId = parts[4];
-    const source: 'cli' | 'studio-ui' | undefined = parts[5] === 'cli'
-      ? 'cli'
-      : parts[5] === 'studio-ui' ? 'studio-ui' : undefined;
+    const source: 'cli' | 'studio-ui' | undefined = parts[5] === 'cli' ? 'cli' : parts[5] === 'studio-ui' ? 'studio-ui' : undefined;
     const occurredAt = parts[6];
-    const auth = nonce && eventId && source && occurredAt
-      ? { nonce, eventId, source, occurredAt }
-      : undefined;
+    const auth = nonce && eventId && source && occurredAt ? { nonce, eventId, source, occurredAt } : undefined;
     const result = await ctx.recordReviewPreference(sessionId, action, artifactId, auth);
-    ctx.emit(sessionId, {
-      type: 'review.preference_recorded',
-      sessionId,
-      action,
-      artifactId,
-      ...result,
-    });
+    ctx.emit(sessionId, { type: 'review.preference_recorded', sessionId, action, artifactId, ...result, });
     const label = action === 'pin' ? 'Pinned' : 'Rejected';
     ctx.emitCommandResponse(
       sessionId,
@@ -466,7 +307,6 @@ async function handleReview(ctx: CommandContext, sessionId: string, input: strin
     );
     return { reviewRequired: false };
   }
-
   if (cmd === '/diff') {
     const idA = parts[1];
     const idB = parts[2];
@@ -486,87 +326,41 @@ async function handleReview(ctx: CommandContext, sessionId: string, input: strin
     ctx.emitCommandResponse(sessionId, `Diff (${idA} vs ${idB}):\n${rendered}`);
     return { reviewRequired: false };
   }
-
   return { reviewRequired: false };
 }
-
 async function handleSetup(ctx: CommandContext, sessionId: string): Promise<{ reviewRequired: boolean }> {
   ctx.emit(sessionId, { type: 'activity.updated', sessionId, message: 'Running setup wizard...' });
-
   const onStep = (step: { id: string; title: string; status: string; value?: string }) => {
-    ctx.emit(sessionId, {
-      type: 'onboarding.step',
-      sessionId,
-      stepId: step.id,
-      title: step.title,
-      stepStatus: step.status,
-      value: step.value,
-    });
+    ctx.emit(sessionId, { type: 'onboarding.step', sessionId, stepId: step.id, title: step.title, stepStatus: step.status, value: step.value, });
   };
-
   const wizard = ctx.onboardingWizard;
   const result = await wizard.run();
-
-  for (const step of result.steps) {
-    onStep(step);
-  }
-
-  ctx.emit(sessionId, {
-    type: 'onboarding.complete',
-    sessionId,
-    configWritten: result.configWritten,
-    configPath: result.configPath,
-  });
-
+  for (const step of result.steps) { onStep(step); }
+  ctx.emit(sessionId, { type: 'onboarding.complete', sessionId, configWritten: result.configWritten, configPath: result.configPath, });
   if (result.configWritten) {
     ctx.emitCommandResponse(sessionId, `Setup complete. Config written to ${result.configPath}`);
   } else {
     const failed = result.steps.filter(s => s.status === 'failed').map(s => s.title);
     ctx.emitCommandResponse(sessionId, `Setup incomplete. Issues: ${failed.join(', ')}`);
   }
-
   return { reviewRequired: false };
 }
-
 async function handleDiagnostics(ctx: CommandContext, sessionId: string): Promise<{ reviewRequired: boolean }> {
   ctx.emit(sessionId, { type: 'activity.updated', sessionId, message: 'Running diagnostics...' });
-
   const validator = ctx.envValidator;
   const report = await validator.validate();
-
-  ctx.emit(sessionId, {
-    type: 'diagnostics.result',
-    sessionId,
-    checks: report.checks.map(c => ({ name: c.name, status: c.status, message: c.message })),
-    allPassed: report.allPassed,
-  });
-
+  ctx.emit(sessionId, { type: 'diagnostics.result', sessionId, checks: report.checks.map(c => ({ name: c.name, status: c.status, message: c.message })), allPassed: report.allPassed, });
   const statusIcons: Record<string, string> = { pass: '✓', fail: '✗', warn: '⚠' };
   const lines = report.checks.map(c => `  ${statusIcons[c.status] || '?'} ${c.name}: ${c.message}`);
   const summary = report.allPassed ? 'All checks passed.' : 'Some checks failed or need attention.';
   ctx.emitCommandResponse(sessionId, `Diagnostics:\n${lines.join('\n')}\n\n${summary}`);
-
   return { reviewRequired: false };
 }
-
 function handleSessions(ctx: CommandContext, sessionId: string): { reviewRequired: boolean } {
   ctx.ensureSessionsHydrated();
   const sessions = ctx.sessionResumer.listSessions();
-
-  ctx.emit(sessionId, {
-    type: 'session.list',
-    sessionId,
-    sessions: sessions.map(s => ({
-      sessionId: s.sessionId,
-      turnCount: s.turnCount,
-      lastIntent: s.lastIntent,
-      updatedAt: s.updatedAt,
-    })),
-  });
-
-  if (sessions.length === 0) {
-    ctx.emitCommandResponse(sessionId, 'No sessions recorded yet.');
-  } else {
+  ctx.emit(sessionId, { type: 'session.list', sessionId, sessions: sessions.map(s => ({ sessionId: s.sessionId, turnCount: s.turnCount, lastIntent: s.lastIntent, updatedAt: s.updatedAt, })), });
+  if (sessions.length === 0) { ctx.emitCommandResponse(sessionId, 'No sessions recorded yet.'); } else {
     const lines = sessions.map(s => {
       const turns = `${s.turnCount} turns`;
       const intent = s.lastIntent ? ` — ${s.lastIntent.slice(0, 40)}` : '';
@@ -574,38 +368,24 @@ function handleSessions(ctx: CommandContext, sessionId: string): { reviewRequire
     });
     ctx.emitCommandResponse(sessionId, `Sessions:\n${lines.join('\n')}`);
   }
-
   return { reviewRequired: false };
 }
-
 function handleReport(ctx: CommandContext, sessionId: string, input: string): { reviewRequired: boolean } {
   const graph = ctx.sessionGraphs.get(sessionId);
   if (!graph) {
     ctx.emitCommandResponse(sessionId, 'No session data available for this session.');
     return { reviewRequired: false };
   }
-
   const format = input.endsWith('json') ? 'json' as const : 'markdown' as const;
   const report = ctx.reportGenerator.generate(graph, format);
   const manifest = report.manifest;
-
-  ctx.emit(sessionId, {
-    type: 'report.generated',
-    sessionId,
-    format: report.format,
-    content: report.content,
-    turns: manifest.turnCount,
-    durationMs: report.totalDurationMs,
-  });
-
+  ctx.emit(sessionId, { type: 'report.generated', sessionId, format: report.format, content: report.content, turns: manifest.turnCount, durationMs: report.totalDurationMs, });
   ctx.emitCommandResponse(sessionId, report.content);
   return { reviewRequired: false };
 }
-
 function handleWorkspace(ctx: CommandContext, sessionId: string, input: string): { reviewRequired: boolean } {
   const parts = input.split(/\s+/);
   const subcmd = parts[1]?.toLowerCase();
-
   if (subcmd === 'create') {
     const name = parts[2];
     if (!name) {
@@ -623,7 +403,6 @@ function handleWorkspace(ctx: CommandContext, sessionId: string, input: string):
     ctx.emitCommandResponse(sessionId, `Workspace "${name}" created and activated.`);
     return { reviewRequired: false };
   }
-
   if (subcmd === 'switch') {
     const name = parts[2];
     if (!name) {
@@ -639,12 +418,9 @@ function handleWorkspace(ctx: CommandContext, sessionId: string, input: string):
     ctx.emitCommandResponse(sessionId, `Switched to workspace "${name}".`);
     return { reviewRequired: false };
   }
-
   const names = ctx.workspaceManager.list();
   ctx.emit(sessionId, { type: 'workspace.list', sessionId, workspaces: names });
-  if (names.length === 0) {
-    ctx.emitCommandResponse(sessionId, 'No workspaces. Use /workspace create <name>.');
-  } else {
+  if (names.length === 0) { ctx.emitCommandResponse(sessionId, 'No workspaces. Use /workspace create <name>.'); } else {
     const active = ctx.workspaceManager.activeName;
     const lines = names.map(n => {
       const marker = n === active ? ' *' : '';
@@ -654,11 +430,9 @@ function handleWorkspace(ctx: CommandContext, sessionId: string, input: string):
   }
   return { reviewRequired: false };
 }
-
 function handleAutonomy(ctx: CommandContext, sessionId: string, input: string): { reviewRequired: boolean } {
   const parts = input.split(/\s+/);
   const level = parts[1]?.toLowerCase();
-
   if (!level) {
     const current = ctx.autonomyController.getConfig(sessionId);
     const all = ctx.autonomyController.listLevels();
@@ -669,29 +443,19 @@ function handleAutonomy(ctx: CommandContext, sessionId: string, input: string): 
     ctx.emitCommandResponse(sessionId, `Autonomy levels:\n${lines.join('\n')}`);
     return { reviewRequired: false };
   }
-
   const config = ctx.autonomyController.setLevel(level, sessionId);
   if (!config) {
     const available = ctx.autonomyController.listLevels().map(l => l.level).join(', ');
     ctx.emitCommandResponse(sessionId, `Unknown autonomy level. Available: ${available}`);
     return { reviewRequired: false };
   }
-
-  ctx.emit(sessionId, {
-    type: 'autonomy.changed',
-    sessionId,
-    level: config.level,
-    label: config.label,
-    description: config.description,
-  });
+  ctx.emit(sessionId, { type: 'autonomy.changed', sessionId, level: config.level, label: config.label, description: config.description, });
   ctx.emitCommandResponse(sessionId, `Autonomy set to ${config.label} — ${config.description}`);
   return { reviewRequired: false };
 }
-
 function handleGoal(ctx: CommandContext, sessionId: string, input: string): { reviewRequired: boolean } {
   const parts = input.split(/\s+/);
   const subcmd = parts[1]?.toLowerCase();
-
   if (subcmd === 'add') {
     const text = parts.slice(2).join(' ').trim();
     if (!text) {
@@ -703,46 +467,37 @@ function handleGoal(ctx: CommandContext, sessionId: string, input: string): { re
       ctx.emitCommandResponse(sessionId, 'Goal store unavailable. Run from a project directory.');
       return { reviewRequired: false };
     }
-
     let priority: import('../cortex/types.js').GoalPriority = 'normal';
     let category: import('../cortex/types.js').GoalCategory = 'maintenance';
     let goalText = text;
-
     const priorityMatch = goalText.match(/\[priority:(critical|high|normal|low)\]\s*/i);
     if (priorityMatch) {
       priority = priorityMatch[1].toLowerCase() as import('../cortex/types.js').GoalPriority;
       goalText = goalText.replace(priorityMatch[0], '').trim();
     }
-
     const categoryMatch = goalText.match(/\[category:(coverage|performance|reliability|feature|maintenance)\]\s*/i);
     if (categoryMatch) {
       category = categoryMatch[1].toLowerCase() as import('../cortex/types.js').GoalCategory;
       goalText = goalText.replace(categoryMatch[0], '').trim();
     }
-
     if (!goalText) {
       ctx.emitCommandResponse(sessionId, 'Goal text is required. Usage: /goal add [priority:X] [category:Y] <text>');
       return { reviewRequired: false };
     }
-
     const goal = store.addGoal({ text: goalText, priority, category });
     ctx.emit(sessionId, { type: 'cortex.goal_added', sessionId, goal });
     ctx.emitCommandResponse(sessionId, `Goal added: "${goal.text}" [${goal.priority}/${goal.category}]`);
     return { reviewRequired: false };
   }
-
   if (subcmd === 'list') {
     const store = ctx.getGoalStore();
     if (!store) {
       ctx.emitCommandResponse(sessionId, 'Goal store unavailable. Run from a project directory.');
       return { reviewRequired: false };
     }
-
     const goals = store.getActiveGoals();
     ctx.emit(sessionId, { type: 'cortex.goal_list', sessionId, goals });
-    if (goals.length === 0) {
-      ctx.emitCommandResponse(sessionId, 'No active goals. Use /goal add <text>.');
-    } else {
+    if (goals.length === 0) { ctx.emitCommandResponse(sessionId, 'No active goals. Use /goal add <text>.'); } else {
       const lines = goals.map(g => {
         const marker = g.priority === 'critical' ? '!!' : g.priority === 'high' ? ' !' : '  ';
         return ` ${marker} ${g.id} ${g.text}`;
@@ -751,7 +506,6 @@ function handleGoal(ctx: CommandContext, sessionId: string, input: string): { re
     }
     return { reviewRequired: false };
   }
-
   if (subcmd === 'remove') {
     const goalId = parts[2];
     if (!goalId) {
@@ -763,7 +517,6 @@ function handleGoal(ctx: CommandContext, sessionId: string, input: string): { re
       ctx.emitCommandResponse(sessionId, 'Goal store unavailable.');
       return { reviewRequired: false };
     }
-
     let removed: boolean;
     try {
       removed = store.removeGoal(goalId);
@@ -780,7 +533,6 @@ function handleGoal(ctx: CommandContext, sessionId: string, input: string): { re
     }
     return { reviewRequired: false };
   }
-
   if (subcmd === 'done') {
     const goalId = parts[2];
     if (!goalId) {
@@ -792,7 +544,6 @@ function handleGoal(ctx: CommandContext, sessionId: string, input: string): { re
       ctx.emitCommandResponse(sessionId, 'Goal store unavailable.');
       return { reviewRequired: false };
     }
-
     let completed: ReturnType<typeof store.completeGoal>;
     try {
       completed = store.completeGoal(goalId);
@@ -809,37 +560,26 @@ function handleGoal(ctx: CommandContext, sessionId: string, input: string): { re
     }
     return { reviewRequired: false };
   }
-
   ctx.emitCommandResponse(sessionId, 'Usage: /goal add <text> | list | remove <id> | done <id>\nOptions: [priority:high] [category:coverage] before text');
   return { reviewRequired: false };
 }
-
 function handleCortex(ctx: CommandContext, sessionId: string, input: string): { reviewRequired: boolean } {
   const parts = input.split(/\s+/);
   const subcmd = parts[1]?.toLowerCase();
-
   if (subcmd === 'start') {
     if (ctx.cortexLoop && !ctx.cortexLoop.isRunning()) {
       ctx.cortexLoop.start();
       ctx.emitCommandResponse(sessionId, 'Cortex loop started.');
-    } else if (ctx.cortexLoop?.isRunning()) {
-      ctx.emitCommandResponse(sessionId, 'Cortex loop is already running.');
-    } else {
-      ctx.emitCommandResponse(sessionId, 'Cortex loop not available.');
-    }
+    } else if (ctx.cortexLoop?.isRunning()) { ctx.emitCommandResponse(sessionId, 'Cortex loop is already running.'); } else { ctx.emitCommandResponse(sessionId, 'Cortex loop not available.'); }
     return { reviewRequired: false };
   }
-
   if (subcmd === 'stop') {
     if (ctx.cortexLoop?.isRunning()) {
       ctx.cortexLoop.stop();
       ctx.emitCommandResponse(sessionId, 'Cortex loop stopped.');
-    } else {
-      ctx.emitCommandResponse(sessionId, 'Cortex loop is not running.');
-    }
+    } else { ctx.emitCommandResponse(sessionId, 'Cortex loop is not running.'); }
     return { reviewRequired: false };
   }
-
   const snapshot = ctx.cortexBus.getSnapshot();
   const goals = ctx.getGoalStore()?.getActiveGoals() ?? [];
   const budget = ctx.cortexLoop?.getBudgetUsage() ?? { actionsTaken: 0, actionsLimit: 0, tokenEstimate: 0, tokenLimit: 0 };
@@ -854,12 +594,7 @@ function handleCortex(ctx: CommandContext, sessionId: string, input: string): { 
     tickNumber: cortexState.tickNumber ?? 0,
     autonomyLevel: ctx.cortexConfig.autonomyLevel,
   });
-
-  ctx.emit(sessionId, {
-    type: 'cortex.dashboard',
-    sessionId,
-    content: dashboard,
-  });
+  ctx.emit(sessionId, { type: 'cortex.dashboard', sessionId, content: dashboard, });
   ctx.emitCommandResponse(sessionId, dashboard);
   return { reviewRequired: false };
 }

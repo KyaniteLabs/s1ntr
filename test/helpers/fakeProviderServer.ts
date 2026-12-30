@@ -10,6 +10,7 @@
  * Requests that carry images are the vision judge; everything else is the generator.
  */
 import { assertProofCannotTouchRealState } from '../../src/config/ProofIsolationGuard.js';
+import { existsSync } from 'node:fs';
 import http from 'node:http';
 import { spawn } from 'node:child_process';
 import path from 'node:path';
@@ -30,6 +31,11 @@ export interface FakeProviderOptions {
   readonly audit?: (call: FakeCall) => Record<string, unknown>;
   /** Two-stage judge visual-bugs (B1) reply; image call recognised by its system prompt. Default: pass. */
   readonly bugs?: (call: FakeCall) => Record<string, unknown>;
+  /**
+   * Script a non-GET request at the HTTP level (a 500, a reply that never comes, a socket cut mid-body).
+   * Return true once the request is yours; false falls through to the scripted reply.
+   */
+  readonly respond?: (call: FakeCall, res: http.ServerResponse, body: string) => boolean;
 }
 export interface FakeProvider {
   readonly baseUrl: string;
@@ -38,23 +44,25 @@ export interface FakeProvider {
   readonly generated: FakeCall[];
   /** Raw request bodies in arrival order (to assert the model name and reasoning fields actually sent). */
   readonly bodies: string[];
+  /** Authorization header of each non-GET request, so a test can see that the key stays there. */
+  readonly authorizations: string[];
   close(): Promise<void>;
 }
 
-export const LIVELY_HTML = `<!DOCTYPE html><html><head><meta charset="utf-8"><title>Orbit</title><meta name="viewport" content="width=device-width,initial-scale=1"><style>html,body{margin:0;height:100%;background:#0b0b1a;overflow:hidden}canvas{display:block}</style></head><body><canvas id="c"></canvas><script>const c=document.getElementById('c');const x=c.getContext('2d');function fit(){c.width=innerWidth;c.height=innerHeight}fit();addEventListener('resize',fit);let t=0;(function f(){t+=0.04;x.fillStyle='rgba(11,11,26,0.18)';x.fillRect(0,0,c.width,c.height);for(let i=0;i<40;i++){const a=t*(0.3+i*0.02)+i;const r=60+i*7+Math.sin(t+i)*30;x.fillStyle='hsl('+(i*9+t*40)%360+',90%,'+(35+25*Math.sin(t+i))+'%)';x.beginPath();x.arc(c.width/2+Math.cos(a)*r,c.height/2+Math.sin(a)*r,4+3*Math.sin(t*2+i),0,7);x.fill()}requestAnimationFrame(f)})();</script></body></html>`;
+export const LIVELY_HTML = `<!DOCTYPE html><html><head><meta charset="utf-8"><title>Orbit</title><meta name="viewport" content="width=device-width,initial-scale=1"><style>html,body{margin:0;height:100%;background:#1e2a4a;overflow:hidden}canvas{display:block}</style></head><body><canvas id="c"></canvas><script>const c=document.getElementById('c');const x=c.getContext('2d');function fit(){c.width=innerWidth;c.height=innerHeight}fit();addEventListener('resize',fit);let t=0;(function f(){t+=0.04;x.fillStyle='rgba(30,42,74,0.22)';x.fillRect(0,0,c.width,c.height);for(let i=0;i<40;i++){const a=t*(0.3+i*0.02)+i;const r=60+i*7+Math.sin(t+i)*30;x.fillStyle='hsl('+(i*9+t*40)%360+',90%,'+(58+24*Math.sin(t+i))+'%)';x.beginPath();x.arc(c.width/2+Math.cos(a)*r,c.height/2+Math.sin(a)*r,14+6*Math.sin(t*2+i),0,7);x.fill()}requestAnimationFrame(f)})();</script></body></html>`;
 
 const DIMENSIONS = ['cohesion', 'structuralDepth', 'spatialEmbodiment', 'materiality', 'motionPurpose', 'composition', 'palette', 'finish'];
 export const goodJudgeReply = (score = 0.8): Record<string, unknown> => ({ score, confidence: 0.9, reasoning: 'fake judge',
   dimensions: Object.fromEntries(DIMENSIONS.map(d => [d, score])) });
 
 export async function startFakeProvider(options: FakeProviderOptions = {}): Promise<FakeProvider> {
-  const bodies: string[] = []; const calls: FakeCall[] = []; const judged: FakeCall[] = []; const generated: FakeCall[] = [];
+  const bodies: string[] = []; const authorizations: string[] = []; const calls: FakeCall[] = []; const judged: FakeCall[] = []; const generated: FakeCall[] = [];
   const server = http.createServer((req, res) => {
     let body = '';
     req.on('data', (d) => { body += d; });
     req.on('end', () => {
       res.setHeader('content-type', 'application/json');
-      if (req.method !== 'GET') bodies.push(body);
+      if (req.method !== 'GET') { bodies.push(body); authorizations.push(String(req.headers.authorization ?? '')); }
       if (req.method === 'GET') { res.end(JSON.stringify({ object: 'list', data: [{ id: 'gpt-5.4', object: 'model' }] })); return; }
       let messages: Array<{ role: string; content: unknown }> = [];
       try { messages = (JSON.parse(body) as { messages?: typeof messages }).messages ?? []; } catch { /* malformed: treated as empty */ }
@@ -69,6 +77,7 @@ export async function startFakeProvider(options: FakeProviderOptions = {}): Prom
       const list = (isJudge || isAudit) ? judged : generated;
       const call: FakeCall = { index: list.length, system, user, images };
       list.push(call); calls.push(call);
+      if (options.respond?.(call, res, body)) return;
       const isBugs = /check rendered frames for visual defects/.test(system);
       const content = isAudit
         ? JSON.stringify((options.audit ?? (() => ({ findings: [], score: 0.9 })))(call))
@@ -85,7 +94,7 @@ export async function startFakeProvider(options: FakeProviderOptions = {}): Prom
   });
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   const { port } = server.address() as AddressInfo;
-  return { baseUrl: `http://127.0.0.1:${port}/v1`, calls, judged, generated, bodies,
+  return { baseUrl: `http://127.0.0.1:${port}/v1`, calls, judged, generated, bodies, authorizations,
     close: () => new Promise<void>((resolve) => { server.close(() => resolve()); server.closeAllConnections?.(); }) };
 }
 
@@ -98,10 +107,15 @@ export function fakeProviderEnv(fake: Pick<FakeProvider, 'baseUrl'>, opts: { hom
     if (/^(VITEST|NODE_ENV|SINTER_|LIMINAL_|CI$|TEST)/.test(k)) continue;
     base[k] = v;
   }
+  const parentHome = process.env.HOME ?? '';
+  const durablePlaywright = path.join(parentHome, '.sinter', 'browsers', 'playwright');
+  const legacyPlaywright = path.join(parentHome, '.cache', 'ms-playwright');
+  const resolvedPlaywrightPath = process.env.PLAYWRIGHT_BROWSERS_PATH
+    ?? (existsSync(durablePlaywright) ? durablePlaywright : existsSync(legacyPlaywright) ? legacyPlaywright : undefined);
   return {
     ...base,
     HOME: opts.home, USERPROFILE: opts.home, SINTER_PROOF_ISOLATION: '1',
-    PLAYWRIGHT_BROWSERS_PATH: process.env.PLAYWRIGHT_BROWSERS_PATH ?? path.join(process.env.HOME ?? '', '.cache', 'ms-playwright'),
+    ...(resolvedPlaywrightPath ? { PLAYWRIGHT_BROWSERS_PATH: resolvedPlaywrightPath } : {}),
     LIMINAL_ALLOW_LOCALHOST: 'true', LIMINAL_ALLOW_LOCALHOST_LLM: 'true',
     LIMINAL_LLM_BASE_URL: fake.baseUrl, LIMINAL_LLM_MODEL: 'gpt-5.4', LIMINAL_LLM_API_KEY: 'fake-key',
     SINTER_LIMINAL_RUNTIME_ROOT: opts.stateRoot,

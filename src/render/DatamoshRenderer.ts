@@ -1,10 +1,3 @@
-/**
- * DatamoshRenderer - real codec-level datamosh from a JSON plan.
- *
- * ffmpeg encodes the chosen footage to an MPEG-4 part 2 elementary stream (no B-frames, fixed GOP),
- * Mpeg4Mosh strips I-VOPs and repeats P-VOPs in the bitstream, and ffmpeg decodes the damaged stream
- * (ignoring errors) to H.264 for the wall. Child processes share a deadline and host stages check it.
- */
 import { createHash } from 'node:crypto';
 import { copyFileSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
@@ -14,19 +7,9 @@ import { moshMpeg4, splitMpeg4, type MoshStats } from './Mpeg4Mosh.js';
 import { runBounded } from './BoundedProcess.js';
 import { writeWallCard } from './NextDomainCard.js';
 import { FSIZE_BYTES, buildSandboxedCommand, hostSandboxDeps } from './BlenderSandbox.js';
-
 export const DATAMOSH_DEFAULT_TIMEOUT_MS = 120_000;
 export type DatamoshFailureKind = 'plan' | 'footage' | 'timeout' | 'render';
-
-export interface DatamoshEvidence {
-  bitstream: MoshStats;
-  frames: number;
-  credits: string[];
-  clips: string[];
-  editedSha256: string;
-  videoSha256: string;
-  plan: MoshPlan;
-}
+export interface DatamoshEvidence { bitstream: MoshStats; frames: number; credits: string[]; clips: string[]; editedSha256: string; videoSha256: string; plan: MoshPlan; }
 export interface DatamoshResult {
   success: boolean;
   failureKind?: DatamoshFailureKind;
@@ -36,28 +19,20 @@ export interface DatamoshResult {
   cardPath?: string;
   evidence?: DatamoshEvidence;
 }
-export interface DatamoshOptions {
-  footageRoot?: string;
-  outputDir: string;
-  timeoutMs?: number;
-  isolated?: boolean;
-}
-
+export interface DatamoshOptions { footageRoot?: string; outputDir: string; timeoutMs?: number; isolated?: boolean; signal?: AbortSignal; }
 class Fail extends Error { constructor(readonly kind: DatamoshFailureKind, message: string) { super(message); } }
-
 export async function renderDatamosh(planText: string, options: DatamoshOptions): Promise<DatamoshResult> {
   const outputDir = path.resolve(options.outputDir);
   const deadline = Date.now() + (options.timeoutMs ?? DATAMOSH_DEFAULT_TIMEOUT_MS);
   const left = () => deadline - Date.now();
   const checkBudget = () => {
+    if (options.signal?.aborted) throw new Fail('timeout', 'Datamosh render aborted');
     if (left() <= 0) throw new Fail('timeout', 'Datamosh exceeded the render deadline');
   };
   const ff = async (args: string[], what: string, readOnlyFiles: readonly string[] = []) => {
     const argv = ['-v', 'error', '-nostdin', '-y', ...args];
     const command = options.isolated
-      ? buildSandboxedCommand(process.platform, {
-        command: 'ffmpeg', args: argv, cwd: outputDir, env: {}, readOnlyFiles,
-      }, hostSandboxDeps())
+      ? buildSandboxedCommand(process.platform, { command: 'ffmpeg', args: argv, cwd: outputDir, env: {}, readOnlyFiles, }, hostSandboxDeps())
       : { ok: true as const, command: 'ffmpeg', args: argv };
     if (!command.ok) throw new Fail('render', `codec isolation unavailable: ${command.message}`);
     const r = await runBounded(command.command, command.args, left());
@@ -69,6 +44,7 @@ export async function renderDatamosh(planText: string, options: DatamoshOptions)
     let plan: MoshPlan;
     try { plan = parseMoshPlan(planText).plan; } catch (e) { throw new Fail('plan', e instanceof PlanError ? e.message : String(e)); }
     const lib = new FootageLibrary(options.footageRoot);
+    if (!options.footageRoot && lib.list().length === 0) lib.ensureSeedClips();
     const known = new Set(lib.list().map((m) => m.id));
     for (const s of plan.segments) if (!known.has(s.clip)) throw new Fail('plan', `plan names footage "${s.clip}" which is not in the library`);
     const clips: Array<{ manifest: FootageManifest; path: string }> = [];
@@ -86,7 +62,6 @@ export async function renderDatamosh(planText: string, options: DatamoshOptions)
     const moshed = path.join(outputDir, 'mosh.m4v');
     const video = path.join(outputDir, 'mosh.mp4');
     const sheet = path.join(outputDir, 'contact.png');
-
     const inputs = plan.segments.flatMap((s, i) => ['-ss', String(s.start), '-t', String(s.duration), '-i', clips[i].path]);
     const first = clips[0].manifest;
     const aspect = first.width && first.height ? first.height / first.width : 9 / 16;
@@ -96,7 +71,6 @@ export async function renderDatamosh(planText: string, options: DatamoshOptions)
     const chains = plan.segments.map((_s, i) => `[${i}:v]${geometry},fps=${plan.fps},setsar=1[v${i}]`);
     const joined = plan.segments.length > 1 ? `${plan.segments.map((_s, i) => `[v${i}]`).join('')}concat=n=${plan.segments.length}:v=1:a=0[v]` : '[v0]null[v]';
     await ff([...inputs, '-filter_complex', `${chains.join(';')};${joined}`, '-map', '[v]', '-an', '-c:v', 'mpeg4', '-bf', '0', '-g', String(plan.gop), '-qscale:v', '4', '-threads', '1', '-f', 'm4v', raw], 'encode', clips.map((clip) => clip.path));
-
     let edited: Buffer; let stats: MoshStats;
     try {
       ({ out: edited, stats } = moshMpeg4(readFileSync(raw), { strip: plan.strip, holds: plan.holds }, FSIZE_BYTES));
@@ -109,7 +83,6 @@ export async function renderDatamosh(planText: string, options: DatamoshOptions)
     const every = Math.max(1, Math.floor(frames / 8));
     await ff(['-i', video, '-vf', `select='not(mod(n\\,${every}))',scale=240:-2,tile=4x2`, '-frames:v', '1', '-fps_mode', 'vfr', sheet], 'contact sheet');
     copyFileSync(sheet, path.join(outputDir, 'early-frame.png'));
-
     const manifests = clips.map((c) => c.manifest);
     const credits = creditLines(manifests);
     const card = writeWallCard(outputDir, {
@@ -122,9 +95,7 @@ export async function renderDatamosh(planText: string, options: DatamoshOptions)
     checkBudget();
     return {
       success: true, videoPath: video, contactSheetPath: sheet, cardPath: card.htmlPath,
-      evidence: { bitstream: stats, frames, credits, clips: manifests.map((m) => m.id),
-        editedSha256: createHash('sha256').update(edited).digest('hex'),
-        videoSha256, plan },
+      evidence: { bitstream: stats, frames, credits, clips: manifests.map((m) => m.id), editedSha256: createHash('sha256').update(edited).digest('hex'), videoSha256, plan },
     };
   } catch (e) {
     if (e instanceof Fail) return { success: false, failureKind: e.kind, error: e.message };

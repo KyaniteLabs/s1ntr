@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { getPhaseOrder, getAllQuestions, getNextQuestion, generateSummary } from '../../../src/chat/InterviewPhase.js';
+import { getPhaseOrder, getAllQuestions, getNextQuestion, generateSummary } from '../../../src/conversation/InterviewPhase.js';
 
 describe('InterviewPhase', () => {
   describe('getPhaseOrder', () => {

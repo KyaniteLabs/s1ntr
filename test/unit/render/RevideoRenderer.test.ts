@@ -8,7 +8,7 @@ import { pathToFileURL } from 'url';
 // Upstream renderer boundary (opt-in path only).
 const mockRenderVideo = vi.hoisted(() => vi.fn(async () => ({ duration: 5 })));
 
-// Heavy capture-path boundaries: puppeteer (browser) and VideoExporter (ffmpeg)
+// Heavy capture-path boundaries: Playwright (browser) and VideoExporter (ffmpeg)
 // are mocked so we assert the capture path is selected and wired without running
 // a real browser or ffmpeg. esbuild is NOT mocked: it is fast, fully local, and
 // deterministic, so the real bundler runs and proves the harness compiles.
@@ -16,17 +16,20 @@ const mockFramesToVideo = vi.hoisted(() => vi.fn(async () => {}));
 const mockScreenshot = vi.hoisted(() => vi.fn(async () => new Uint8Array([0x89, 0x50, 0x4e, 0x47])));
 // The page fence: what the renderer installed, in order, and its request handler.
 const pageCalls = vi.hoisted(() => ({ order: [] as string[], seeks: [] as number[],
-  onRequest: undefined as undefined | ((r: unknown) => void) }));
+  onRoute: undefined as undefined | ((r: unknown) => void) }));
 const mockBrowserClose = vi.hoisted(() => vi.fn(async () => {}));
 // Default harness state: ready with 3 frames so the capture loop captures 3.
 const harnessState = vi.hoisted(() => ({ ready: true, totalFrames: 3, error: null as string | null }));
 const mockLaunch = vi.hoisted(() =>
   vi.fn(async () => ({
     newPage: async () => ({
-      setViewport: async () => {},
-      setRequestInterception: async () => { pageCalls.order.push('intercept'); },
-      evaluateOnNewDocument: async () => { pageCalls.order.push('guards'); },
-      on: (event: string, handler: (r: unknown) => void) => { if (event === 'request') pageCalls.onRequest = handler; },
+      setViewportSize: async () => {},
+      route: async (_pattern: string, handler: (r: unknown) => void) => {
+        pageCalls.order.push('intercept');
+        pageCalls.onRoute = handler;
+      },
+      addInitScript: async () => { pageCalls.order.push('guards'); },
+      on: () => {},
       goto: async () => { pageCalls.order.push('goto'); },
       waitForFunction: async () => {},
       evaluate: async (fn: unknown, arg?: unknown) => {
@@ -45,7 +48,7 @@ const mockLaunch = vi.hoisted(() =>
 
 vi.mock('@revideo/renderer', () => ({ renderVideo: mockRenderVideo }));
 
-vi.mock('puppeteer', () => ({ default: { launch: mockLaunch } }));
+vi.mock('playwright', () => ({ chromium: { launch: mockLaunch } }));
 const mockResolve = vi.hoisted(() => vi.fn(() => '/opt/chromium' as string | null));
 vi.mock('../../../src/utils/browserAssetFallbacks.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../../src/utils/browserAssetFallbacks.js')>()),
@@ -321,7 +324,7 @@ describe('RevideoRenderer', () => {
 
   describe('contained stills (#1628)', () => {
     beforeEach(() => {
-      pageCalls.order.length = 0; pageCalls.seeks.length = 0; pageCalls.onRequest = undefined;
+      pageCalls.order.length = 0; pageCalls.seeks.length = 0; pageCalls.onRoute = undefined;
       harnessState.ready = true; harnessState.error = null;
     });
 
@@ -352,17 +355,17 @@ describe('RevideoRenderer', () => {
       harnessState.totalFrames = 3;
       const root = await fs.mkdtemp(path.join(os.tmpdir(), 'revideo-fence-'));
       mockScreenshot.mockImplementationOnce(async () => {
-        // Each request must get exactly one verdict: respond, continue or abort.
+        // Each request must get exactly one verdict: fulfill, continue or abort.
         const fire = async (url: string) => {
           const r = {
-            url: () => url,
+            request: () => ({ url: () => url }),
             abort: vi.fn(async () => {}),
             continue: vi.fn(async () => {}),
-            respond: vi.fn(async (_: { status: number; body?: unknown }) => {}),
+            fulfill: vi.fn(async (_: { status: number; body?: unknown }) => {}),
           };
-          pageCalls.onRequest!(r);
-          await vi.waitFor(() => expect(r.abort.mock.calls.length + r.continue.mock.calls.length + r.respond.mock.calls.length).toBe(1));
-          if (r.respond.mock.calls.length) return `respond:${r.respond.mock.calls[0][0].status}`;
+          pageCalls.onRoute!(r);
+          await vi.waitFor(() => expect(r.abort.mock.calls.length + r.continue.mock.calls.length + r.fulfill.mock.calls.length).toBe(1));
+          if (r.fulfill.mock.calls.length) return `respond:${(r.fulfill.mock.calls[0][0] as { status: number }).status}`;
           return r.continue.mock.calls.length ? 'continue' : 'abort';
         };
         expect(await fire(`${HARNESS_ORIGIN}/harness.js`)).toBe('respond:200');

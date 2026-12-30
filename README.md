@@ -46,25 +46,27 @@ S1NTR saves generated files under `~/.sinter/output` by default. Pass `--output 
 - `sinter --help` lists commands and common options.
 - `sinter --version` prints the installed version.
 - `sinter --prompt "..."` or `sinter "..."` generates a piece. A generation may use paid provider calls.
+- `sinter generate --max-iterations 3 "..."` keeps revising from the judge's critique instead of stopping at the first draft (1 to 5 passes; each pass can bill provider calls).
 - `pnpm gui` (or `sinter studio`) opens the Studio GUI workbench from your checkout.
 - `sinter serve [port]` starts the local preview server (default port `3456`).
 - `sinter provider help` explains provider setup; `sinter provider list` lists configured provider types.
 - `sinter list` lists saved sketches.
+- `sinter theme <status|list|set|mode|css>` switches between the three Haute Atelier UI systems (`dichroic-veil`, `oribe-cascade`, `garnet-nocturne`) and Light or Dark polarity.
 
 See the full [CLI reference](https://docs.s1ntr.com/cli) and [getting-started guide](https://docs.s1ntr.com/guide) for command syntax.
 
 ## Mediums
 
-- S1NTR supports **15 creative domains**. Its mediums include p5.js sketch, three.js scene, shader, hydra feedback synth, SVG drawing, webpage, data visualization, kinetic type and CSS motion, ASCII art, concrete poetry, strudel live-coded music, Tone.js sound piece, Blender render, fluid light simulation and invented medium.
+- S1NTR supports **17 creative domains** (seventeen public mediums). Its mediums include p5.js sketch, three.js scene, shader, hydra feedback synth, SVG drawing, webpage, data visualization, kinetic type and CSS motion, ASCII art, concrete poetry, strudel live-coded music, Tone.js sound piece, Blender render, fluid light simulation, codec datamosh, code cinema and freeform.
 - **CreativeBoard critique** — 3-agent board (Minimalist / Expressionist / Technician) deliberates on output
-- **Swarm generation** (`--use-swarm`) — 5 default runtime personas (Kai / Nova / Rex / Sam / Max).
+- **Swarm generation** (`sinter swarm run`) — 5 default runtime personas (Kai / Nova / Rex / Sam / Max).
   Five default personas (Kai, Nova, Rex, Sam, Max) generate in parallel and vote on best.
 
-Prompt routing selects a medium automatically; use `--domain` to request one explicitly.
+Prompt routing selects a medium automatically; use `--medium` (alias `--domain`) to request one explicitly.
 
 ## Ready-to-show market path
 
-Use this path when you want to try S1NTR as a product instead of asking an agent to babysit a proof run. It keeps the shared creative surface in scope: p5, SVG, shader, Three.js, Hydra, Strudel, Tone.js, ASCII, kinetic type and CSS motion, concrete poetry, webpage, data visualization, Blender, fluid light simulation, and invented medium.
+Use this path when you want to try S1NTR as a product instead of asking an agent to babysit a proof run. It keeps the shared creative surface in scope: p5, SVG, shader, Three.js, Hydra, Strudel, Tone.js, ASCII, kinetic type and CSS motion, concrete poetry, webpage, data visualization, Blender, fluid light simulation, codec datamosh, code cinema, and freeform.
 
 ```bash
 # 1. Install and build
@@ -117,3 +119,8 @@ When you run `sinter` in a folder with a `.env` file, S1NTR reads only API keys 
 - [Handbook](https://docs.s1ntr.com/): the full documentation.
 - [Mediums](https://docs.s1ntr.com/mediums): every medium S1NTR codes in.
 - [Changelog](CHANGELOG.md): release history.
+- [Licensing](LICENSING.md): license map (`AGPL-3.0-only` core, `Apache-2.0` CLI/SDK/plugins).
+
+## License
+
+S1NTR core (`src/`) is licensed under **GNU AGPL-3.0-only** ([LICENSE](LICENSE)), and the S1NTR CLI (`bin/`), SDK/packages (`packages/`), and plugins (`plugins/`, `hermes-plugin/`) are licensed under **Apache-2.0** ([LICENSE-APACHE](LICENSE-APACHE)); see [LICENSING.md](LICENSING.md) for the full component map and third-party notices ([THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)). On 2026-11-24, Simon Gonzalez de Cruz selected **Apache-2.0** permanently for the CLI/SDK/plugin surface after considering and declining `BUSL-1.1` and `MIT` (making any 2029 fallback moot; evidence sha256 `398a7e1cd6829925e1066c59d88eeb485220d6b8ff7d9bc4c1e41506eb26c6a6`), paired with the 2026-12-02 `AGPL-3.0-only` core alignment (PR #2092).

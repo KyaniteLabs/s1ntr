@@ -2,10 +2,10 @@ import { describe, expect, it } from 'vitest';
 import { LIBRARY_CARDS, libraryCardFor } from '../../../src/creative-vocabulary/LibraryCards.js';
 
 describe('LIBRARY_CARDS', () => {
-  it('has 24 cards with unique, trimmed ids', () => {
+  it('has 25 cards with unique, trimmed ids', () => {
     const ids = LIBRARY_CARDS.map(c => c.id);
-    expect(ids).toHaveLength(24);
-    expect(new Set(ids).size).toBe(24);
+    expect(ids).toHaveLength(25);
+    expect(new Set(ids).size).toBe(25);
     expect(ids.filter(id => id !== id.trim() || id === '')).toEqual([]);
   });
 

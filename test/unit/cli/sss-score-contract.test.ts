@@ -28,7 +28,8 @@ describe('sss-score independent-judge contract', () => {
     // judgeEyePlan (M-20261008-14) replaced the ad-hoc `eyeBase` string and the
     // inline `includes(evaluatorVendor)` dedupe: the plan now derives every
     // running eye, so identity/endpoint binding is asserted through the plan.
-    expect(block).toContain('const evBase = `${(ev.baseUrl ||');
+    expect(block).toContain("const evBase = String(ev.baseUrl || '').replace(/\\/$/, '')");
+    expect(block).not.toContain('api.kilo.ai');
     expect(block).toContain('judgeEyePlan({');
     expect(block).toContain('evaluatorVendor, minimaxVendor: secondEyeVendor, glmFlashVendor: glmVendor');
     expect(block).not.toContain("vendor: 'gemini-3.7'");

@@ -1,23 +1,6 @@
-/**
- * VisualDiversity — perceptual fingerprinting, visual similarity, MMR-style diverse
- * take selection, and distinct take seed directives (#1855).
- *
- * Solves take convergence where N takes for one prompt produce near-identical looks
- * (e.g. 3 nearly cloned firefly renders crowding out a genuinely distinct interpretation).
- *
- * @module evaluation/VisualDiversity
- */
-
 import type { DecodedImagePixels } from '../render/DecodedImageVisibility.js';
 import { luminanceFromRgb8 } from '../render/LuminanceVerdict.js';
-
-/**
- * Marker that starts the per-take flavoring best-of appends to the user's prompt.
- * Everything from this marker on is pipeline text, not the user's brief, so brief
- * coverage (#1853) cuts it off before extracting named elements.
- */
 export const TAKE_VARIANT_MARKER = ' — tournament variant ';
-
 export interface VisualFingerprint {
   lumaGrid: number[];
   dHashHex: string;
@@ -28,24 +11,9 @@ export interface VisualFingerprint {
   width: number;
   height: number;
 }
-
-export interface DiverseTakeCandidate {
-  id?: string;
-  score: number;
-  fingerprint: VisualFingerprint;
-}
-
-export interface DiversityOptions {
-  penaltyWeight?: number;
-  similarityThreshold?: number;
-}
-
-export type SelectedDiverseTake<T extends DiverseTakeCandidate> = T & {
-  effectiveScore: number;
-  maxSimilarityToSelected: number;
-  diversityPenalty: number;
-};
-
+export interface DiverseTakeCandidate { id?: string; score: number; fingerprint: VisualFingerprint; }
+export interface DiversityOptions { penaltyWeight?: number; similarityThreshold?: number; }
+export type SelectedDiverseTake<T extends DiverseTakeCandidate> = T & { effectiveScore: number; maxSimilarityToSelected: number; diversityPenalty: number; };
 const LUMA_GRID_SIZE = 8;
 const DHASH_COLS = 9;
 const DHASH_ROWS = 8;
@@ -56,21 +24,17 @@ const MAX_CELL_AXIS_SAMPLES = 16;
 const MAX_HIST_SAMPLES = 16_384;
 const DEFAULT_PENALTY_WEIGHT = 0.35;
 const DEFAULT_SIMILARITY_THRESHOLD = 0.45;
-
 function sampleLumaGrid(decoded: DecodedImagePixels, cols: number, rows: number): number[] {
   const { width, height, data } = decoded;
   const grid = new Array<number>(cols * rows).fill(0);
-
   for (let gy = 0; gy < rows; gy++) {
     const y0 = Math.floor((gy * height) / rows);
     const y1 = Math.max(y0 + 1, Math.floor(((gy + 1) * height) / rows));
     const yStep = Math.max(1, Math.floor((y1 - y0) / MAX_CELL_AXIS_SAMPLES));
-
     for (let gx = 0; gx < cols; gx++) {
       const x0 = Math.floor((gx * width) / cols);
       const x1 = Math.max(x0 + 1, Math.floor(((gx + 1) * width) / cols));
       const xStep = Math.max(1, Math.floor((x1 - x0) / MAX_CELL_AXIS_SAMPLES));
-
       let sum = 0;
       let count = 0;
       for (let y = y0; y < y1; y += yStep) {
@@ -89,7 +53,6 @@ function sampleLumaGrid(decoded: DecodedImagePixels, cols: number, rows: number)
   }
   return grid;
 }
-
 function computeDHash(grid9x8: readonly number[]) {
   let high = 0;
   let low = 0;
@@ -109,7 +72,6 @@ function computeDHash(grid9x8: readonly number[]) {
   const dHashHex = high.toString(16).padStart(8, '0') + low.toString(16).padStart(8, '0');
   return { dHashHex, dHashHigh: high, dHashLow: low, dHashTransitions: transitions };
 }
-
 function computeColorHistogram(decoded: DecodedImagePixels): number[] {
   const { width, height, data } = decoded;
   const pixelCount = width * height;
@@ -128,14 +90,12 @@ function computeColorHistogram(decoded: DecodedImagePixels): number[] {
   if (opaqueCount > 0) for (let i = 0; i < HIST_TOTAL_BINS; i++) bins[i] /= opaqueCount;
   return bins;
 }
-
 function popcount32(value: number): number {
   let v = value >>> 0;
   v = v - ((v >>> 1) & 0x55555555);
   v = (v & 0x33333333) + ((v >>> 2) & 0x33333333);
   return (((v + (v >>> 4)) & 0x0f0f0f0f) * 0x01010101) >>> 24;
 }
-
 function lumaGridSimilarity(a: readonly number[], b: readonly number[]): number {
   const len = Math.min(a.length, b.length);
   if (len === 0) return 0;
@@ -146,7 +106,6 @@ function lumaGridSimilarity(a: readonly number[], b: readonly number[]): number 
   }
   return Math.max(0, Math.min(1, 1 - Math.sqrt(sumSq / len) * 2));
 }
-
 function histogramIntersection(a: readonly number[], b: readonly number[]): number {
   const len = Math.min(a.length, b.length);
   if (len === 0) return 0;
@@ -164,7 +123,6 @@ function histogramIntersection(a: readonly number[], b: readonly number[]): numb
   if (sumA === 0 || sumB === 0) return 0;
   return Math.max(0, Math.min(1, overlap));
 }
-
 export function computeVisualFingerprint(decoded: DecodedImagePixels): VisualFingerprint {
   const pixelCount = decoded.width * decoded.height;
   if (decoded.width <= 0 || decoded.height <= 0 || decoded.data.length < pixelCount * 4) {
@@ -181,46 +139,30 @@ export function computeVisualFingerprint(decoded: DecodedImagePixels): VisualFin
   }
   const lumaGrid = sampleLumaGrid(decoded, LUMA_GRID_SIZE, LUMA_GRID_SIZE);
   const grid9x8 = sampleLumaGrid(decoded, DHASH_COLS, DHASH_ROWS);
-  return {
-    lumaGrid,
-    ...computeDHash(grid9x8),
-    colorHistogram: computeColorHistogram(decoded),
-    width: decoded.width,
-    height: decoded.height,
-  };
+  return { lumaGrid, ...computeDHash(grid9x8), colorHistogram: computeColorHistogram(decoded), width: decoded.width, height: decoded.height, };
 }
-
 export function visualSimilarity(a: VisualFingerprint, b: VisualFingerprint): number {
   const lumaSim = lumaGridSimilarity(a.lumaGrid, b.lumaGrid);
   const histSim = histogramIntersection(a.colorHistogram, b.colorHistogram);
   const aFlat = a.dHashTransitions === 0;
   const bFlat = b.dHashTransitions === 0;
   let combined: number;
-  if (aFlat && bFlat) {
-    combined = 0.45 * lumaSim + 0.55 * histSim;
-  } else if (aFlat !== bFlat) {
-    combined = 0.35 * lumaSim + 0.30 * histSim;
-  } else {
+  if (aFlat && bFlat) { combined = 0.45 * lumaSim + 0.55 * histSim; } else if (aFlat !== bFlat) { combined = 0.35 * lumaSim + 0.30 * histSim; } else {
     const hamming = popcount32((a.dHashHigh ^ b.dHashHigh) >>> 0) + popcount32((a.dHashLow ^ b.dHashLow) >>> 0);
     const dHashSim = Math.max(0, 1 - hamming / 32);
     combined = 0.35 * lumaSim + 0.35 * dHashSim + 0.30 * histSim;
   }
   return Math.round(Math.max(0, Math.min(1, combined)) * 10000) / 10000;
 }
-
 export function selectDiverseTakes<T extends DiverseTakeCandidate>(
-  takes: readonly T[],
-  count: number,
-  options: DiversityOptions = {},
+  takes: readonly T[], count: number, options: DiversityOptions = {},
 ): Array<SelectedDiverseTake<T>> {
   const targetCount = Math.min(takes.length, Math.max(0, Math.floor(count)));
   if (targetCount === 0) return [];
   const penaltyWeight = Math.max(0, options.penaltyWeight ?? DEFAULT_PENALTY_WEIGHT);
   const similarityThreshold = Math.max(0, Math.min(0.999, options.similarityThreshold ?? DEFAULT_SIMILARITY_THRESHOLD));
-
   const remaining = takes.map((take, index) => ({ take, index }));
   const selected: Array<SelectedDiverseTake<T>> = [];
-
   while (selected.length < targetCount && remaining.length > 0) {
     let bestPos = 0;
     let bestEffective = -Infinity;
@@ -228,7 +170,6 @@ export function selectDiverseTakes<T extends DiverseTakeCandidate>(
     let bestPenalty = 0;
     let bestRawScore = -Infinity;
     let bestOriginalIndex = Infinity;
-
     for (let i = 0; i < remaining.length; i++) {
       const { take, index } = remaining[i];
       const rawScore = Number.isFinite(take.score) ? take.score : 0;
@@ -240,13 +181,10 @@ export function selectDiverseTakes<T extends DiverseTakeCandidate>(
       const excess = maxSim > similarityThreshold ? (maxSim - similarityThreshold) / (1 - similarityThreshold) : 0;
       const penalty = penaltyWeight * excess;
       const effective = rawScore - penalty;
-
       const isBetter =
         effective > bestEffective + 1e-12 ||
         (Math.abs(effective - bestEffective) <= 1e-12 &&
-          (rawScore > bestRawScore + 1e-12 ||
-            (Math.abs(rawScore - bestRawScore) <= 1e-12 && index < bestOriginalIndex)));
-
+          (rawScore > bestRawScore + 1e-12 || (Math.abs(rawScore - bestRawScore) <= 1e-12 && index < bestOriginalIndex)));
       if (isBetter) {
         bestPos = i;
         bestEffective = effective;
@@ -256,7 +194,6 @@ export function selectDiverseTakes<T extends DiverseTakeCandidate>(
         bestOriginalIndex = index;
       }
     }
-
     const [winner] = remaining.splice(bestPos, 1);
     selected.push({
       ...winner.take,
@@ -267,7 +204,6 @@ export function selectDiverseTakes<T extends DiverseTakeCandidate>(
   }
   return selected;
 }
-
 const TAKE_SEED_ANGLES = [
   { name: 'Wide Establishing Depth', framing: 'Wide establishing view with explicit foreground, midground, and deep background planes.', structure: 'Anchor one dominant focal centerpiece framed by environmental depth cues and perspective lines.', paletteTreatment: 'Balanced atmospheric depth with clear value separation between near darks and distant highlights.' },
   { name: 'Intimate Macro Detail', framing: 'Tight close-up / macro crop pushing the primary subject right into the lens with off-center asymmetry.', structure: 'Emphasize tactile surface microstructure, layered close-range geometry, and cropped monumental forms.', paletteTreatment: 'High local contrast, crisp specular accents, and rich material texture instead of soft ambient glow.' },
@@ -278,11 +214,8 @@ const TAKE_SEED_ANGLES = [
   { name: 'Modular Triptych / Layered Framing', framing: 'Structured multi-zone or split-panel architectural framing contrasting macro and wide scale together.', structure: 'Organize the subject into distinct rhythmic compartments or nested frames with clear visual borders.', paletteTreatment: 'Alternating tonal keys between compartments while unifying them through one recurring motif color.' },
   { name: 'Minimalist Sculptural Restraint', framing: 'Expansive quiet field isolating a single sculptural form off the rule-of-thirds intersection.', structure: 'Strip away particle clutter and filler; let one refined silhouette and subtle structural echo carry the piece.', paletteTreatment: 'Near-monochrome tonal subtlety with surgical micro-contrast around the focal edge.' },
 ] as const;
-
 export function buildTakeSeedDirective(
-  brief: string,
-  takeIndex: number,
-  priorHints?: readonly string[],
+  brief: string, takeIndex: number, priorHints?: readonly string[],
 ): string {
   const normalizedIndex = Math.max(0, Math.floor(Number.isFinite(takeIndex) ? takeIndex : 0));
   const angle = TAKE_SEED_ANGLES[normalizedIndex % TAKE_SEED_ANGLES.length];

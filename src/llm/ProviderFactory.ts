@@ -1,10 +1,3 @@
-/**
- * ProviderFactory - Creates provider instances from configuration
- *
- * Maps provider identifiers to concrete BaseProvider subclasses.
- * Single entry point for all provider instantiation.
- */
-
 import type { ProviderConfig } from './ProviderTypes.js';
 import { detectProviderAdapter } from '../config/ProviderRuntime.js';
 import { BaseProvider } from './providers/BaseProvider.js';
@@ -17,17 +10,8 @@ import { MiniMaxProvider } from './providers/MiniMaxProvider.js';
 import { KiloGatewayProvider } from './providers/KiloGatewayProvider.js';
 import { GrokCliProvider } from './providers/GrokCliProvider.js';
 import { CliProvider } from './providers/CliProvider.js';
-
 export type ProviderName = 'openai' | 'anthropic' | 'ollama' | 'openrouter' | 'google' | 'minimax' | 'custom' | 'kilo' | 'grok-cli' | 'cli';
-
-/**
- * Detect provider from baseUrl or config hints.
- */
-export function detectProvider(config: ProviderConfig): ProviderName {
-  return detectProviderAdapter(config);
-}
-
-/** The URL the adapter createProvider picks for this config posts to; error records and receipts name this one. */
+export function detectProvider(config: ProviderConfig): ProviderName { return detectProviderAdapter(config); }
 export function transportEndpoint(config: { baseUrl: string; model: string }): string {
   const { baseUrl } = config;
   switch (detectProvider(config)) {
@@ -49,17 +33,10 @@ export function transportEndpoint(config: { baseUrl: string; model: string }): s
       return `${baseUrl}/chat/completions`;
   }
 }
-
-/**
- * Create a provider instance from config.
- * Auto-detects provider from baseUrl if not explicitly specified.
- */
 export function createProvider(
-  config: ProviderConfig,
-  providerHint?: ProviderName,
+  config: ProviderConfig, providerHint?: ProviderName,
 ): BaseProvider {
   const providerName = providerHint || detectProvider(config);
-
   switch (providerName) {
     case 'anthropic':
       return new AnthropicProvider(config);

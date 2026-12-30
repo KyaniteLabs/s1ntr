@@ -1,12 +1,6 @@
-/**
- * BoundedProcess - run a child under the shared RenderBudget (#1870): the budget rejects on expiry
- * whether or not the child settles, and the whole process group is killed.
- */
 import { spawn } from 'node:child_process';
 import { killProcessGroup, withRenderBudget } from './RenderBudget.js';
-
 export interface BoundedResult { code: number | null; timedOut: boolean; stderr: string }
-
 export async function runBounded(cmd: string, args: string[], timeoutMs: number, opts: { cwd?: string } = {}): Promise<BoundedResult> {
   if (timeoutMs <= 0) return { code: null, timedOut: true, stderr: '' };
   let pid: number | undefined;

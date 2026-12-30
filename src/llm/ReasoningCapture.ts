@@ -1,27 +1,17 @@
-/**
- * ReasoningCapture - Structured extraction and storage of LLM reasoning traces
- *
- * Captures <thinking>, <thinking>, and similar reasoning tags from LLM outputs
- * for telemetry, pattern analysis, and system improvement.
- */
-
-import { writeFileSync, mkdirSync, existsSync, readFileSync, readdirSync } from 'fs';
+import { mkdirSync, existsSync, readFileSync, readdirSync, unlinkSync } from 'fs';
 import { join } from 'path';
 import { homedir } from 'os';
+import { writeFileAtomicSync } from '../utils/atomicWrite.js';
 import { Logger } from '../utils/Logger.js';
 import { splitThinking } from '../llm/ModelOutput.js';
-
+export const MAX_REASONING_TRACES = 200;
 export interface ReasoningTrace {
   id: string;
   timestamp: string;
   sessionId: string;
   model: string;
   prompt: string;
-  /** Head of the system prompt — proves teaching (lessons/exemplars) reached
-   *  the generation path. A teaching disconnect is invisible without it. */
   systemPromptHead?: string;
-  /** Repair-turn forensics: whether the transport itself succeeded and how
-   *  much content came back (empty-code diagnosis). */
   repairTransportOk?: boolean;
   repairCodeChars?: number;
   repairReasoningChars?: number;
@@ -35,14 +25,7 @@ export interface ReasoningTrace {
   patterns?: DetectedPattern[];
   quality?: ReasoningQuality;
 }
-
-export interface DetectedPattern {
-  type: ReasoningPatternType;
-  confidence: number;
-  evidence: string;
-  position: number; // Character position in reasoning
-}
-
+export interface DetectedPattern { type: ReasoningPatternType; confidence: number; evidence: string; position: number; }
 export type ReasoningPatternType =
   | 'infinite_reconsideration'
   | 'confusion'
@@ -53,30 +36,10 @@ export type ReasoningPatternType =
   | 'circular_reasoning'
   | 'excessive_alternatives'
   | 'no_code_generation'
-  | 'code_in_thinking'  // NEW: Model put code in thinking tags (Minimax pattern)
-
-export interface ReasoningQuality {
-  score: number; // 0-1
-  efficiency: number; // Ratio of useful content to total length
-  focus: number; // How well it stays on task
-  actionability: number; // Leads to actual code
-}
-
-export interface ReasoningStats {
-  totalTraces: number;
-  patternsByType: Record<ReasoningPatternType, number>;
-  avgQuality: number;
-  avgDuration: number;
-  successRate: number;
-}
-
-// Patterns for detecting reasoning issues
-const REASONING_PATTERNS: Array<{
-  type: ReasoningPatternType;
-  regex: RegExp;
-  confidence: number;
-  description: string;
-}> = [
+  | 'code_in_thinking'
+export interface ReasoningQuality { score: number; efficiency: number; focus: number; actionability: number; }
+export interface ReasoningStats { totalTraces: number; patternsByType: Record<ReasoningPatternType, number>; avgQuality: number; avgDuration: number; successRate: number; }
+const REASONING_PATTERNS: Array<{ type: ReasoningPatternType; regex: RegExp; confidence: number; description: string; }> = [
   {
     type: 'infinite_reconsideration',
     regex: /(?:actually|let me reconsider|on second thought|wait,?|hmm|maybe|or perhaps|alternatively)[,.]?.*(?:actually|let me reconsider|on second thought|wait,?|hmm|maybe|or perhaps|alternatively)/gi,
@@ -138,37 +101,23 @@ const REASONING_PATTERNS: Array<{
     description: 'Model put code inside <think> tags instead of main output',
   },
 ];
-
 export class ReasoningCapture {
   private logDir: string;
   private sessionId: string;
-
   constructor(sessionId?: string) {
     this.logDir = join(homedir(), '.sinter', 'reasoning');
     this.sessionId = sessionId || `${Date.now()}-${Math.random().toString(36).substr(2, 9)}`;
     this.ensureDir();
   }
-
   private ensureDir(): void {
-    if (!existsSync(this.logDir)) {
-      mkdirSync(this.logDir, { recursive: true });
-    }
+    if (!existsSync(this.logDir)) { mkdirSync(this.logDir, { recursive: true }); }
   }
-
-  /**
-   * Extract reasoning traces from LLM output
-   */
   extractReasoning(output: string): { reasoning: string; code: string } {
     const reply = splitThinking(output);
     return { reasoning: reply.thinking, code: reply.answer.trim() };
   }
-
-  /**
-   * Detect patterns in reasoning
-   */
   detectPatterns(reasoning: string): DetectedPattern[] {
     const patterns: DetectedPattern[] = [];
-
     for (const pattern of REASONING_PATTERNS) {
       const matches = reasoning.matchAll(pattern.regex);
       for (const match of matches) {
@@ -180,51 +129,22 @@ export class ReasoningCapture {
         });
       }
     }
-
-    // Remove duplicates by position
     const uniquePatterns = new Map<number, DetectedPattern>();
     for (const p of patterns) {
-      if (!uniquePatterns.has(p.position)) {
-        uniquePatterns.set(p.position, p);
-      }
+      if (!uniquePatterns.has(p.position)) { uniquePatterns.set(p.position, p); }
     }
-
     return Array.from(uniquePatterns.values()).sort((a, b) => a.position - b.position);
   }
-
-  /**
-   * Calculate reasoning quality metrics
-   */
   calculateQuality(reasoning: string, code: string): ReasoningQuality {
     const hasCode = code.length > 50;
     const reasoningLength = reasoning.length;
-    
-    // Efficiency: ratio of reasoning to code (lower is better)
-    const efficiency = hasCode 
-      ? Math.min(code.length / (reasoningLength + code.length), 1)
-      : 0;
-
-    // Focus: check for off-topic indicators
+    const efficiency = hasCode ? Math.min(code.length / (reasoningLength + code.length), 1) : 0;
     const offTopicIndicators = (reasoning.match(/(?:unrelated|off topic|by the way|incidentally|speaking of)/gi) || []).length;
     const focus = Math.max(0, 1 - offTopicIndicators * 0.2);
-
-    // Actionability: does it lead to code?
     const actionability = hasCode ? 1 : 0;
-
-    // Overall score
     const score = (efficiency * 0.4 + focus * 0.3 + actionability * 0.3);
-
-    return {
-      score,
-      efficiency,
-      focus,
-      actionability,
-    };
+    return { score, efficiency, focus, actionability, };
   }
-
-  /**
-   * Capture and store a reasoning trace
-   */
   capture(params: {
     model: string;
     prompt: string;
@@ -239,7 +159,6 @@ export class ReasoningCapture {
     repairReasoningChars?: number;
   }): ReasoningTrace {
     const { reasoning, code } = this.extractReasoning(params.rawOutput);
-    
     const trace: ReasoningTrace = {
       id: `${Date.now()}-${Math.random().toString(36).substr(2, 9)}`,
       timestamp: new Date().toISOString(),
@@ -258,51 +177,70 @@ export class ReasoningCapture {
       duration: params.duration,
       iteration: params.iteration,
     };
-
-    // Analyze patterns and quality
     trace.patterns = this.detectPatterns(reasoning);
     trace.quality = this.calculateQuality(reasoning, code);
-
-    // Save to file
     this.saveTrace(trace);
-
     return trace;
   }
-
-  /**
-   * Clean reasoning text for storage
-   */
   private cleanReasoning(reasoning: string): string {
     return reasoning
-      .replace(/\n{3,}/g, '\n\n') // Collapse multiple newlines
-      .replace(/^\s+|\s+$/g, '') // Trim whitespace
-      .substring(0, 10000); // Limit to 10KB
+      .replace(/\n{3,}/g, '\n\n')
+      .replace(/^\s+|\s+$/g, '')
+      .substring(0, 10000);
   }
-
-  /**
-   * Save trace to file
-   */
   private saveTrace(trace: ReasoningTrace): void {
     const filename = `${trace.id}.json`;
     const filepath = join(this.logDir, filename);
-    writeFileSync(filepath, JSON.stringify(trace, null, 2));
+    writeFileAtomicSync(filepath, JSON.stringify(trace, null, 2));
+    try {
+      const files = readdirSync(this.logDir) .filter(f => f.endsWith('.json'))
+        .sort((a, b) => {
+          const diff = Number(a.split('-', 1)[0]) - Number(b.split('-', 1)[0]);
+          return Number.isFinite(diff) && diff !== 0 ? diff : a.localeCompare(b);
+        });
+      for (const old of files.slice(0, Math.max(0, files.length - MAX_REASONING_TRACES))) { unlinkSync(join(this.logDir, old)); }
+    } catch (err) {
+      Logger.warn('ReasoningCapture', `Failed to prune old reasoning traces: ${err instanceof Error ? err.message : String(err)}`);
+    }
   }
-
-  /**
-   * Get all traces for this session
-   */
   getSessionTraces(): ReasoningTrace[] {
     if (!existsSync(this.logDir)) return [];
-
-    const files = readdirSync(this.logDir)
-      .filter(f => f.endsWith('.json'))
-      .sort();
-
+    const validPatternTypes = new Set<ReasoningPatternType>([
+      'infinite_reconsideration',
+      'confusion',
+      'over_engineering',
+      'hallucination',
+      'timeout_precursor',
+      'premature_optimization',
+      'circular_reasoning',
+      'excessive_alternatives',
+      'no_code_generation',
+      'code_in_thinking',
+    ]);
+    const files = readdirSync(this.logDir) .filter(f => f.endsWith('.json')) .sort();
     return files
       .map(f => {
         try {
           const content = readFileSync(join(this.logDir, f), 'utf-8');
-          return JSON.parse(content) as ReasoningTrace;
+          const parsed: unknown = JSON.parse(content);
+          if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
+          const t = parsed as Partial<ReasoningTrace>;
+          if (typeof t.sessionId !== 'string'
+            || typeof t.duration !== 'number' || !Number.isFinite(t.duration) || t.duration < 0) {
+            return null;
+          }
+          if (t.patterns !== undefined && (!Array.isArray(t.patterns) || !t.patterns.every((p) => (
+            p !== null && typeof p === 'object' && !Array.isArray(p) && validPatternTypes.has((p as { type: ReasoningPatternType }).type)
+          )))) {
+            return null;
+          }
+          if (t.quality !== undefined && (
+            !t.quality || typeof t.quality !== 'object' || Array.isArray(t.quality)
+            || typeof t.quality.score !== 'number' || !Number.isFinite(t.quality.score)
+          )) {
+            return null;
+          }
+          return parsed as ReasoningTrace;
         } catch (err) {
           Logger.warn('ReasoningCapture', `Failed to parse trace file ${f}:`, err);
           return null;
@@ -310,39 +248,18 @@ export class ReasoningCapture {
       })
       .filter((t): t is ReasoningTrace => t !== null && t.sessionId === this.sessionId);
   }
-
-  /**
-   * Get statistics for session traces
-   */
   getSessionStats(): ReasoningStats {
     const traces = this.getSessionTraces();
-    
-    const patternsByType: Record<ReasoningPatternType, number> = {
-      infinite_reconsideration: 0,
-      confusion: 0,
-      over_engineering: 0,
-      hallucination: 0,
-      timeout_precursor: 0,
-      premature_optimization: 0,
-      circular_reasoning: 0,
-      excessive_alternatives: 0,
-      no_code_generation: 0,
-      code_in_thinking: 0,
-    };
-
+    const patternsByType: Record<ReasoningPatternType, number> = { infinite_reconsideration: 0, confusion: 0, over_engineering: 0, hallucination: 0, timeout_precursor: 0, premature_optimization: 0, circular_reasoning: 0, excessive_alternatives: 0, no_code_generation: 0, code_in_thinking: 0, };
     let totalQuality = 0;
     let totalDuration = 0;
     let successCount = 0;
-
     for (const trace of traces) {
-      for (const pattern of trace.patterns || []) {
-        patternsByType[pattern.type]++;
-      }
+      for (const pattern of trace.patterns || []) { patternsByType[pattern.type]++; }
       totalQuality += trace.quality?.score || 0;
       totalDuration += trace.duration;
       if (trace.outcome === 'success') successCount++;
     }
-
     return {
       totalTraces: traces.length,
       patternsByType,
@@ -351,23 +268,7 @@ export class ReasoningCapture {
       successRate: traces.length > 0 ? successCount / traces.length : 0,
     };
   }
-
-  /**
-   * Get traces with specific pattern
-   */
-  getTracesWithPattern(patternType: ReasoningPatternType): ReasoningTrace[] {
-    return this.getSessionTraces().filter(t =>
-      t.patterns?.some(p => p.type === patternType)
-    );
-  }
-
-  /**
-   * Get session ID
-   */
-  getSessionId(): string {
-    return this.sessionId;
-  }
+  getTracesWithPattern(patternType: ReasoningPatternType): ReasoningTrace[] { return this.getSessionTraces().filter(t => t.patterns?.some(p => p.type === patternType) ); }
+  getSessionId(): string { return this.sessionId; }
 }
-
-// Singleton instance for default usage
 export const reasoningCapture = new ReasoningCapture();

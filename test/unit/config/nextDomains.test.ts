@@ -4,25 +4,20 @@ import {
 } from '../../../src/config/nextDomains.js';
 
 describe('next-release domain flag', () => {
-  it('is off by default: no domain is active with an empty environment', () => {
-    for (const id of NEXT_DOMAIN_IDS) expect(nextDomainActive(id, {})).toBe(false);
-  });
-
-  it('"1" turns every next domain on, a comma list only the named ones', () => {
-    expect(nextDomainActive('datamosh', { [NEXT_DOMAINS_ENV]: '1' })).toBe(true);
-    expect(nextDomainActive('datamosh', { [NEXT_DOMAINS_ENV]: 'datamosh' })).toBe(true);
-    expect(nextDomainActive('datamosh', { [NEXT_DOMAINS_ENV]: 'ambient' })).toBe(false);
-    expect(nextDomainActive('datamosh', { [NEXT_DOMAINS_ENV]: '0' })).toBe(false);
-  });
-
-  it('only knows the shipped ids, and never claims a release domain', () => {
-    expect(isNextDomainId('datamosh')).toBe(true);
+  it('starts empty after datamosh graduated to a live release medium', () => {
+    expect(NEXT_DOMAIN_IDS).toEqual([]);
+    expect(isNextDomainId('datamosh')).toBe(false);
     expect(isNextDomainId('p5')).toBe(false);
     expect(isNextDomainId('blender')).toBe(false);
   });
 
-  it('assertNextDomainEnabled throws a message naming the env var when off', () => {
-    expect(() => assertNextDomainEnabled('datamosh', {})).toThrow(/SINTER_NEXT_DOMAINS/);
-    expect(() => assertNextDomainEnabled('datamosh', { [NEXT_DOMAINS_ENV]: '1' })).not.toThrow();
+  it('never enables non-staged or release ids even when the env var is set', () => {
+    expect(nextDomainActive('datamosh', {})).toBe(false);
+    expect(nextDomainActive('datamosh', { [NEXT_DOMAINS_ENV]: '1' })).toBe(false);
+    expect(nextDomainActive('p5', { [NEXT_DOMAINS_ENV]: '1' })).toBe(false);
+  });
+
+  it('assertNextDomainEnabled throws a message naming the env var for non-active ids', () => {
+    expect(() => assertNextDomainEnabled('future-medium', {})).toThrow(/SINTER_NEXT_DOMAINS/);
   });
 });

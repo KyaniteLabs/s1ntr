@@ -397,4 +397,23 @@ describe('resolveChromiumExecutablePath env + install wiring', () => {
     expect(path).toBe(chromeBin);
     rmSync(home, { recursive: true, force: true });
   });
+
+  it('fails fast without invoking installer when explicit PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH is missing', () => {
+    __resetBrowserPreflightForTests();
+    process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH = '/nonexistent/chrome';
+    let installCalls = 0;
+
+    const resolved = resolveChromiumExecutablePath({
+      forceInstallAttempt: true,
+      diskProbe: () => null,
+      stderrWrite: () => {},
+      installer: () => {
+        installCalls += 1;
+        return { ok: false, message: 'should not be called', kind: 'playwright-chromium' };
+      },
+    });
+
+    expect(resolved).toBeUndefined();
+    expect(installCalls).toBe(0);
+  });
 });

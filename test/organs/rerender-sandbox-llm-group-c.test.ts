@@ -1,6 +1,6 @@
 /**
  * Group C closeout: full rerender-reevaluate on a product run made in this test, the OS-sandbox run
- * (only where user namespaces exist), and the llm cache-hit seam (skipped with reason, owned by #1423).
+ * (only where user namespaces exist), and the llm cache-hit seam injected through LLMClient.
  */
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -8,6 +8,7 @@ import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { fakeProviderEnv, runSinterAsync, startFakeProvider, type FakeProvider } from '../helpers/fakeProviderServer.js';
 import { runInSandbox } from '../../src/sandbox/index.js';
+import { LLMClient } from '../../src/llm/LLMClient.js';
 import { P5_SKETCH } from './p5Sketch.js';
 
 vi.setConfig({ testTimeout: 280_000 });
@@ -63,19 +64,44 @@ describe('sandbox: Chromium OS sandbox ON (no opt-out)', () => {
   });
 });
 
-/*
- * #1423 SEAM (coordinator owns that PR; no src/llm edits here).
- * File: src/llm/LLMClient.ts, generate path ~line 1925 (`this.cache.get(systemPrompt, userPrompt, cacheScope)`).
- * Make the cache injectable so a test can prove a hit never reaches the transport:
- *   1. constructor(config, deps?: { cache?: Pick<CacheManager,'get'|'set'> }); this.cache = deps?.cache ?? new CacheManager(...)
- *   2. test builds LLMClient with a recording cache + a transport spy, calls generate twice with identical prompts
- *   3. first call: cache.get -> null, transport called once, cache.set stored
- *   4. second call: cache.get -> hit, result.fromCache === true, transport NOT called again
- *   5. bypassCache:true, role 'harness', and image inputs must skip cache.get (already branches at that line)
- * Also seam: LLMClient.loadRoles() prints a raw stack trace on a corrupt roles/config file; return a typed ConfigError instead.
- */
 describe('llm: cache hit through LLMClient', () => {
-  it.skip('second identical generate is served from cache and the transport is not called (blocked on #1423 cache-injection seam, see comment above)', () => {
-    expect(true).toBe(false);
+  it('second identical generate is served from cache and the transport is not called', async () => {
+    const stored = new Map<string, string>();
+    const recordingCache = {
+      get: vi.fn((system: string | null | undefined, user: string | null | undefined, scope = '') => {
+        return stored.get(JSON.stringify([system, user, scope])) ?? null;
+      }),
+      set: vi.fn((system: string | null | undefined, user: string | null | undefined, value: string | null | undefined, scope = '') => {
+        stored.set(JSON.stringify([system, user, scope]), value ?? '');
+      }),
+    };
+    const client = new LLMClient({ provider: 'lmstudio', model: 'primary-model' } as never, { cache: recordingCache });
+    const internal = client as unknown as Record<string, unknown>;
+    const provider = {
+      name: 'lmstudio',
+      getModel: () => 'primary-model',
+      getConfig: () => ({ baseUrl: 'http://localhost:1234/v1', model: 'primary-model' }),
+      generate: vi.fn(async () => ({ isErr: () => false, value: { success: true, content: 'cached-code' } })),
+    };
+    internal.resolveModel = vi.fn(async () => 'primary-model');
+    internal.syncResolvedModel = vi.fn();
+    internal.detectProvider = vi.fn(() => 'lmstudio');
+    internal.getProvider = vi.fn(async () => provider);
+    internal.getFallbackProviders = vi.fn(() => []);
+
+    const first = await client.generate('sys', 'user', undefined, false);
+    const second = await client.generate('sys', 'user', undefined, false);
+
+    expect(first.fromCache).not.toBe(true);
+    expect(second.fromCache).toBe(true);
+    expect(second.code).toBe('cached-code');
+    expect(provider.generate).toHaveBeenCalledTimes(1);
+    expect(recordingCache.get).toHaveBeenCalledTimes(2);
+    expect(recordingCache.set).toHaveBeenCalledTimes(1);
+
+    const bypassed = await client.generate('sys', 'user', undefined, true);
+    expect(bypassed.fromCache).not.toBe(true);
+    expect(provider.generate).toHaveBeenCalledTimes(2);
+    expect(recordingCache.get).toHaveBeenCalledTimes(2);
   });
 });

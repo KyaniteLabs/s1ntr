@@ -1,10 +1,11 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { Page } from 'playwright';
-import { HeadlessRenderer } from '../../../src/render/HeadlessRenderer.js';
+import { HeadlessRenderer, probeFrameLit } from '../../../src/render/HeadlessRenderer.js';
 
 type TestRenderer = HeadlessRenderer & {
   context: { newPage: () => Promise<Page> };
   initialize: () => Promise<void>;
+  waitForLitCanvasScreenshot: (page: Page, timeout: number) => Promise<boolean>;
   captureScreenshot: () => Promise<{
     buffer: Buffer;
     width: number;
@@ -35,6 +36,7 @@ function makeRenderer(options: { canvasReady?: boolean; delayed?: boolean } = {}
   const renderer = new HeadlessRenderer() as TestRenderer;
   renderer.context = { newPage: vi.fn().mockResolvedValue(page) };
   renderer.initialize = vi.fn().mockResolvedValue(undefined);
+  renderer.waitForLitCanvasScreenshot = vi.fn().mockResolvedValue(true);
   renderer.captureScreenshot = vi.fn(async () => {
     events.push('captured');
     return { buffer: Buffer.from([1]), width: 100, height: 100, success: true };
@@ -65,6 +67,7 @@ function makeRendererWithBlankCanvas() {
   const renderer = new HeadlessRenderer() as TestRenderer;
   renderer.context = { newPage: vi.fn().mockResolvedValue(page) };
   renderer.initialize = vi.fn().mockResolvedValue(undefined);
+  renderer.waitForLitCanvasScreenshot = vi.fn().mockResolvedValue(false);
   renderer.captureScreenshot = vi.fn(async () => {
     events.push('captured');
     return { buffer: Buffer.from([1]), width: 100, height: 100, success: true };
@@ -79,12 +82,7 @@ describe('HeadlessRenderer readiness', () => {
     vi.stubGlobal('requestAnimationFrame', () => 7);
     vi.stubGlobal('cancelAnimationFrame', cancel);
     try {
-      const page = { exposeFunction: vi.fn(async () => {}),
-        evaluate: async (callback: (timeout: number) => unknown, timeout: number) => callback(timeout),
-        waitForTimeout: vi.fn(async () => {}) } as unknown as Page;
-      const renderer = new HeadlessRenderer() as unknown as {
-        waitForFirstFrame: (page: Page, timeout: number) => Promise<boolean> };
-      expect(await renderer.waitForFirstFrame(page, 30)).toBe(false);
+      expect(await probeFrameLit(30)).toBe(false);
       expect(cancel).toHaveBeenCalledWith(7);
     } finally {
       vi.unstubAllGlobals();
@@ -107,13 +105,7 @@ describe('HeadlessRenderer readiness', () => {
     });
     vi.stubGlobal('cancelAnimationFrame', vi.fn());
     try {
-      const page = { exposeFunction: vi.fn(async () => {}),
-        evaluate: async (callback: (timeout: number) => unknown, timeout: number) => callback(timeout),
-        waitForTimeout: vi.fn(async () => {}) } as unknown as Page;
-      const renderer = new HeadlessRenderer() as unknown as {
-        waitForFirstFrame: (page: Page, timeout: number) => Promise<boolean> };
-      expect(await renderer.waitForFirstFrame(page, 250)).toBe(true);
-      expect(page.waitForTimeout).not.toHaveBeenCalled();
+      expect(await probeFrameLit(250)).toBe(true);
     } finally {
       vi.unstubAllGlobals();
     }

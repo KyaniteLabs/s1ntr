@@ -12,6 +12,7 @@ import {
   type LayerManager,
   createLayer,
   createComposition,
+  ProjectSerializer,
   p5Adapter,
   toneAdapter,
   exportProject,
@@ -155,7 +156,8 @@ function main() {
   console.log(`✓ HTML exported to ${htmlPath}`);
 
   // Export project
-  const project = engine.exportProject('Programmatic Demo');
+  const project = new ProjectSerializer().exportProject(engine, { includeAssets: true });
+  project.composition.metadata.name = 'Programmatic Demo';
   const projectPath = path.join(outputDir, 'composition-programmatic.json');
   writeFileSync(projectPath, JSON.stringify(project, null, 2));
   console.log(`✓ Project saved to ${projectPath}`);
