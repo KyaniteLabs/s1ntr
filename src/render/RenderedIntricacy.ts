@@ -8,6 +8,7 @@ export interface RenderedIntricacyMeasure {
   readonly height: number;
   readonly fineEdgeDensity: number;
   readonly activeMacroZones: number;
+  readonly uniformFlatBlocks?: number;
   readonly tonalBandCount: number;
   readonly chromaticClusters: number;
   readonly sharpnessRatio?: number;
@@ -213,8 +214,11 @@ export function analyzePixelsForIntricacy(early: DecodedImagePixels, late?: Deco
   const globalMean = total > 0 ? lumSum / total : 0;
   const earlyBlocks = macroBlockStats(early, step);
   let activeMacroZones = 0;
+  let uniformFlatBlocks = 0;
   for (let i = 0; i < 16; i++) {
-    if (earlyBlocks.stds[i]! >= 0.04 || Math.abs(earlyBlocks.means[i]! - globalMean) >= 0.12) {
+    const std = earlyBlocks.stds[i]!;
+    if (std < 0.010) uniformFlatBlocks += 1;
+    if (std >= 0.032 || (std >= 0.012 && Math.abs(earlyBlocks.means[i]! - globalMean) >= 0.14)) {
       activeMacroZones += 1;
     }
   }
@@ -257,6 +261,11 @@ export function analyzePixelsForIntricacy(early: DecodedImagePixels, late?: Deco
   if (isBlurryField) {
     rawIntricacy = Math.min(rawIntricacy, 0.48);
   }
+  // Reject flat minimalist slabs: mostly uniform blocks with minimal geometric edge density.
+  const isMostlyFlatSlab = width >= 240 && height >= 240 && uniformFlatBlocks >= 10 && fineEdgeDensity < 0.022;
+  if (isMostlyFlatSlab) {
+    rawIntricacy = Math.min(rawIntricacy, 0.46);
+  }
   const intricacyScore = Math.round(rawIntricacy * 1000) / 1000;
 
   return {
@@ -264,6 +273,7 @@ export function analyzePixelsForIntricacy(early: DecodedImagePixels, late?: Deco
     height,
     fineEdgeDensity,
     activeMacroZones,
+    uniformFlatBlocks,
     tonalBandCount,
     chromaticClusters,
     sharpnessRatio: Math.round(sharpnessRatio * 1000) / 1000,
@@ -323,6 +333,9 @@ export function renderedIntricacyProblem(domain: string, measure: RenderedIntric
   }
   if ((measure.softGradDensity ?? 0) > 0.15 && (measure.sharpnessRatio ?? 1) < 0.72) {
     return `your rendered frame reads as soft low-pass blurred gradients (sharpness ratio ${(measure.sharpnessRatio ?? 0).toFixed(2)} < 0.72, ${formatRenderedIntricacyFacts(measure, domain)}). Sharpen edges into crisp filaments, contour ribs, or geometric articulation.`;
+  }
+  if ((measure.uniformFlatBlocks ?? 0) >= 10 && measure.fineEdgeDensity < 0.022) {
+    return `your rendered frame leaves too much of the canvas as unarticulated flat fill (${formatRenderedIntricacyFacts(measure, domain)}). Layer Meso structural subdivisions (calibrated rings/ticks, contour ribs, section hatching, streamlines, or small-multiple axes) and Micro surface detail while keeping one intentional margin.`;
   }
   if (
     ANIMATED_INTRICACY_DOMAINS.has(domain)

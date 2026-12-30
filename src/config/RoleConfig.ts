@@ -173,6 +173,7 @@ export async function loadRoleConfig(
     for (const [model, caps] of Object.entries(merged.capabilities)) { CapabilityRegistry.override(model, caps); }
   }
   warnIfOpenAiEnvIgnored(merged);
+  warnIfUnprefixedRoleEnvIgnored();
   const generatorProjectRoute = projectChangesRoute('generator');
   const generator = resolveRole('generator', merged, generatorProjectRoute);
   const inheritedRouteChanged = generatorProjectRoute
@@ -214,6 +215,21 @@ function warnIfOpenAiEnvIgnored(_fileConfig: RoleConfigFile | null): void {
     `SINTER_LLM_API_KEY and ~/.sinter/config.json. ` +
     `Set those instead to route the generator.`,
   );
+}
+const UNPREFIXED_ROLE_ENV_KEYS = [
+  'GENERATOR_MODEL', 'GENERATOR_PROVIDER', 'GENERATOR_BASE_URL', 'GENERATOR_API_KEY',
+  'EVALUATOR_MODEL', 'EVALUATOR_PROVIDER', 'EVALUATOR_BASE_URL', 'EVALUATOR_API_KEY',
+  'HARNESS_MODEL', 'HARNESS_PROVIDER', 'HARNESS_BASE_URL', 'HARNESS_API_KEY',
+  'STUDIO_MODEL', 'STUDIO_PROVIDER', 'STUDIO_BASE_URL', 'STUDIO_API_KEY',
+] as const;
+function warnIfUnprefixedRoleEnvIgnored(): void {
+  for (const key of UNPREFIXED_ROLE_ENV_KEYS) {
+    if (!process.env[key] || firstEnvValue([key])) continue;
+    emitOverrideNotice(
+      `[config] ${key} detected but ignored — Sinter reads SINTER_${key} ` +
+      `(and ~/.sinter/config.json unless SINTER_CONFIG_PATH overrides it).`,
+    );
+  }
 }
 export function resolveThinkingConfig(fileThinking?: ThinkingConfig): ThinkingConfig {
   const fromEnv = firstEnvValue(['LLM_THINKING_EFFORT', 'REASONING_EFFORT', 'LLM_THINKING']);
@@ -335,11 +351,12 @@ async function loadConfigFile(): Promise<RoleConfigFile | null> {
     const content = await readFile(configPath, 'utf-8');
     const parsed: unknown = JSON.parse(content);
     if (!isObj(parsed)) {
-      throw new FatalRoleConfigError('USER_CONFIG_INVALID', `${configPath}: user config must contain a JSON object`);
+      throw new FatalRoleConfigError('USER_CONFIG_INVALID', `${configPath}: Invalid user config structure`);
     }
     return parsed as unknown as RoleConfigFile;
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') { return null; }
+    if (error instanceof FatalRoleConfigError) throw error;
     const message = error instanceof Error ? error.message : String(error);
     throw new FatalRoleConfigError('USER_CONFIG_INVALID', `${configPath}: ${message}`);
   }

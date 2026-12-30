@@ -19,8 +19,9 @@ describe('check-provider-catalog diffCatalog', () => {
     expect(diffCatalog(picker('minimax'), MINIMAX_LIVE_20261110)).toEqual({ newer: [], unlisted: [] });
   });
 
-  it('the refreshed picker carries GLM 5.3 and 5.3 Flash', () => {
-    expect(diffCatalog(picker('glm'), GLM_LIVE_20261110).newer).toEqual(['glm-5-turbo', 'glm-5.2', 'glm-5.3-flashx']);
+  it('the refreshed picker carries GLM 5.4, GLM 5.3, and 5.3 Flash', () => {
+    expect(picker('glm')).toContain('glm-5.4');
+    expect(diffCatalog(picker('glm'), ['glm-5.4', ...GLM_LIVE_20261110]).newer).toEqual(['glm-5-turbo', 'glm-5.2', 'glm-5.3-flashx']);
   });
 
   it('matches case-insensitively', () => {

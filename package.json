@@ -62,6 +62,7 @@
     "check:examples": "node scripts/ci/smoke-composition-examples.mjs",
     "check:doc-links": "node scripts/ci/check-doc-links.mjs",
     "check:stage1": "node scripts/ci/check-stage1-engineering.mjs",
+    "check:ratchets": "node scripts/ci/check-anti-regression-ratchets.mjs",
     "check:provider-catalog": "tsx scripts/ci/check-provider-catalog.ts",
     "check:sinter-contracts": "node scripts/ci/check-sinter-shared-artifacts.mjs",
     "check:recursive-contract": "vitest run --coverage=false test/unit/runtime-core/RecursiveImprovementContract.test.ts test/unit/runtime-core/SelfImprovementRuntime.test.ts",

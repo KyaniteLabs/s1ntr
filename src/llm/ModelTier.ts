@@ -55,20 +55,35 @@ const MODEL_TIERS: Record<string, ModelTier> = {
   'claude-3-haiku': 'medium',
   'gpt-3.5-turbo': 'medium',
   'gpt-4o-mini': 'medium',
+  'gpt-5.4-nano': 'medium',
+  'gpt-5-nano': 'medium',
+  'glm-4.7-flash': 'medium',
+  'glm-4.7': 'medium',
+  'glm-4.5-air': 'medium',
+  'glm-4.5': 'medium',
   'qwen': 'local',
   'qwen2.5': 'local',
+  'qwen2.5-3b': 'local',
   'qwen3': 'local',
   'llama': 'local',
   'llama-3': 'local',
+  'llama3.2-3b': 'local',
   'mistral': 'local',
   'mixtral': 'local',
   'phi': 'local',
   'gemma': 'local',
   'qwen2.5-0.5b': 'tiny',
   'qwen2.5-1.5b': 'tiny',
+  'lfm-3-1.7b': 'tiny',
+  'lfm3-1.7b': 'tiny',
+  'solar-mini': 'local',
+  'llama3.2-1b': 'tiny',
   'phi-2': 'tiny',
   'tinyllama': 'tiny',
 };
+export function isFreeTierModel(model?: string): boolean { return /(?::free|\/free|-free)$/i.test((model ?? '').trim()); }
+const MODEL_TIER_ENTRIES: ReadonlyArray<readonly [string, ModelTier]> = Object.entries(MODEL_TIERS)
+  .sort((a, b) => b[0].length - a[0].length);
 const TIER_PROFILES: Record<ModelTier, ModelProfile> = {
   flagship: {
     tier: 'flagship',
@@ -98,15 +113,18 @@ const TIER_PROFILES: Record<ModelTier, ModelProfile> = {
 };
 export function detectModelTier(config: LLMConfig): ModelTier {
   const modelLower = config.model?.toLowerCase() || '';
-  if (MODEL_TIERS[modelLower]) { return MODEL_TIERS[modelLower]; }
-  for (const [key, tier] of Object.entries(MODEL_TIERS)) {
-    if (modelLower.includes(key)) { return tier; }
+  const clampFree = (tier: ModelTier): ModelTier => (isFreeTierModel(modelLower) && tier === 'flagship' ? 'medium' : tier);
+  if (MODEL_TIERS[modelLower]) { return clampFree(MODEL_TIERS[modelLower]); }
+  for (const [key, tier] of MODEL_TIER_ENTRIES) {
+    if (modelLower.includes(key)) { return clampFree(tier); }
   }
-  if (config.maxTokens && config.maxTokens > 100000) { return 'flagship'; }
+  if (/\b(?:0\.5|1|1\.5|1\.7|2)b\b/i.test(modelLower)) { return 'tiny'; }
+  if (/\b(?:3|4|7|8|9|12|14)b\b/i.test(modelLower)) { return 'local'; }
+  if (config.maxTokens && config.maxTokens > 100000) { return clampFree('flagship'); }
   if (config.maxTokens && config.maxTokens > 50000) { return 'medium'; }
   if (config.maxTokens && config.maxTokens < 10000) { return 'tiny'; }
   const baseUrl = config.baseUrl?.toLowerCase() || '';
-  if (baseUrl.includes('anthropic') || baseUrl.includes('openai.com')) { return 'flagship'; }
+  if (baseUrl.includes('anthropic') || baseUrl.includes('openai.com')) { return clampFree('flagship'); }
   if (baseUrl.includes('localhost') || baseUrl.includes('127.0.0.1') || baseUrl.includes('ollama')) { return 'local'; }
   return 'medium';
 }

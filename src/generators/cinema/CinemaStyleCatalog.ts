@@ -364,6 +364,6 @@ export function deriveCinemaDirection(prompt: string, opts: { style?: string } =
       ? [...matched.recommendedCalls, 's.draw.contourLines', 's.draw.layeredPlate', 's.draw.kineticType']
       : wantsTechnicalHud
         ? ['s.draw.contourLines', 's.draw.fieldStreamlines', 's.draw.reticle', 's.draw.blueprintDimension', 's.draw.layeredPlate', 's.draw.swissTitle']
-        : ['s.draw.contourLines', 's.draw.fieldStreamlines', 's.draw.layeredPlate', 's.draw.cutoutPolygon', 's.draw.halftoneField', 's.draw.swissTitle'],
+        : ['s.draw.editorialGrid', 's.draw.contourLines', 's.draw.fieldStreamlines', 's.draw.architecturalRelief', 's.draw.vernierDial', 's.draw.swissTitle'],
   };
 }

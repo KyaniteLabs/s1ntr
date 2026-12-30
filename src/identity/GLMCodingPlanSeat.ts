@@ -21,7 +21,7 @@ export interface GLMCodingPlanOwnerProvenanceSubject {
   readonly keychainAccount: typeof GLM_CODING_PLAN_KEYCHAIN_ACCOUNT;
   readonly seatId: string;
   readonly provider: 'glm';
-  readonly model: typeof GLM_CODING_PLAN_MODEL;
+  readonly model: GLMCodingPlanModel;
   readonly endpointDigest: string;
   readonly credentialDigest: string;
   readonly ownerKeyId: string;
@@ -112,7 +112,10 @@ export function provisionGLMCodingPlanOwnerProvenance(input: {
   readonly credentialResolver?: GLMCodingPlanCredentialResolver;
   readonly provenancePath?: string;
   readonly ownerPublicKeyPath?: string;
+  readonly model?: GLMCodingPlanModel;
 }): GLMCodingPlanOwnerProvenance {
+  const model = input.model ?? GLM_CODING_PLAN_MODEL;
+  if (!isGLMCodingPlanModel(model)) throw new Error('GLM_CODING_PLAN_MODEL_NOT_ON_PLAN');
   const now = input.now ?? new Date();
   const expiresAt = Date.parse(input.expiresAt);
   if (!Number.isFinite(now.getTime()) || !Number.isFinite(expiresAt) || expiresAt <= now.getTime()) { throw new Error('GLM_CODING_PLAN_OWNER_PROVENANCE_EXPIRY_INVALID'); }
@@ -121,7 +124,7 @@ export function provisionGLMCodingPlanOwnerProvenance(input: {
     schemaVersion: 'glm-coding-plan-owner-provenance.v1', product: 'zai-coding-plan',
     keychainService: GLM_CODING_PLAN_KEYCHAIN_SERVICE,
     keychainAccount: GLM_CODING_PLAN_KEYCHAIN_ACCOUNT, seatId: input.seatId,
-    provider: 'glm', model: GLM_CODING_PLAN_MODEL, endpointDigest: endpointDigest(),
+    provider: 'glm', model, endpointDigest: endpointDigest(),
     credentialDigest: sha256Hex(credential), ownerKeyId: sha256Hex(input.ownerPublicKeyPem),
     issuedAt: now.toISOString(), expiresAt: input.expiresAt, nonce: mintNonce(),
   });
@@ -156,7 +159,7 @@ export function loadGLMCodingPlanOwnerProvenance(input: {
     || subject.keychainService !== GLM_CODING_PLAN_KEYCHAIN_SERVICE
     || subject.keychainAccount !== GLM_CODING_PLAN_KEYCHAIN_ACCOUNT
     || subject.seatId !== input.seatId || subject.provider !== 'glm'
-    || subject.model !== GLM_CODING_PLAN_MODEL || subject.endpointDigest !== endpointDigest()
+    || !isGLMCodingPlanModel(subject.model) || subject.endpointDigest !== endpointDigest()
     || subject.credentialDigest !== sha256Hex(credential) || subject.ownerKeyId !== sha256Hex(publicKey)
     || !Number.isFinite(now.getTime()) || !Number.isFinite(issuedAt) || !Number.isFinite(expiresAt)
     || issuedAt > now.getTime() || expiresAt <= now.getTime()

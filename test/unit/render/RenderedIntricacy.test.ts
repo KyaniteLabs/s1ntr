@@ -122,4 +122,26 @@ describe('RenderedIntricacy', () => {
     expect(revPrompt).toContain('MEASURED RENDERED FRAME INTRICACY:');
     expect(revPrompt).toContain('early->late block shift');
   });
+
+  it('caps unarticulated two-rectangle flat canvases and triggers the flat-fill revision directive', () => {
+    const w = 320;
+    const h = 240;
+    const flat = new Uint8Array(w * h * 4);
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        const i = (y * w + x) * 4;
+        const inSlabA = x >= 24 && x < 76 && y >= 48 && y < 188;
+        const inSlabB = x >= 88 && x < 142 && y >= 62 && y < 176;
+        if (inSlabA) { flat[i] = 20; flat[i + 1] = 26; flat[i + 2] = 36; }
+        else if (inSlabB) { flat[i] = 38; flat[i + 1] = 88; flat[i + 2] = 124; }
+        else { flat[i] = 242; flat[i + 1] = 240; flat[i + 2] = 234; }
+        flat[i + 3] = 255;
+      }
+    }
+    const measure = analyzePixelsForIntricacy({ width: w, height: h, data: flat });
+    expect(measure.uniformFlatBlocks).toBeGreaterThanOrEqual(10);
+    expect(measure.activeMacroZones).toBeLessThan(8);
+    expect(measure.intricacyScore).toBeLessThanOrEqual(0.46);
+    expect(renderedIntricacyProblem('cinema', measure)).toMatch(/unarticulated flat fill/);
+  });
 });

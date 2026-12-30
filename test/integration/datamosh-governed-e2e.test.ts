@@ -11,6 +11,7 @@ import { createTestLiminalOwnerReviewAuthority } from '../../src/runtime-core/Li
 import { HeadlessRenderer } from '../../src/render/HeadlessRenderer.js';
 import { buildSandboxedCommand, hostSandboxDeps } from '../../src/render/BlenderSandbox.js';
 import { renderDatamosh } from '../../src/render/DatamoshRenderer.js';
+import { assertNextDomainEnabled, isNextDomainId } from '../../src/config/nextDomains.js';
 
 // End to end through the real governed entrypoint: runProductionCliGenerate -> real runtime ->
 // generate -> real validation -> real HeadlessRenderer (real ffmpeg bitstream edit) -> real judge path.
@@ -116,11 +117,9 @@ d('datamosh through the governed production entrypoint', () => {
     expect(readdirSync(outputDir)).toEqual([]);
   });
 
-  it('with the flag off, refuses before any runtime or provider call', async () => {
-    vi.stubEnv('SINTER_NEXT_DOMAINS', '');
-    const factory = vi.fn();
-    await expect(runProductionCliGenerate({ prompt: 'x', domain: 'datamosh', outputRoot: tmp('e2e-off-') }, factory as never))
-      .rejects.toThrow(/NEXT_DOMAIN_DISABLED:datamosh.*SINTER_NEXT_DOMAINS/);
-    expect(factory).not.toHaveBeenCalled();
+  it('datamosh has graduated from nextDomains while assertNextDomainEnabled still fails closed for unreleased domains', () => {
+    expect(isNextDomainId('datamosh')).toBe(false);
+    expect(() => assertNextDomainEnabled('unreleased-next-domain', { SINTER_NEXT_DOMAINS: '' }))
+      .toThrow(/NEXT_DOMAIN_DISABLED:unreleased-next-domain.*SINTER_NEXT_DOMAINS/);
   });
 });

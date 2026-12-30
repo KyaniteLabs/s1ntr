@@ -2889,15 +2889,32 @@ else if (cmd === 'garden' && cmdArgs[0] === 'start') {
   const { resolveDreamQueuePath, resolveGardenPidPath } = await import('../dist/dreaming/dreamQueuePath.js'); const queuePath = resolveDreamQueuePath();
   const dreamQueue = new DreamQueue({ persistPath: queuePath }); const gardenPidPath = resolveGardenPidPath(); fs.mkdirSync(path.dirname(gardenPidPath), { recursive: true });
   fs.writeFileSync(gardenPidPath, JSON.stringify({ pid: process.pid, startedAt: new Date().toISOString() }));
-  process.on('exit', () => { try { fs.rmSync(gardenPidPath, { force: true }); } catch { /* best effort */ } }); process.on('SIGTERM', () => { process.exit(0); });
+  let keepAlive;
+  let gardener;
+  let shuttingDown = false;
+  let cycleCount = 0;
+  const shutdownGarden = (withSummary = false) => {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    if (keepAlive) clearInterval(keepAlive);
+    gardener?.stop();
+    sinterFs.close();
+    if (withSummary) {
+      console.log(''); console.log(`  Garden stopped after ${cycleCount} cycles.`);
+    }
+    process.exit(0);
+  };
+  process.on('exit', () => { try { fs.rmSync(gardenPidPath, { force: true }); } catch { /* best effort */ } });
+  process.on('SIGTERM', () => { shutdownGarden(false); });
+  process.on('SIGINT', () => { shutdownGarden(true); });
   const { creativeWeaknessesPath } = await import('../dist/autonomy/CreativeWeaknessEmitter.js');
-  const gardener = new AutonomousGardener({ mode, totalBudget: 100, dreamQueue, weaknessStorePath: creativeWeaknessesPath() });
+  gardener = new AutonomousGardener({ mode, totalBudget: 100, dreamQueue, weaknessStorePath: creativeWeaknessesPath() });
   try {
     const { TasteLearningService } = await import('../dist/learning/TasteLearningService.js'); const weights = new TasteLearningService(sinterFs).loadLatestModel();
     if (weights) { gardener.loadTasteModel(weights); console.log('  taste model: loaded — replay bias ACTIVE'); } else { console.log('  taste model: none persisted yet — replay bias inactive'); }
   } catch (err) { console.log(`  taste model: hydration unavailable (${err?.message ?? err})`); }
-  console.log(''); console.log(`=== Garden Started (mode: ${mode}) ===`); console.log(`  Budget: 100 units  Press Ctrl+C to stop`); console.log(''); let cycleCount = 0;
-  const keepAlive = setInterval(() => {}, 60_000);
+  console.log(''); console.log(`=== Garden Started (mode: ${mode}) ===`); console.log(`  Budget: 100 units  Press Ctrl+C to stop`); console.log('');
+  keepAlive = setInterval(() => {}, 60_000);
   gardener.start(
     () => { const a = hooks.getArchive(); return a.getAllCells(); },
     () => axes,
@@ -2909,8 +2926,6 @@ else if (cmd === 'garden' && cmdArgs[0] === 'start') {
       if (result.stagnation.isStagnant) { console.log(`    ⚠ Stagnation: ${(result.stagnation.severity * 100).toFixed(0)}%`); }
     },
   ).finally(() => { clearInterval(keepAlive); });
-  process.on('SIGTERM', () => { clearInterval(keepAlive); gardener.stop(); sinterFs.close(); process.exit(0); });
-  process.on('SIGINT', () => { clearInterval(keepAlive); gardener.stop(); sinterFs.close(); console.log(''); console.log(`  Garden stopped after ${cycleCount} cycles.`); process.exit(0); });
 }
 else if (cmd === 'garden' && cmdArgs[0] === 'experiment') {
   const file = cmdArgs[1];

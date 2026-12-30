@@ -16,6 +16,7 @@ import type { Browser, Page } from 'playwright';
 import { HTMLWrapper } from '../../src/utils/htmlWrapper.js';
 import { resolveChromiumExecutablePath, isPuppeteerChromeCompatible } from '../../src/utils/browserAssetFallbacks.js';
 import { vendorRoot } from '../../src/utils/vendorAssets.js';
+import { SOFTWARE_WEBGL_ARGS } from '../../src/security/SandboxConfig.js';
 
 const P5_CODE = `
 function setup() {
@@ -109,7 +110,7 @@ describe('offline rendering of vendored artifacts (#924)', () => {
     browser = await chromium.launch({
       headless: true,
       ...(executablePath && isPuppeteerChromeCompatible(executablePath) ? { executablePath } : {}),
-      args: ['--no-sandbox', '--disable-dev-shm-usage'],
+      args: ['--no-sandbox', '--disable-dev-shm-usage', ...SOFTWARE_WEBGL_ARGS],
     });
   }, 60_000);
 
@@ -119,7 +120,7 @@ describe('offline rendering of vendored artifacts (#924)', () => {
   });
 
   async function renderOffline(path: string, probe: (page: Page) => Promise<{ nonBlank: boolean; detail: string }>): Promise<void> {
-    const page = await browser.newPage();
+    const page = await browser.newPage({ viewport: { width: 800, height: 600 } });
     try {
       // Network egress BLOCKED: only the loopback artifact server may answer.
       await page.route('**/*', (route) => {

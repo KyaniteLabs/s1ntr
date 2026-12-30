@@ -100,7 +100,8 @@ export function takeOverStaleFileLock(lockPath: string, staleMs = LEASE_STALE_MS
   }
 }
 const realSetTimeout = globalThis.setTimeout.bind(globalThis);
-const monotonicNow = () => performance.now();
+const realPerformanceNow = globalThis.performance.now.bind(globalThis.performance);
+const monotonicNow = () => realPerformanceNow();
 const sleep = (ms: number) => new Promise(resolve => realSetTimeout(resolve, ms));
 const code = (error: unknown) => (error as NodeJS.ErrnoException).code;
 const sleepSyncMs = (ms: number) => {

@@ -1,4 +1,3 @@
-import { createHash } from 'node:crypto';
 import { parse as parseBabel, type ParserOptions } from '@babel/parser';
 import type { EngineDomainString } from '../../types/domains.js';
 import { hasThinkTags, fencedBlocks, splitThinking } from '../../llm/ModelOutput.js';
@@ -153,17 +152,37 @@ export function detectContamination(code: string): string[] { return hasThinkTag
 const MAX_JS_PARSE_BYTES = 524_288;
 const MAX_ATTACH_COMMENTS = 2_000;
 const AST_CACHE_MAX_ENTRIES = 4;
-const MAX_AST_CACHE_BYTES = 128 * 1024;
+const MAX_AST_CACHE_BYTES = MAX_JS_PARSE_BYTES;
+const MAX_TRANSIENT_SCAN_CACHE_BYTES = 4 * 1024 * 1024;
 const BLANK_JS_CACHE_MAX_ENTRIES = 8;
 const JS_AST_FACTS_CACHE_MAX_ENTRIES = 8;
 const MARKUP_WALK_CACHE_MAX_ENTRIES = 4;
 const STRIP_MARKUP_CACHE_MAX_ENTRIES = 4;
 export const VALIDATOR_CACHE_MAX_BYTES = 256 * 1024;
-export const VALIDATOR_RESULT_CACHE_MAX_ENTRIES = 16;
 export const VALIDATOR_RESULT_CACHE_MAX_BYTES = 512 * 1024;
+export const VALIDATOR_RESULT_CACHE_MAX_ENTRIES = 16;
+function mixHash32(h: number): number {
+  h ^= h >>> 16;
+  h = Math.imul(h, 0x7feb352d);
+  h ^= h >>> 15;
+  h = Math.imul(h, 0x846ca68b);
+  h ^= h >>> 16;
+  return h >>> 0;
+}
 export function validatorCacheKey(code: string, prefix = ''): string {
   if (code.length <= 512) return `${prefix}\0raw:${code.length}:${code}`;
-  return `${prefix}\0sha256:${code.length}:${createHash('sha256').update(code, 'utf16le').digest('hex')}`;
+  let h0 = 0x811c9dc5;
+  let h1 = 0x9e3779b9;
+  let h2 = 0x85ebca6b;
+  let h3 = 0xc2b2ae35;
+  for (let i = 0; i < code.length; i += 1) {
+    const ch = code.charCodeAt(i);
+    h0 = Math.imul(h0 ^ ch, 0x01000193);
+    h1 = Math.imul(h1 ^ (ch + i), 0x85ebca6b);
+    h2 = Math.imul(h2 ^ (ch ^ (i >>> 1)), 0xc2b2ae35);
+    h3 = Math.imul(h3 ^ (ch * 31 + (i & 255)), 0x27d4eb2f);
+  }
+  return `${prefix}\0h128:${code.length}:${mixHash32(h0).toString(16).padStart(8, '0')}${mixHash32(h1).toString(16).padStart(8, '0')}${mixHash32(h2).toString(16).padStart(8, '0')}${mixHash32(h3).toString(16).padStart(8, '0')}`;
 }
 export function validatorLruGet<K, V>(cache: Map<K, V>, key: K): V | undefined {
   const value = cache.get(key);
@@ -206,6 +225,9 @@ function buildParseOptionsKey(options?: ParserOptions): string | null {
 }
 const parseJsFastCache = new Map<string, ReturnType<typeof parseBabel>>();
 const blankJsCache = new Map<string, string>();
+const stripJsCommentsCache = new Map<string, string>();
+let lastStripCommentsSrc = '';
+let lastStripCommentsOut = '';
 const jsAstFactsCache = new Map<string, JsAstFacts>();
 const markupWalkCache = new Map<string, MarkupWalk>();
 const stripToMarkupCache = new Map<string, string>();
@@ -222,6 +244,9 @@ export function clearTransientAstCaches(): void {
   markupWalkCache.clear();
   stripToMarkupCache.clear();
   blankJsCache.clear();
+  stripJsCommentsCache.clear();
+  lastStripCommentsSrc = '';
+  lastStripCommentsOut = '';
   jsAstFactsCache.clear();
 }
 function countCommentMarkers(source: string): number {
@@ -240,9 +265,10 @@ export function parseJsFast(source: string, options?: ParserOptions): ReturnType
   if (source.length > MAX_JS_PARSE_BYTES) {
     throw new Error(`JS source exceeds parse limit (${source.length} > ${MAX_JS_PARSE_BYTES} bytes)`);
   }
+  const overCommentLimit = countCommentMarkers(source) > MAX_ATTACH_COMMENTS;
   const attachComment = options?.attachComment !== undefined
     ? options.attachComment
-    : countCommentMarkers(source) <= MAX_ATTACH_COMMENTS;
+    : !overCommentLimit;
   const resolvedOpts: ParserOptions = { ...options, attachComment };
   const canCache = transientCacheDepth > 0 && source.length <= MAX_AST_CACHE_BYTES;
   const optKey = canCache ? buildParseOptionsKey(resolvedOpts) : null;
@@ -251,8 +277,8 @@ export function parseJsFast(source: string, options?: ParserOptions): ReturnType
     const cached = validatorLruGet(parseJsFastCache, cacheKey);
     if (cached !== undefined) return cached;
   }
-  const parseInput = !attachComment && countCommentMarkers(source) > MAX_ATTACH_COMMENTS
-    ? scanJsCommentsAndStrings(source, { blankStrings: false, preserveUnterminatedBlockComment: true })
+  const parseInput = !attachComment && overCommentLimit
+    ? stripJsCommentsSafe(source)
     : source;
   const ast = parseBabel(parseInput, resolvedOpts);
   if (cacheKey !== null) { validatorLruSet(parseJsFastCache, cacheKey, ast, AST_CACHE_MAX_ENTRIES); }
@@ -1946,26 +1972,49 @@ export function scanJsCommentsAndStrings(source: string, options: JsScanOptions)
   return scanJsCommentsAndStringsWithStatus(source, options).text;
 }
 export function stripJsCommentsSafe(source: string): string {
-  if (source.length > MAX_JS_PARSE_BYTES || countCommentMarkers(source) > MAX_ATTACH_COMMENTS) {
-    return scanJsCommentsAndStrings(source, { blankStrings: false, preserveUnterminatedBlockComment: true });
+  if (source.length <= MAX_JS_PARSE_BYTES && source === lastStripCommentsSrc) {
+    return lastStripCommentsOut;
   }
-  try {
-    const ast = parseBabel(source, { sourceType: 'unambiguous', allowReturnOutsideFunction: true, errorRecovery: true, attachComment: true, plugins: ['jsx', 'typescript'], });
-    const comments = ast.comments ?? [];
-    if (comments.length === 0) return source;
-    const chars = source.split('');
-    for (const c of comments) {
-      if (typeof c.start !== 'number' || typeof c.end !== 'number') continue;
-      if (c.type === 'CommentBlock' && !source.slice(c.start, c.end).endsWith('*/')) continue;
-      for (let i = c.start; i < c.end && i < chars.length; i += 1) {
-        if (chars[i] !== '\n' && chars[i] !== '\r') chars[i] = ' ';
+  const canTransientCache = transientCacheDepth > 0 && source.length <= MAX_TRANSIENT_SCAN_CACHE_BYTES;
+  const cacheKey = canTransientCache ? validatorCacheKey(source) : null;
+  if (cacheKey !== null) {
+    const cached = validatorLruGet(stripJsCommentsCache, cacheKey);
+    if (cached !== undefined) return cached;
+  }
+  let result: string;
+  if (source.length > MAX_JS_PARSE_BYTES || countCommentMarkers(source) > MAX_ATTACH_COMMENTS) {
+    result = scanJsCommentsAndStrings(source, { blankStrings: false, preserveUnterminatedBlockComment: true });
+  } else {
+    try {
+      const ast = parseBabel(source, { sourceType: 'unambiguous', allowReturnOutsideFunction: true, errorRecovery: true, attachComment: true, plugins: ['jsx', 'typescript'], });
+      const comments = ast.comments ?? [];
+      if (comments.length === 0) {
+        result = source;
+      } else {
+        const chars = source.split('');
+        for (const c of comments) {
+          if (typeof c.start !== 'number' || typeof c.end !== 'number') continue;
+          if (c.type === 'CommentBlock' && !source.slice(c.start, c.end).endsWith('*/')) continue;
+          for (let i = c.start; i < c.end && i < chars.length; i += 1) {
+            if (chars[i] !== '\n' && chars[i] !== '\r') chars[i] = ' ';
+          }
+        }
+        result = chars.join('');
       }
+    } catch {
+      result = scanJsCommentsAndStrings(source, { blankStrings: false, preserveUnterminatedBlockComment: true });
     }
-    return chars.join('');
-  } catch { return scanJsCommentsAndStrings(source, { blankStrings: false, preserveUnterminatedBlockComment: true }); }
+  }
+  if (cacheKey !== null) validatorLruSet(stripJsCommentsCache, cacheKey, result, BLANK_JS_CACHE_MAX_ENTRIES);
+  if (source.length <= MAX_JS_PARSE_BYTES) {
+    lastStripCommentsSrc = source;
+    lastStripCommentsOut = result;
+  }
+  return result;
 }
 export function blankJsCommentsAndStrings(source: string): string {
-  const canCache = source.length <= VALIDATOR_CACHE_MAX_BYTES;
+  const maxBytes = transientCacheDepth > 0 ? MAX_TRANSIENT_SCAN_CACHE_BYTES : VALIDATOR_CACHE_MAX_BYTES;
+  const canCache = source.length <= maxBytes;
   const cacheKey = canCache ? validatorCacheKey(source) : null;
   if (cacheKey !== null) {
     const cached = validatorLruGet(blankJsCache, cacheKey);

@@ -132,7 +132,8 @@ export interface FileLockOptions {
   timeoutError?: (lockPath: string) => Error;
 }
 const realSetTimeout = globalThis.setTimeout.bind(globalThis);
-const monotonicNow = () => performance.now();
+const realPerformanceNow = globalThis.performance.now.bind(globalThis.performance);
+const monotonicNow = () => realPerformanceNow();
 const sleep = (ms: number) => new Promise(resolve => realSetTimeout(resolve, ms));
 async function publishFileLockAsync(lockPath: string, ownerPayload: string, allowCreateTargetDir: boolean): Promise<number | null> {
   const initPath = `${lockPath}.init-${process.pid}-${randomUUID()}`;

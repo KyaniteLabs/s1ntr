@@ -58,7 +58,7 @@ import { getActiveGeneratorOverride } from './generatorOverrideContext.js';
 import { selectApiKeyForEndpoint, selectRoleApiKeyForEndpoint } from '../config/ProviderKeyResolver.js';
 import { PROVIDER_ORDER, apiKeyEnvNamesForProvider, detectProviderLabel, firstUsableApiKey, readRuntimeEnv, apiStyleForEndpoint, sameProviderEndpoint, } from '../config/ProviderRuntime.js';
 import { compactLLMErrorProvenance, extractLLMErrorProvenance, type LLMRequestProvenance } from './ErrorProvenance.js';
-import { buildExecutorIdentity, isKnownResponseModelAlias } from '../identity/canonicalAlias.js';
+import { buildExecutorIdentity, isKnownResponseModelAlias, isLunaIdentity } from '../identity/canonicalAlias.js';
 import { decideRoleEligibility } from '../identity/roleEligibilityPolicy.js';
 import type { EligibilityPhase, ExecutorIdentity, ModelEffort } from '../identity/types.js';
 import type { ExecutorAttestationV2, ExecutorAttestationV3 } from '../identity/executorAttestation.js';
@@ -716,6 +716,16 @@ export class LLMClient {
     }
     const signed = attestation.subject;
     const responseIdentity = this.identityFor(response.model);
+    let host = '';
+    try { host = new URL(this.config.baseUrl).hostname.toLowerCase(); } catch { host = ''; }
+    const isFreeGatewayRouter = (isKiloGatewayUrl(this.config.baseUrl) || host === 'openrouter.ai' || host.endsWith('.openrouter.ai'))
+      && /(?::free|\/free|-free)$/i.test((signed.requestedIdentity.alias ?? '').trim());
+    const allowKnownAlias = isCodexProxyUrl(this.config.baseUrl) || isOwnerLanGatewayUrl(this.config.baseUrl) || isFreeGatewayRouter;
+    const isAllowedFreeRouterResponse = isFreeGatewayRouter
+      && signed.resolvedIdentity.model === 'free'
+      && Boolean(response.model && response.model.trim().length > 0)
+      && !response.model.toLowerCase().includes('luna')
+      && !isLunaIdentity(responseIdentity);
     if (signed.requestDigest !== attempt.context.requestDigest || signed.routeDigest !== attempt.context.routeDigest
       || signed.attemptOrdinal !== attempt.context.attemptOrdinal
       || signed.fallbackOrdinal !== attempt.context.fallbackOrdinal
@@ -728,10 +738,9 @@ export class LLMClient {
       || signed.resolvedIdentity.model !== attempt.context.resolvedIdentity.model
       || signed.resolvedIdentity.provider !== attempt.context.resolvedIdentity.provider
       || signed.resolvedIdentity.effort !== attempt.context.resolvedIdentity.effort
-      || signed.resolvedIdentity.provider !== responseIdentity.provider
-      || (!isCodexProxyUrl(this.config.baseUrl) && !isOwnerLanGatewayUrl(this.config.baseUrl) && signed.resolvedIdentity.model !== responseIdentity.model)
-      || ((isCodexProxyUrl(this.config.baseUrl) || isOwnerLanGatewayUrl(this.config.baseUrl))
-        && !isKnownResponseModelAlias(signed.resolvedIdentity, responseIdentity))) {
+      || (signed.resolvedIdentity.provider !== responseIdentity.provider && !isAllowedFreeRouterResponse)
+      || (!allowKnownAlias && signed.resolvedIdentity.model !== responseIdentity.model)
+      || (allowKnownAlias && !isAllowedFreeRouterResponse && !isKnownResponseModelAlias(signed.resolvedIdentity, responseIdentity))) {
       return this.blockHarnessAttempt(attempt.context, 'identity-mismatch: completion does not bind exact request, route, and response model');
     }
     const verified = authority.guard.verifyCompletion({

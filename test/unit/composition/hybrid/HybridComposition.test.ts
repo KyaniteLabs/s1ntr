@@ -323,9 +323,10 @@ describe('a beat-wired layer must answer the beat in its own pixels', () => {
     expect(thrown).toContain('seam/coherence between layers: layer 1 (kinetic) is wired to the beat but its frames do not change with the signal');
   }, 90_000);
 
-  const blocks = (n: number, w: number) => '<canvas id="c" style="position:fixed;inset:0;width:100%;height:100%"></canvas><script>(function(){var c=document.getElementById("c"),x=c.getContext("2d");'
-    + 'c.width=320;c.height=180;function f(){for(var i=0;i<' + n + ';i++){x.fillStyle="hsl("+Math.floor(Math.random()*360)+",100%,50%)";'
-    + 'x.fillRect(Math.random()*320,Math.random()*180,10+Math.random()*' + w + ',4+Math.random()*30)}requestAnimationFrame(f)}f()})()</script>';
+  const blocks = (n: number, w: number) => '<canvas id="c" style="position:fixed;inset:0;width:100%;height:100%"></canvas><script>(function(){var c=document.getElementById("c"),x=c.getContext("2d"),s=1337;'
+    + 'function r(){s=(s*1664525+1013904223)>>>0;return s/4294967296}'
+    + 'c.width=320;c.height=180;function f(){for(var i=0;i<' + n + ';i++){x.fillStyle="hsl("+Math.floor(r()*360)+",100%,50%)";'
+    + 'x.fillRect(r()*320,r()*180,10+r()*' + w + ',4+r()*30)}requestAnimationFrame(f)}f()})()</script>';
   // A high-contrast stripe keeps the flash visible to the composite's blank-frame check.
   const flash = 'var b=(window.sinterSignal&&window.sinterSignal.beat)||0;'
     + 'if(b>0.5){x.fillStyle="#fff";x.fillRect(0,0,320,180);x.fillStyle="#333";x.fillRect(0,0,32,180);requestAnimationFrame(f);return}'

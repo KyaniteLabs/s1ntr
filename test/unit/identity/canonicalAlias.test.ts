@@ -223,4 +223,23 @@ describe('provider hints that name no model family (#1748)', () => {
     expect(buildExecutorIdentity('tencent/hy4-flash:free', 'high', { providerHint: 'kilo' }))
       .toMatchObject({ provider: 'kilo' });
   });
+
+  it('resolves free-tier routers and allows dynamic free-model responses without Luna', () => {
+    expect(resolveExecutorAlias('kilo-auto/free')).toMatchObject({ ok: true, canonicalProvider: 'kilo', canonicalModel: 'free', isLuna: false });
+    expect(resolveExecutorAlias('openrouter/free')).toMatchObject({ ok: true, canonicalProvider: 'openrouter', canonicalModel: 'free', isLuna: false });
+    expect(resolveExecutorAlias('unknownvendor/tiny-canary:free', { providerHint: 'kilo' })).toMatchObject({ ok: true, canonicalProvider: 'kilo', canonicalModel: 'tiny-canary:free', isLuna: false });
+    expect(resolveExecutorAlias('unknownvendor/gpt-6-luna:free', { providerHint: 'kilo' }).ok).toBe(false);
+    expect(isKnownResponseModelAlias(
+      { provider: 'kilo', model: 'free' },
+      { provider: 'kilo', model: 'nvidia/nemotron-3.5-super-vl:free' },
+    )).toBe(true);
+    expect(isKnownResponseModelAlias(
+      { provider: 'kilo', model: 'free' },
+      { provider: 'kilo', model: 'openai/gpt-5.6-luna:free' },
+    )).toBe(false);
+    expect(isKnownResponseModelAlias(
+      { provider: 'openrouter', model: 'lfm-3-1.7b:free' },
+      { provider: 'openrouter', model: 'lfm-3-1.7b' },
+    )).toBe(true);
+  });
 });

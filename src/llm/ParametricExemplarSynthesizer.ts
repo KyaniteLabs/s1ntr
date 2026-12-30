@@ -56,50 +56,69 @@ export function synthesizeParametricExemplar(domain: string, brief: string = '')
   const focalY = Number((vec.focalPoint[1] < 0.5 ? 0.42 : 0.58).toFixed(2));
 
   if (d === 'p5') {
-    const count = 96 + (vec.seed % 48);
-    return `// BLUEPRINT: Asymmetric ${vec.spatialTopology} composition (seed ${vec.seed}, ${vec.polarity})
+    const count = 136 + (vec.seed % 48);
+    return `// BLUEPRINT: Asymmetric ${vec.spatialTopology} horological & strata composition (seed ${vec.seed}, ${vec.polarity})
 // PALETTE: bg ${bg}, ink ${fg}, mid ${mid}, accent ${acc}, highlight ${hi}
-// LAYERS: bg matte paper wash | mid stepped strata & ruled datum | fg asymmetric cantilever mass | micro registration hairlines
-// MOTION: primary ${(vec.tempoBpm / 240).toFixed(2)} Hz sweep + counter-weighted rule drift + eased shimmer
+// LAYERS: bg ruled grid & stepped strata | mid architectural colonnade & hatch relief | fg calibrated vernier dial & cantilever beam | micro registration ticks & drifting stipple
+// MOTION: primary ${(vec.tempoBpm / 240).toFixed(2)} Hz sweep + counter-rotating vernier + eased shimmer
 let grains = [];
 function setup() {
   createCanvas(windowWidth, windowHeight);
   randomSeed(${vec.seed});
   noiseSeed(${vec.seed});
-  for (let i = 0; i < ${count}; i++) grains.push({ x: random(), y: random(0.1, 0.9), r: random(1.8, 4.2), sp: random(0.004, 0.018), ph: random(TWO_PI) });
+  for (let i = 0; i < ${count}; i++) grains.push({ x: random(), y: random(0.08, 0.92), r: random(1.8, 4.4), sp: random(0.003, 0.015), ph: random(TWO_PI) });
 }
 function draw() {
   const t = millis() / 1000, fx = width * ${focalX}, fy = height * ${focalY}, S = min(width, height);
   background('${bg}');
-  // mid strata curves anchored left-to-right with asymmetric compression
-  noStroke();
-  for (let layer = 0; layer < 4; layer++) {
-    fill(lerpColor(color('${mid}'), color('${bg}'), 0.25 + layer * 0.16));
+  // bg modular hairline grid & corner registration marks
+  stroke('${fg}'); strokeWeight(0.6);
+  for (let c = 1; c < 12; c++) { const gx = (width * c) / 12; stroke('${fg}22'); line(gx, 32, gx, height - 32); }
+  for (let r = 1; r < 6; r++) { const gy = (height * r) / 6; stroke('${fg}1c'); line(32, gy, width - 32, gy); }
+  // mid stepped topographic strata with contour ink edges
+  for (let layer = 0; layer < 5; layer++) {
+    noStroke(); fill(lerpColor(color('${mid}'), color('${bg}'), 0.22 + layer * 0.14));
     beginShape(); vertex(0, height);
-    for (let x = 0; x <= width; x += 24) {
-      const bias = 0.52 + 0.18 * (x / width);
-      const lift = noise(x * 0.0035 + layer * 4.1, t * 0.025 * (layer + 1)) * S * 0.18;
-      vertex(x, height * (bias + layer * 0.055) - lift);
+    for (let x = 0; x <= width; x += 20) {
+      const bias = 0.50 + 0.17 * (x / width);
+      const lift = noise(x * 0.0036 + layer * 4.1, t * 0.022 * (layer + 1)) * S * 0.19;
+      vertex(x, height * (bias + layer * 0.048) - lift);
     }
     vertex(width, height); endShape(CLOSE);
+    noFill(); stroke('${fg}38'); strokeWeight(0.9);
+    beginShape();
+    for (let x = 0; x <= width; x += 24) {
+      const bias = 0.50 + 0.17 * (x / width);
+      const lift = noise(x * 0.0036 + layer * 4.1, t * 0.022 * (layer + 1)) * S * 0.19;
+      vertex(x, height * (bias + layer * 0.048) - lift);
+    }
+    endShape();
   }
-  // fg cantilevered planar mass and datum hairlines
+  // mid calibrated vernier dial ring
   push();
   translate(fx, fy);
-  stroke('${fg}'); strokeWeight(1.2);
-  for (let i = -3; i <= 5; i++) {
-    const yy = i * S * 0.055 + sin(t * 0.6 + i * 0.5) * 4;
-    line(-S * 0.28, yy, S * 0.18, yy);
+  noFill(); stroke('${fg}99'); strokeWeight(1.2);
+  circle(0, 0, S * 0.56); stroke('${fg}44'); circle(0, 0, S * 0.44); circle(0, 0, S * 0.30);
+  rotate(t * 0.08);
+  for (let i = 0; i < 72; i++) {
+    const a = (i / 72) * TWO_PI, r0 = i % 6 === 0 ? S * 0.24 : S * 0.262, r1 = S * 0.28;
+    stroke(i % 12 === 0 ? '${acc}' : '${fg}'); strokeWeight(i % 6 === 0 ? 1.4 : 0.7);
+    line(cos(a) * r0, sin(a) * r0, cos(a) * r1, sin(a) * r1);
   }
-  noStroke();
-  fill('${fg}'); rect(-S * 0.18, -S * 0.24, S * 0.22, S * 0.36);
-  fill('${acc}'); rect(-S * 0.04, -S * 0.12, S * 0.34, S * 0.09 + sin(t * 0.7) * 5);
-  fill('${hi}'); rect(S * 0.02, S * 0.02, S * 0.16, S * 0.03);
+  // fg architectural colonnade & diagonal hatch plinth
+  rotate(-t * 0.08);
+  fill('${fg}'); noStroke(); rect(-S * 0.20, -S * 0.24, S * 0.18, S * 0.38);
+  stroke('${hi}aa'); strokeWeight(1.0);
+  for (let h = -S * 0.22; h < S * 0.12; h += 10) line(-S * 0.19, h, -S * 0.03, h + 14);
+  noStroke(); fill('${acc}'); rect(-S * 0.06, -S * 0.11, S * 0.38, S * 0.075 + sin(t * 0.65) * 4);
+  fill('${hi}'); rect(S * 0.04, S * 0.01, S * 0.22, S * 0.022);
+  for (let b = 0; b < 6; b++) { fill('${bg}'); rect(-S * 0.17 + b * S * 0.024, -S * 0.20, S * 0.010, S * 0.18); }
   pop();
+  // micro grain & datum ticks
   noStroke();
   for (const g of grains) {
-    const gx = ((g.x + t * g.sp) % 1) * width, gy = g.y * height + sin(t * 0.9 + g.ph) * 6;
-    fill(g.r > 3.1 ? '${acc}' : '${fg}');
+    const gx = ((g.x + t * g.sp) % 1) * width, gy = g.y * height + sin(t * 0.9 + g.ph) * 5;
+    fill(g.r > 3.3 ? '${acc}' : '${fg}');
     circle(gx, gy, g.r * (0.65 + 0.35 * sin(t + g.ph)));
   }
 }`;
@@ -110,62 +129,72 @@ function draw() {
     const optics = {
       bg,
       barrel: wantsHud ? 0.035 : 0,
-      grain: Number((0.028 + ((vec.seed >>> 3) % 5) * 0.008).toFixed(3)),
-      vignette: Number((0.18 + ((vec.seed >>> 6) % 4) * 0.04).toFixed(2)),
-      bloom: Number((0.14 + ((vec.seed >>> 9) % 4) * 0.04).toFixed(2)),
+      grain: Number((0.026 + ((vec.seed >>> 3) % 5) * 0.006).toFixed(3)),
+      vignette: Number((0.14 + ((vec.seed >>> 6) % 4) * 0.03).toFixed(2)),
+      bloom: Number((0.12 + ((vec.seed >>> 9) % 4) * 0.03).toFixed(2)),
       graticule: wantsHud ? 0.18 : 0,
     };
     const rootMidi = 42 + (vec.seed % 10);
     const act1Hud = wantsHud
       ? `s.draw.reticle(s.layers.hud, 1110, 128, 38, { rings: 2, ticks: 12, angle: s.t * 0.35, color: s.rgba(s.palette[1], 0.65), label: 'CH-01' });`
-      : `s.draw.swissTitle(s.layers.hud, '01 / ESTABLISH', 88, 64, { size: 15, color: s.palette[0], bgColor: s.palette[1], align: 'left', tracking: 2.2, progress: 1, mode: 'stamp' });`;
+      : `s.draw.swissTitle(s.layers.hud, '01 / ESTABLISH', 88, 66, { size: 14, color: s.palette[0], bgColor: s.palette[1], align: 'left', tracking: 2.2, progress: 1, mode: 'stamp' });`;
     const act2Hud = wantsHud
       ? `s.draw.blueprintDimension(s.layers.hud, 280, 626, 980, 626, '${music.bpm} BPM / ${music.scale.toUpperCase()}', { color: s.palette[1], offset: 16 });`
-      : `s.draw.swissTitle(s.layers.hud, '02 / DETAIL', 88, 64, { size: 15, color: s.palette[0], bgColor: s.palette[1], align: 'left', tracking: 2.2, progress: 1, mode: 'stamp' });`;
-    const act3Hud = `s.draw.swissTitle(s.layers.hud, '${music.bpm} BPM · ${music.scale.toUpperCase()}', 88, 648, { size: 14, color: s.palette[0], bgColor: s.palette[1], align: 'left', tracking: 2, progress: 1, mode: 'stamp' });`;
-    return `// BLUEPRINT: 3-act wide->insert->lockup ${vec.spatialTopology} film (seed ${vec.seed})
+      : `s.draw.swissTitle(s.layers.hud, '02 / DETAIL', 88, 66, { size: 14, color: s.palette[0], bgColor: s.palette[1], align: 'left', tracking: 2.2, progress: 1, mode: 'stamp' });`;
+    const act3Hud = `s.draw.swissTitle(s.layers.hud, '${music.bpm} BPM · ${music.scale.toUpperCase()}', 88, 650, { size: 14, color: s.palette[0], bgColor: s.palette[1], align: 'left', tracking: 2, progress: 1, mode: 'stamp' });`;
+    return `// BLUEPRINT: 3-act wide->insert->lockup artisan ${vec.spatialTopology} monograph film (seed ${vec.seed})
 // PALETTE: ${pal.join(', ')}
-// LAYERS: bg field contours | mid streamlines & architectural plates | fg cutout focal relief & typography | hud editorial chapter line
-// ACTS: establish (0-3.4s wide) -> insert (3.4-6.8s close-up cut-on-action) -> lockup (6.8-10s resting plate)
+// LAYERS: bg editorialGrid, contours & halftone wash | mid streamlines, architecturalRelief joinery & guilloche | fg calibrated vernierDial, relief plates & high-contrast swissTitle | hud crisp folio stamp
+// ACTS: establish (0-3.4s wide architectural plate) -> insert (3.4-6.8s watchmaker vernier detail) -> lockup (6.8-10s monograph resting plate)
 const stage = SinterCinema.create({ width: 1280, height: 720, fps: 30, duration: 10, seed: ${vec.seed}, style: 'custom', optics: ${JSON.stringify(optics)}, palette: ${JSON.stringify(pal)}, bpm: ${music.bpm} });
 stage.act('establish', 0, 3.4, { transition: 'cut' }, (ctx, s) => {
-  s.cam.begin(ctx, { zoom: 1 + s.ease.outExpo(s.p) * 0.04, x: -16 + s.ease.inOutCubic(s.p) * 18 }, s.t);
-  s.draw.contourLines(s.layers.bg, (u, v) => Math.sin(u * 8 + s.t * 0.25) * 0.5 + (v - 0.5) * 0.9, { levels: 8, color: s.rgba(s.palette[2], 0.34), cols: 48, rows: 28 });
-  s.draw.fieldStreamlines(s.layers.bg, (u, v) => [Math.cos(v * 5 + s.t * 0.14) * 0.85, Math.sin(u * 4 - s.t * 0.12) * 0.35], { count: 22, steps: 20, color: s.rgba(s.palette[2], 0.18), lineWidth: 1.0 });
-  s.draw.layeredPlate(s.layers.mid, (c) => { c.rect(140, 210, 420, 320); }, { fill: s.palette[2], stroke: s.palette[1], shadowOffset: [10, 12], inkOffset: [-5, 4], inkColor: s.palette[3] });
-  s.draw.layeredPlate(s.layers.mid, (c) => { c.rect(860, 148, 280, 120); }, { fill: s.palette[4], stroke: s.palette[1], shadowOffset: [6, 8], inkOffset: [3, -3], inkColor: s.palette[2] });
-  s.draw.cutoutPolygon(s.layers.fg, [[480, 170], [920, 220], [870, 520], [450, 480]], { fill: s.palette[1], shadowOffset: [8, 10], shadowColor: s.rgba(s.palette[3], 0.28) });
-  s.draw.cutoutPolygon(s.layers.fg, [[190, 240], [340, 240], [312, 468], [174, 468]], { fill: s.palette[0], shadowOffset: [4, 5], shadowColor: s.rgba(s.palette[1], 0.22) });
-  s.draw.swissTitle(s.layers.fg, '${display}', 92, 598, { size: 78, color: s.palette[1], accentColor: s.palette[3], align: 'left', progress: s.p, mode: 'mask-rise', sub: '${labels[1]} · ${labels[2]}' });
+  s.cam.begin(ctx, { zoom: 1 + s.ease.outExpo(s.p) * 0.04, x: -12 + s.ease.inOutCubic(s.p) * 14 }, s.t);
+  s.draw.editorialGrid(s.layers.bg, { cols: 12, rows: 6, marginX: 64, marginY: 48, color: s.palette[1], alpha: 0.16 });
+  s.draw.contourLines(s.layers.bg, (u, v) => Math.sin(u * 9 + s.t * 0.24) * 0.55 + Math.cos(v * 7 - 0.3) * 0.35 + (v - 0.5) * 0.8, { levels: 12, color: s.rgba(s.palette[2], 0.36), cols: 56, rows: 32 });
+  s.draw.halftoneField(s.layers.bg, 760, 72, 456, 360, (u, v) => Math.max(0, 0.85 - Math.hypot(u - 0.5, v - 0.5) * 1.45), { step: 14, color: s.rgba(s.palette[2], 0.22) });
+  s.draw.fieldStreamlines(s.layers.mid, (u, v) => [Math.cos(v * 5 + s.t * 0.14) * 0.9, Math.sin(u * 4 - s.t * 0.12) * 0.42], { count: 36, steps: 26, color: s.rgba(s.palette[2], 0.34), lineWidth: 1.1 });
+  s.draw.architecturalRelief(s.layers.mid, 128, 176, 384, 342, { steps: 4, fill: s.palette[2], bevelColor: s.palette[4], stroke: s.palette[1], shadowOffset: [12, 14], hatchSpacing: 10, hatchHeight: 150 });
+  s.draw.architecturalRelief(s.layers.mid, 882, 134, 272, 146, { steps: 3, fill: s.palette[4], bevelColor: s.palette[0], stroke: s.palette[1], shadowOffset: [8, 10], hatchSpacing: 11, hatchHeight: 56, hatchPosition: 'top' });
+  s.draw.ornamentGuilloche(s.layers.mid, 686, 346, 178, 62, 74, 10, { color: s.rgba(s.palette[3], 0.52), width: 1.1, progress: Math.min(1, s.p * 1.6) });
+  s.draw.vernierDial(s.layers.fg, 686, 346, 198, { rings: 3, majorTicks: 12, minorTicks: 72, angle: s.t * 0.08, needleAngle: -Math.PI * 0.42 + s.ease.inOutCubic(s.p) * 1.1, color: s.palette[1], accentColor: s.palette[3] });
+  s.draw.cutoutPolygon(s.layers.fg, [[192, 232], [352, 232], [326, 466], [174, 466]], { fill: s.palette[0], shadowOffset: [5, 6], shadowColor: s.rgba(s.palette[1], 0.24) });
+  s.draw.crossHatch(s.layers.fg, 192, 248, 124, 120, { spacing: 7, angle: Math.PI / 4, color: s.rgba(s.palette[1], 0.34), lineWidth: 0.9 });
+  s.draw.swissTitle(s.layers.fg, '${display}', 92, 600, { size: 78, color: s.palette[1], accentColor: s.palette[3], subColor: s.palette[1], align: 'left', progress: s.p, mode: 'mask-rise', sub: '${labels[1]} · ${labels[2]}' });
   s.cam.end(ctx);
   ${act1Hud}
 });
 stage.act('insert', 3.4, 6.8, { transition: 'wipe', transitionDuration: 0.32 }, (ctx, s) => {
-  s.cam.begin(ctx, { zoom: 1.18 + s.ease.outQuart(s.p) * 0.08, x: -120, y: 20 }, s.t);
-  s.draw.fieldStreamlines(s.layers.bg, (u, v) => [Math.cos(v * 6 + s.t * 0.22), Math.sin(u * 7 - s.t * 0.18) * 0.7], { count: 44, steps: 26, color: s.rgba(s.palette[2], 0.42), lineWidth: 1.4 });
-  s.draw.layeredPlate(s.layers.mid, (c) => { c.rect(310, 130, 520, 420); }, { fill: s.palette[3], stroke: s.palette[1], shadowOffset: [12, 12], inkOffset: [-4, 4], inkColor: s.palette[4] });
-  s.draw.cutoutPolygon(s.layers.fg, [[580, 180], [980, 140], [1020, 460], [640, 500]], { fill: s.palette[4], shadowOffset: [6, 8], shadowColor: s.rgba(s.palette[1], 0.25) });
-  s.draw.cutoutPolygon(s.layers.fg, [[356, 200], [520, 200], [500, 492], [356, 492]], { fill: s.palette[1], shadowOffset: [5, 6], shadowColor: s.rgba(s.palette[0], 0.18) });
+  s.cam.begin(ctx, { zoom: 1.14 + s.ease.outQuart(s.p) * 0.06, x: -72, y: 12 }, s.t);
+  s.draw.editorialGrid(s.layers.bg, { cols: 16, rows: 9, marginX: 52, marginY: 44, color: s.palette[1], alpha: 0.14 });
+  s.draw.fieldStreamlines(s.layers.bg, (u, v) => [Math.cos(v * 6 + s.t * 0.2), Math.sin(u * 7 - s.t * 0.18) * 0.72], { count: 60, steps: 30, color: s.rgba(s.palette[2], 0.44), lineWidth: 1.35 });
+  s.draw.contourLines(s.layers.bg, (u, v) => Math.sin(Math.hypot(u - 0.56, v - 0.48) * 18 - s.t * 0.6), { levels: 10, color: s.rgba(s.palette[3], 0.26), cols: 56, rows: 32 });
+  s.draw.architecturalRelief(s.layers.mid, 250, 118, 520, 444, { steps: 5, fill: s.palette[3], bevelColor: s.palette[4], stroke: s.palette[1], shadowOffset: [14, 14], hatchSpacing: 8, hatchHeight: 164 });
+  s.draw.ornamentGuilloche(s.layers.mid, 680, 340, 212, 58, 92, 12, { color: s.rgba(s.palette[0], 0.55), width: 1.25, progress: 1 });
+  s.draw.vernierDial(s.layers.fg, 680, 340, 236, { rings: 4, majorTicks: 16, minorTicks: 96, angle: -s.t * 0.11, needleAngle: -Math.PI * 0.15 + s.ease.outExpo(s.p) * 1.4, color: s.palette[1], accentColor: s.palette[4] });
+  s.draw.cutoutPolygon(s.layers.fg, [[304, 178], [468, 178], [448, 502], [304, 502]], { fill: s.palette[1], shadowOffset: [6, 7], shadowColor: s.rgba(s.palette[0], 0.2) });
+  s.draw.crossHatch(s.layers.fg, 322, 206, 112, 224, { spacing: 8, angle: -Math.PI / 5, color: s.rgba(s.palette[4], 0.45), lineWidth: 1.0 });
   s.cam.end(ctx);
-  s.draw.swissTitle(s.layers.hud, '${labels[2].toUpperCase()}', 88, 636, { size: 22, color: s.palette[1], accentColor: s.palette[3], align: 'left', progress: s.p, mode: 'mask-rise', sub: '${labels[0]} · ${labels[3]}' });
+  s.draw.swissTitle(s.layers.hud, '${labels[2].toUpperCase()}', 88, 636, { size: 24, color: s.palette[1], accentColor: s.palette[3], subColor: s.palette[1], align: 'left', progress: s.p, mode: 'mask-rise', sub: '${labels[0]} · ${labels[3]}' });
   ${act2Hud}
 });
 stage.act('lockup', 6.8, 10, { transition: 'cut' }, (ctx, s) => {
-  s.draw.contourLines(s.layers.bg, (u, v) => Math.cos(u * 6 + 0.4) * Math.sin(v * 5), { levels: 6, color: s.rgba(s.palette[2], 0.22), cols: 40, rows: 24 });
-  s.draw.fieldStreamlines(s.layers.bg, (u, v) => [Math.sin(v * 4 + 0.8), Math.cos(u * 5) * 0.4], { count: 18, steps: 18, color: s.rgba(s.palette[2], 0.16), lineWidth: 1.0 });
-  s.draw.layeredPlate(s.layers.mid, (c) => { c.rect(88, 224, 720, 250); }, { fill: s.palette[0], stroke: s.palette[1], shadowOffset: [8, 10], inkOffset: [4, -4], inkColor: s.palette[3] });
-  s.draw.layeredPlate(s.layers.mid, (c) => { c.rect(88, 136, 310, 42); }, { fill: s.palette[2], stroke: s.palette[1], shadowOffset: [4, 5], inkOffset: [0, 0], inkColor: s.palette[1] });
-  s.draw.cutoutPolygon(s.layers.fg, [[860, 110], [1180, 110], [1120, 590], [820, 590]], { fill: s.palette[3], shadowOffset: [0, 0] });
-  s.draw.cutoutPolygon(s.layers.fg, [[924, 174], [1090, 174], [1054, 420], [906, 420]], { fill: s.palette[1], shadowOffset: [6, 7], shadowColor: s.rgba(s.palette[0], 0.25) });
-  s.draw.swissTitle(s.layers.fg, '${display}', 124, 348, { size: 84, color: s.palette[1], accentColor: s.palette[3], align: 'left', progress: s.p, mode: 'mask-rise', sub: '${labels[0]} — ${labels[3]}' });
+  s.draw.editorialGrid(s.layers.bg, { cols: 12, rows: 6, marginX: 64, marginY: 48, color: s.palette[1], alpha: 0.16 });
+  s.draw.contourLines(s.layers.bg, (u, v) => Math.cos(u * 7 + 0.4) * Math.sin(v * 6) + (u - 0.5) * 0.35, { levels: 10, color: s.rgba(s.palette[2], 0.28), cols: 48, rows: 28 });
+  s.draw.fieldStreamlines(s.layers.bg, (u, v) => [Math.sin(v * 4 + 0.8), Math.cos(u * 5) * 0.42], { count: 28, steps: 22, color: s.rgba(s.palette[2], 0.22), lineWidth: 1.0 });
+  s.draw.architecturalRelief(s.layers.mid, 88, 212, 718, 268, { steps: 3, fill: s.palette[0], bevelColor: s.palette[3], stroke: s.palette[1], shadowOffset: [10, 12], hatchSpacing: 12, hatchHeight: 54 });
+  s.draw.layeredPlate(s.layers.mid, (c) => { c.rect(88, 126, 336, 48); }, { fill: s.palette[2], stroke: s.palette[1], shadowOffset: [4, 5], inkOffset: [3, -3], inkColor: s.palette[4] });
+  s.draw.cutoutPolygon(s.layers.fg, [[856, 98], [1188, 98], [1124, 608], [818, 608]], { fill: s.palette[3], shadowOffset: [0, 0] });
+  s.draw.vernierDial(s.layers.fg, 1004, 344, 126, { rings: 3, majorTicks: 12, minorTicks: 72, angle: s.t * 0.05, needleAngle: -Math.PI * 0.32, color: s.palette[0], accentColor: s.palette[1], labels: true });
+  s.draw.ornamentGuilloche(s.layers.fg, 1004, 344, 92, 34, 42, 8, { color: s.rgba(s.palette[1], 0.62), width: 1.0, progress: 1 });
+  s.draw.swissTitle(s.layers.fg, '${display}', 124, 348, { size: 84, color: s.palette[1], accentColor: s.palette[3], subColor: s.palette[1], align: 'left', progress: s.p, mode: 'mask-rise', sub: '${labels[0]} — ${labels[3]}' });
   ${act3Hud}
 });
-stage.score({ bpm: ${music.bpm}, rootMidi: ${rootMidi}, scale: ${JSON.stringify(music.scale)}, arcSwell: true, voices: [{ type: 'warm-pad', pattern: [1, 0, 0, 0, 0, 0, 1, 0], gain: 0.2 }, { type: 'pluck', euclid: [${music.euclidean.steps}, ${music.euclidean.pulses}, ${music.euclidean.rotation}], gain: 0.22 }, { type: 'sub', pattern: [1, 0, 0, 0, 0, 0, 0, 0], gain: 0.24 }] });`;
+stage.score({ bpm: ${music.bpm}, rootMidi: ${rootMidi}, scale: ${JSON.stringify(music.scale)}, arcSwell: true, voices: [{ type: 'warm-pad', pattern: [1, 0, 0, 0, 0, 0, 1, 0], gain: 0.18 }, { type: 'pluck', euclid: [${music.euclidean.steps}, ${music.euclidean.pulses}, ${music.euclidean.rotation}], gain: 0.2 }, { type: 'bell', pattern: [0, 0, 1, 0, 0, 0, 0, 1], gain: 0.12 }, { type: 'sub', pattern: [1, 0, 0, 0, 0, 0, 0, 0], gain: 0.22 }] });`;
   }
 
   if (d === 'shader' || d === 'glsl') {
     const speed = (0.1 + (vec.seed % 11) * 0.012).toFixed(3);
-    const freq = (2.2 + vec.symmetryOrder * 0.45).toFixed(1);
+    const freq = (2.8 + vec.symmetryOrder * 0.45).toFixed(1);
     return `precision mediump float;
 uniform vec2 u_resolution;
 uniform float u_time;
@@ -178,30 +207,42 @@ float noise(vec2 p) {
   f = f * f * (3.0 - 2.0 * f);
   return mix(mix(hash(i), hash(i + vec2(1.0, 0.0)), f.x), mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), f.x), f.y);
 }
-float ridge(vec2 p) {
+float fbm(vec2 p) {
   float v = 0.0, a = 0.52;
-  for (int i = 0; i < 4; i++) { v += a * (1.0 - abs(noise(p) * 2.0 - 1.0)); p = p * 2.08 + vec2(11.3, 5.7); a *= 0.48; }
+  for (int i = 0; i < 4; i++) { v += a * (1.0 - abs(noise(p) * 2.0 - 1.0)); p = p * 2.07 + vec2(11.3, 5.7); a *= 0.48; }
   return v;
 }
 void main() {
   vec2 p = (gl_FragCoord.xy - 0.5 * u_resolution) / u_resolution.y;
   float t = u_time * ${speed};
-  vec2 off = p - vec2(-0.18, -0.04);
-  float rField = ridge(p * ${freq} + vec2(t, -t * 0.4));
-  float monolith = sdBox(off, vec2(0.24, 0.44)) - 0.015;
-  float beam = sdBox(p - vec2(0.16, 0.14 + 0.04 * sin(t * 2.0)), vec2(0.46, 0.075));
-  float grain = (hash(gl_FragCoord.xy + fract(t) * 19.0) - 0.5) * 0.03;
+  vec2 q = vec2(fbm(p * 2.1 + vec2(t, -0.4 * t)), fbm(p * 2.1 + vec2(-1.7, 3.2 - t * 0.3)));
+  float ridgeField = fbm(p * ${freq} + q * 1.15);
+  float contourLines = abs(fract(ridgeField * 10.0) - 0.5);
+  float contourInk = 1.0 - smoothstep(0.03, 0.09, contourLines);
+  vec2 off = p - vec2(-0.18, -0.02);
+  float monolith = sdBox(off, vec2(0.22, 0.38)) - 0.012;
+  float bevel = smoothstep(0.0, 0.035, -monolith) * (1.0 - smoothstep(0.035, 0.06, -monolith));
+  float dialDist = length(p - vec2(0.18, 0.02));
+  float ring = 1.0 - smoothstep(0.004, 0.009, abs(dialDist - 0.28));
+  float ang = atan(p.y - 0.02, p.x - 0.18);
+  float ticks = (1.0 - smoothstep(0.02, 0.08, abs(sin(ang * 18.0)))) * step(0.245, dialDist) * step(dialDist, 0.285);
+  float beam = sdBox(p - vec2(0.12, 0.12 + 0.03 * sin(t * 2.0)), vec2(0.42, 0.065));
+  float grain = (hash(gl_FragCoord.xy + fract(t) * 19.0) - 0.5) * 0.028;
   vec3 bgCol = ${hexToUnitVec3(bg)};
   vec3 midCol = ${hexToUnitVec3(mid)};
   vec3 accCol = ${hexToUnitVec3(acc)};
   vec3 fgCol = ${hexToUnitVec3(fg)};
-  vec3 col = mix(bgCol, midCol, smoothstep(0.32, 0.88, rField) * 0.55);
-  float shadow = smoothstep(0.0, 0.14, sdBox(off - vec2(0.035, -0.035), vec2(0.24, 0.44)));
-  col = mix(col * 0.82, col, shadow);
-  col = mix(col, fgCol, 1.0 - smoothstep(-0.004, 0.005, monolith));
-  col = mix(col, accCol, 1.0 - smoothstep(-0.004, 0.005, beam));
-  col = max(col + grain, bgCol * 0.18 + vec3(0.04));
-  col = col / (1.0 + col * 0.25);
+  vec3 hiCol = ${hexToUnitVec3(hi)};
+  vec3 col = mix(bgCol, midCol, smoothstep(0.28, 0.90, ridgeField) * 0.58);
+  col = mix(col, fgCol, contourInk * 0.36);
+  float shadow = smoothstep(0.0, 0.12, sdBox(off - vec2(0.03, -0.03), vec2(0.22, 0.38)));
+  col = mix(col * 0.78, col, shadow);
+  col = mix(col, fgCol, 1.0 - smoothstep(-0.003, 0.004, monolith));
+  col = mix(col, hiCol, bevel * 0.65);
+  col = mix(col, accCol, (1.0 - smoothstep(-0.003, 0.004, beam)));
+  col = mix(col, fgCol, max(ring, ticks) * 0.88);
+  col = max(col + grain, bgCol * 0.16 + vec3(0.04));
+  col = col / (1.0 + col * 0.24);
   col = pow(clamp(col, 0.0, 1.0), vec3(1.0 / 2.2));
   gl_FragColor = vec4(col, 1.0);
 }`;
@@ -209,13 +250,14 @@ void main() {
 
   if (d === 'three') {
     const slabH = (1.6 + (vec.seed % 6) * 0.18).toFixed(2);
-    const beamSpan = (2.6 + (vec.seed % 5) * 0.22).toFixed(2);
-    return `// Parametric Three.js cantilevered architectural pavilion (${vec.spatialTopology}, palette ${pal.join(', ')})
+    const beamSpan = (2.8 + (vec.seed % 5) * 0.22).toFixed(2);
+    return `// Parametric Three.js colonnade & cantilevered pavilion (${vec.spatialTopology}, palette ${pal.join(', ')})
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(${hexTo0x(bg)});
-const camera = new THREE.PerspectiveCamera(42, window.innerWidth / window.innerHeight, 0.1, 100);
-camera.position.set(4.6, 2.8, 5.4);
-camera.lookAt(-0.35, 1.05, 0);
+scene.fog = new THREE.Fog(${hexTo0x(bg)}, 11, 28);
+const camera = new THREE.PerspectiveCamera(40, window.innerWidth / window.innerHeight, 0.1, 100);
+camera.position.set(5.2, 3.0, 6.2);
+camera.lookAt(-0.15, 1.05, 0);
 const renderer = new THREE.WebGLRenderer({ antialias: true });
 renderer.setSize(window.innerWidth, window.innerHeight);
 renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
@@ -224,45 +266,51 @@ renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1.08;
 document.body.appendChild(renderer.domElement);
-scene.add(new THREE.HemisphereLight(${hexTo0x(hi)}, ${hexTo0x(mid)}, 0.55));
-const key = new THREE.DirectionalLight(0xfff6e8, 1.75);
-key.position.set(5.5, 7.5, 3.8);
-key.castShadow = true;
-key.shadow.mapSize.set(1024, 1024);
+scene.add(new THREE.HemisphereLight(${hexTo0x(hi)}, ${hexTo0x(mid)}, 0.58));
+const key = new THREE.DirectionalLight(0xfff5e4, 1.85);
+key.position.set(6.0, 8.2, 4.2); key.castShadow = true; key.shadow.mapSize.set(1024, 1024);
 scene.add(key);
-const rim = new THREE.DirectionalLight(${hexTo0x(mid)}, 0.72);
-rim.position.set(-5.0, 2.6, -4.5);
-scene.add(rim);
-const ground = new THREE.Mesh(new THREE.PlaneGeometry(44, 44), new THREE.MeshStandardMaterial({ color: ${hexTo0x(bg)}, roughness: 0.94, metalness: 0.02 }));
-ground.rotation.x = -Math.PI / 2;
-ground.receiveShadow = true;
-scene.add(ground);
+const rim = new THREE.DirectionalLight(${hexTo0x(mid)}, 0.78);
+rim.position.set(-5.4, 3.0, -4.8); scene.add(rim);
+const ground = new THREE.Mesh(new THREE.PlaneGeometry(48, 48), new THREE.MeshStandardMaterial({ color: ${hexTo0x(bg)}, roughness: 0.94, metalness: 0.02 }));
+ground.rotation.x = -Math.PI / 2; ground.receiveShadow = true; scene.add(ground);
+const stoneMat = new THREE.MeshStandardMaterial({ color: ${hexTo0x(fg)}, roughness: 0.74, metalness: 0.08 });
+const midMat = new THREE.MeshStandardMaterial({ color: ${hexTo0x(mid)}, roughness: 0.82, metalness: 0.05 });
+const accMat = new THREE.MeshStandardMaterial({ color: ${hexTo0x(acc)}, roughness: 0.44, metalness: 0.16 });
+const metalMat = new THREE.MeshStandardMaterial({ color: ${hexTo0x(hi)}, roughness: 0.34, metalness: 0.62 });
 const pavilion = new THREE.Group();
-const plinth = new THREE.Mesh(new THREE.BoxGeometry(4.2, 0.24, 2.6), new THREE.MeshStandardMaterial({ color: ${hexTo0x(mid)}, roughness: 0.86 }));
-plinth.position.set(-0.35, 0.12, 0);
-plinth.castShadow = true; plinth.receiveShadow = true;
-pavilion.add(plinth);
-const monolith = new THREE.Mesh(new THREE.BoxGeometry(0.95, ${slabH}, 1.4), new THREE.MeshStandardMaterial({ color: ${hexTo0x(fg)}, roughness: 0.72, metalness: 0.08 }));
-monolith.position.set(-1.15, ${slabH} / 2 + 0.24, -0.15);
-monolith.castShadow = true; monolith.receiveShadow = true;
-pavilion.add(monolith);
-const cantilever = new THREE.Mesh(new THREE.BoxGeometry(${beamSpan}, 0.28, 0.92), new THREE.MeshStandardMaterial({ color: ${hexTo0x(acc)}, roughness: 0.48, metalness: 0.14 }));
-cantilever.position.set(0.32, ${slabH} - 0.18, 0.2);
-cantilever.castShadow = true; cantilever.receiveShadow = true;
-pavilion.add(cantilever);
-const column = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.11, ${slabH} - 0.3, 24), new THREE.MeshStandardMaterial({ color: ${hexTo0x(hi)}, roughness: 0.38, metalness: 0.42 }));
-column.position.set(1.22, (${slabH} - 0.3) / 2 + 0.24, 0.2);
-column.castShadow = true;
-pavilion.add(column);
+// Stepped plinth terrace
+for (let s = 0; s < 3; s++) {
+  const step = new THREE.Mesh(new THREE.BoxGeometry(5.0 - s * 0.45, 0.14, 3.2 - s * 0.28), midMat);
+  step.position.set(-0.2, 0.07 + s * 0.14, 0); step.castShadow = true; step.receiveShadow = true; pavilion.add(step);
+}
+const baseY = 0.42;
+const monolith = new THREE.Mesh(new THREE.BoxGeometry(1.05, ${slabH}, 1.55), stoneMat);
+monolith.position.set(-1.35, baseY + ${slabH} / 2, -0.15); monolith.castShadow = true; monolith.receiveShadow = true; pavilion.add(monolith);
+// Vertical skylight louver fins
+for (let i = 0; i < 7; i++) {
+  const fin = new THREE.Mesh(new THREE.BoxGeometry(0.08, ${slabH} * 0.82, 0.36), stoneMat);
+  fin.position.set(-0.45 + i * 0.36, baseY + ${slabH} * 0.41, -0.78); fin.castShadow = true; fin.receiveShadow = true; pavilion.add(fin);
+}
+const cantilever = new THREE.Mesh(new THREE.BoxGeometry(${beamSpan}, 0.28, 1.05), accMat);
+cantilever.position.set(0.32, baseY + ${slabH} - 0.14, 0.12); cantilever.castShadow = true; cantilever.receiveShadow = true; pavilion.add(cantilever);
+// Structural metallic tie-rods & brass columns
+for (let c = 0; c < 3; c++) {
+  const rod = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.068, ${slabH} - 0.28, 24), metalMat);
+  rod.position.set(0.65 + c * 0.48, baseY + (${slabH} - 0.28) / 2, 0.42); rod.castShadow = true; pavilion.add(rod);
+}
+const oculus = new THREE.Mesh(new THREE.TorusGeometry(0.46, 0.04, 16, 48), metalMat);
+oculus.rotation.x = Math.PI / 2; oculus.position.set(0.55, baseY + ${slabH} + 0.02, 0.12); pavilion.add(oculus);
 scene.add(pavilion);
 const clock = new THREE.Clock();
 function animate() {
   requestAnimationFrame(animate);
   const t = clock.getElapsedTime();
-  camera.position.x = 4.6 + Math.sin(t * 0.24) * 0.9;
-  camera.position.z = 5.4 + Math.cos(t * 0.19) * 0.5;
-  camera.lookAt(-0.25, 1.05, 0);
-  cantilever.position.y = ${slabH} - 0.18 + Math.sin(t * 0.55) * 0.03;
+  camera.position.x = 5.2 + Math.sin(t * 0.22) * 0.9;
+  camera.position.z = 6.2 + Math.cos(t * 0.18) * 0.6;
+  camera.lookAt(-0.15, 1.1, 0);
+  cantilever.position.y = baseY + ${slabH} - 0.14 + Math.sin(t * 0.55) * 0.025;
+  oculus.rotation.z = t * 0.18;
   renderer.render(scene, camera);
 }
 animate();`;
@@ -270,28 +318,57 @@ animate();`;
 
   if (d === 'svg') {
     const splitX = Math.round(1280 * focalX);
-    const barY = Math.round(720 * (focalY - 0.10));
+    const dialCx = focalX < 0.5 ? 920 : 340;
+    const ticks: string[] = [];
+    for (let i = 0; i < 72; i++) {
+      const a = (i / 72) * Math.PI * 2;
+      const r0 = i % 6 === 0 ? 156 : 168;
+      const r1 = 180;
+      const x1 = (dialCx + Math.cos(a) * r0).toFixed(1);
+      const y1 = (310 + Math.sin(a) * r0).toFixed(1);
+      const x2 = (dialCx + Math.cos(a) * r1).toFixed(1);
+      const y2 = (310 + Math.sin(a) * r1).toFixed(1);
+      ticks.push(`<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="${i % 12 === 0 ? acc : fg}" stroke-width="${i % 6 === 0 ? 1.8 : 0.9}"/>`);
+    }
+    const louvers: string[] = [];
+    for (let i = 0; i < 9; i++) {
+      louvers.push(`<rect x="${84 + i * 28}" y="158" width="12" height="248" fill="${bg}" fill-opacity="0.9"/>`);
+    }
+    const barY = Math.round(720 * (focalY - 0.08));
     return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 720">
   <defs>
     <!-- PALETTE: ${pal.join(', ')} -->
-    <linearGradient id="planeShade" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="${bg}"/><stop offset="100%" stop-color="${mid}" stop-opacity="0.28"/></linearGradient>
+    <linearGradient id="planeShade" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="${bg}"/><stop offset="100%" stop-color="${mid}" stop-opacity="0.22"/></linearGradient>
+    <pattern id="diagHatch" width="10" height="10" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><line x1="0" y1="0" x2="0" y2="10" stroke="${fg}" stroke-opacity="0.28" stroke-width="1.2"/></pattern>
   </defs>
   <g id="macro">
     <rect x="0" y="0" width="1280" height="720" fill="url(#planeShade)"/>
-    <rect x="${splitX - 240}" y="0" width="240" height="720" fill="${mid}" fill-opacity="0.24"/>
-    <rect x="${splitX}" y="112" width="${1280 - splitX}" height="348" fill="${fg}"/>
-    <rect x="84" y="${barY}" width="${Math.min(760, splitX + 220)}" height="78" fill="${acc}"/>
+    <rect x="${splitX - 230}" y="0" width="230" height="720" fill="${mid}" fill-opacity="0.20"/>
+    <rect x="64" y="132" width="320" height="310" fill="${fg}"/>
+    <rect x="64" y="132" width="320" height="310" fill="url(#diagHatch)" opacity="0.45"/>
+    ${louvers.join('')}
+    <rect x="84" y="${barY}" width="${Math.min(720, splitX + 180)}" height="62" fill="${acc}"/>
+    <rect x="84" y="${barY + 62}" width="${Math.min(720, splitX + 180)}" height="8" fill="${hi}"/>
   </g>
-  <g id="meso" stroke="${fg}" stroke-opacity="0.24" stroke-width="1">
-    <line x1="84" y1="58" x2="1196" y2="58"/>
-    <line x1="84" y1="568" x2="1196" y2="568"/>
-    <line x1="${splitX}" y1="0" x2="${splitX}" y2="720"/>
-    <rect x="84" y="424" width="260" height="12" fill="${hi}" stroke="none"/>
+  <g id="meso">
+    <g stroke="${fg}" stroke-opacity="0.22" stroke-width="0.9">
+      <line x1="64" y1="54" x2="1216" y2="54"/><line x1="64" y1="556" x2="1216" y2="556"/>
+      <line x1="${splitX}" y1="0" x2="${splitX}" y2="720"/><line x1="64" y1="472" x2="1216" y2="472"/>
+      <line x1="64" y1="54" x2="64" y2="690"/><line x1="1216" y1="54" x2="1216" y2="690"/>
+    </g>
+    <circle cx="${dialCx}" cy="310" r="180" fill="none" stroke="${fg}" stroke-width="1.6"/>
+    <circle cx="${dialCx}" cy="310" r="142" fill="none" stroke="${mid}" stroke-width="1.2" stroke-dasharray="4 4"/>
+    <circle cx="${dialCx}" cy="310" r="96" fill="${mid}" fill-opacity="0.16" stroke="${fg}" stroke-width="1.1"/>
+    ${ticks.join('')}
+    <line x1="${dialCx - 120}" y1="310" x2="${dialCx + 120}" y2="310" stroke="${fg}" stroke-opacity="0.55" stroke-width="0.9"/>
+    <line x1="${dialCx}" y1="190" x2="${dialCx}" y2="430" stroke="${fg}" stroke-opacity="0.55" stroke-width="0.9"/>
+    <line x1="${dialCx}" y1="310" x2="${dialCx + 114}" y2="218" stroke="${acc}" stroke-width="2.4"/>
+    <circle cx="${dialCx}" cy="310" r="6" fill="${acc}"/>
   </g>
   <g id="micro" fill="${fg}" font-family="'Bricolage Grotesque', ui-sans-serif, sans-serif">
-    <text x="84" y="638" font-size="64" font-weight="800" letter-spacing="-1.5">${display}</text>
-    <text x="84" y="674" font-size="14" font-family="'IBM Plex Mono', ui-monospace, monospace" opacity="0.78">${labels[0].toUpperCase()} / ${labels[1].toUpperCase()} · ${labels[2].toUpperCase()}</text>
-    <text x="1196" y="674" text-anchor="end" font-size="13" font-family="'IBM Plex Mono', ui-monospace, monospace" opacity="0.7">SEED ${vec.seed}</text>
+    <text x="64" y="632" font-size="62" font-weight="800" letter-spacing="-1.5">${display}</text>
+    <text x="64" y="668" font-size="13.5" font-family="'IBM Plex Mono', ui-monospace, monospace" opacity="0.88">${labels[0].toUpperCase()} / ${labels[1].toUpperCase()} · ${labels[2].toUpperCase()} · ${music.bpm} BPM</text>
+    <text x="1216" y="668" text-anchor="end" font-size="13" font-family="'IBM Plex Mono', ui-monospace, monospace" opacity="0.82">PLATE 01 · SEED ${vec.seed}</text>
   </g>
 </svg>`;
   }
@@ -322,6 +399,7 @@ render(o0);`;
     const maxRem = display.length > 10 ? 4.4 : display.length >= 7 ? 5.6 : 8.2;
     const vw = display.length > 10 ? 5.2 : display.length >= 7 ? 6.6 : 9.8;
     const chars = display.split('').map((ch, i) => `<span style="animation-delay:${(i * 0.065).toFixed(3)}s">${ch}</span>`).join('');
+    const meterBars = Array.from({ length: 12 }, (_, i) => `<span style="height:${24 + ((i * 29 + vec.seed) % 68)}%;animation-delay:${(i * 0.05).toFixed(2)}s"></span>`).join('');
     return `<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -330,24 +408,49 @@ render(o0);`;
   <style>
     * { box-sizing: border-box; margin: 0; padding: 0; }
     html, body { width: 100%; height: 100%; overflow: hidden; background: ${bg}; color: ${fg}; font-family: 'Bricolage Grotesque', ui-sans-serif, system-ui, sans-serif; }
-    .sheet { width: 100vw; height: 100vh; padding: 6vh 6vw; display: grid; grid-template-columns: 1.65fr 1fr; grid-template-rows: auto 1fr auto; gap: 3vh 4vw; }
-    .index { grid-column: 1 / -1; display: flex; justify-content: space-between; font: 500 13px/1 'IBM Plex Mono', ui-monospace, monospace; letter-spacing: 0.14em; text-transform: uppercase; border-bottom: 1px solid ${fg}; padding-bottom: 14px; }
-    .headline { grid-column: 1; align-self: end; white-space: nowrap; font-size: clamp(2.6rem, ${vw}vw, ${maxRem}rem); font-weight: 800; line-height: 0.92; letter-spacing: -0.04em; overflow: hidden; }
+    .sheet { width: 100vw; height: 100vh; padding: 5vh 5vw; display: grid; grid-template-columns: 1.55fr 1fr; grid-template-rows: auto 1fr auto; gap: 3vh 4vw; background-image: linear-gradient(to right, ${fg}12 1px, transparent 1px), linear-gradient(to bottom, ${fg}10 1px, transparent 1px); background-size: 8.333% 100%, 100% 16.666%; }
+    .index { grid-column: 1 / -1; display: flex; justify-content: space-between; font: 600 12.5px/1 'IBM Plex Mono', ui-monospace, monospace; letter-spacing: 0.14em; text-transform: uppercase; border-bottom: 1.5px solid ${fg}; padding-bottom: 12px; }
+    .stage-left { grid-column: 1; display: grid; align-content: end; gap: 18px; }
+    .folio { font: 600 clamp(2.4rem, 5vw, 4.2rem)/0.9 'IBM Plex Mono', ui-monospace, monospace; color: ${mid}; opacity: 0.48; letter-spacing: -0.05em; }
+    .headline { white-space: nowrap; font-size: clamp(2.6rem, ${vw}vw, ${maxRem}rem); font-weight: 800; line-height: 0.92; letter-spacing: -0.04em; overflow: hidden; }
     .headline span { display: inline-block; animation: plate-in 4.2s cubic-bezier(0.22, 1, 0.36, 1) both; }
     .headline span:nth-child(2n) { color: ${acc}; }
-    .column { grid-column: 2; align-self: start; display: grid; gap: 16px; border-left: 2px solid ${fg}; padding-left: 24px; }
-    .rule { height: 18px; background: ${mid}; transform-origin: left center; animation: wipe-rule 3.6s cubic-bezier(0.16, 1, 0.3, 1) both; }
-    .note { font: 400 16px/1.45 'Plus Jakarta Sans', ui-sans-serif, sans-serif; max-width: 28ch; }
-    .foot { grid-column: 1 / -1; display: flex; justify-content: space-between; font: 500 12px/1 'IBM Plex Mono', ui-monospace, monospace; border-top: 1px solid ${fg}; padding-top: 12px; opacity: 0.8; }
+    .column { grid-column: 2; align-self: stretch; display: grid; align-content: space-between; gap: 18px; border-left: 1.5px solid ${fg}; padding-left: 24px; }
+    .rotor { width: 100%; max-width: 240px; aspect-ratio: 1; justify-self: start; }
+    .rotor .dial { transform-origin: 90px 90px; animation: vernier-turn 16s linear both; }
+    .meters { display: flex; align-items: flex-end; gap: 5px; height: 74px; border-bottom: 1px solid ${fg}; padding-bottom: 4px; }
+    .meters span { flex: 1; background: ${mid}; transform-origin: bottom center; animation: rise-bar 1.8s cubic-bezier(0.16, 1, 0.3, 1) both; }
+    .meters span:nth-child(3n) { background: ${acc}; }
+    .note { font: 400 14.5px/1.45 'Plus Jakarta Sans', ui-sans-serif, sans-serif; max-width: 30ch; }
+    .foot { grid-column: 1 / -1; display: flex; justify-content: space-between; font: 600 12px/1 'IBM Plex Mono', ui-monospace, monospace; border-top: 1.5px solid ${fg}; padding-top: 10px; opacity: 0.88; }
     @keyframes plate-in { 0% { opacity: 0; clip-path: inset(100% 0 0 0); transform: translate3d(0, 26%, 0); } 28%, 100% { opacity: 1; clip-path: inset(0 0 0 0); transform: translate3d(0, 0, 0); } }
-    @keyframes wipe-rule { 0% { transform: scaleX(0); } 35%, 100% { transform: scaleX(1); } }
+    @keyframes rise-bar { 0% { transform: scaleY(0.1); } 100% { transform: scaleY(1); } }
+    @keyframes vernier-turn { 0% { transform: rotate(-22deg); } 100% { transform: rotate(18deg); } }
   </style>
 </head>
 <body>
   <main class="sheet">
-    <header class="index"><span>${labels[0]} / ${labels[1]}</span><span>${music.bpm} BPM</span></header>
-    <h1 class="headline">${chars}</h1>
-    <aside class="column"><div class="rule"></div><p class="note">${labels[2]} aligned on a stepped datum. ${labels[3]} enters with clipped vertical motion and holds.</p></aside>
+    <header class="index"><span>${labels[0]} / ${labels[1]}</span><span>PLATE 01 · ${music.bpm} BPM</span></header>
+    <section class="stage-left">
+      <div class="folio">${String(vec.seed % 99).padStart(2, '0')}</div>
+      <h1 class="headline">${chars}</h1>
+    </section>
+    <aside class="column">
+      <svg class="rotor" viewBox="0 0 180 180" aria-hidden="true">
+        <circle cx="90" cy="90" r="78" fill="none" stroke="${fg}" stroke-width="1.4"/>
+        <circle cx="90" cy="90" r="56" fill="none" stroke="${mid}" stroke-dasharray="3 3" stroke-width="1"/>
+        <g class="dial">
+          <line x1="90" y1="12" x2="90" y2="30" stroke="${acc}" stroke-width="2.2"/>
+          <line x1="90" y1="150" x2="90" y2="168" stroke="${fg}" stroke-width="1.4"/>
+          <line x1="12" y1="90" x2="30" y2="90" stroke="${fg}" stroke-width="1.4"/>
+          <line x1="150" y1="90" x2="168" y2="90" stroke="${fg}" stroke-width="1.4"/>
+          <line x1="90" y1="90" x2="142" y2="46" stroke="${acc}" stroke-width="2"/>
+          <circle cx="90" cy="90" r="4" fill="${acc}"/>
+        </g>
+      </svg>
+      <div class="meters">${meterBars}</div>
+      <p class="note">${labels[2]} aligned on a 12-column Swiss datum. ${labels[3]} enters with clipped vertical motion and rests cleanly inside the safe margin.</p>
+    </aside>
     <footer class="foot"><span>${vec.spatialTopology}</span><span>SEED ${vec.seed}</span></footer>
   </main>
 </body>
@@ -355,7 +458,12 @@ render(o0);`;
   }
 
   if (d === 'dataviz') {
-    const rows = labels.map((lbl, i) => [lbl, 148 - i * 21 + ((vec.seed >>> i) % 15)]);
+    const rows = labels.map((lbl, i) => {
+      const val = 148 - i * 21 + ((vec.seed >>> i) % 15);
+      const spread = 8 + ((vec.seed >>> (i + 3)) % 11);
+      const spark = Array.from({ length: 6 }, (_, k) => Math.max(12, Math.round(val * (0.68 + 0.06 * k + (((vec.seed + i * 7 + k * 13) % 9) - 4) * 0.03))));
+      return { label: lbl, value: val, lo: Math.max(0, val - spread), hi: val + spread, delta: val - 96, spark };
+    });
     const targetVal = 96;
     return `<!DOCTYPE html>
 <html lang="en">
@@ -365,31 +473,46 @@ render(o0);`;
   <script src="/vendor/d3/7.9.0/d3.min.js"></script>
   <style>
     * { box-sizing: border-box; }
-    body { margin: 0; padding: 36px 44px; background: ${bg}; color: ${fg}; font-family: 'Plus Jakarta Sans', ui-sans-serif, system-ui, sans-serif; }
+    body { margin: 0; padding: 34px 44px; background: ${bg}; color: ${fg}; font-family: 'Plus Jakarta Sans', ui-sans-serif, system-ui, sans-serif; }
     h1 { margin: 0 0 6px; font-family: 'Bricolage Grotesque', ui-sans-serif, sans-serif; font-size: 32px; letter-spacing: -0.02em; }
-    p.lead { margin: 0 0 28px; color: ${mid}; font-size: 14px; }
-    svg { display: block; width: 100%; max-width: 960px; height: auto; }
+    p.lead { margin: 0 0 22px; color: ${fg}; opacity: 0.78; font-size: 13.5px; }
+    svg { display: block; width: 100%; max-width: 980px; height: auto; }
   </style>
 </head>
 <body>
   <h1>${display} comparative load</h1>
-  <p class="lead">Peak load (${acc}), above REF ${targetVal} (${hi}), below threshold (${mid}) — Seed ${vec.seed}.</p>
+  <p class="lead">Peak load (${acc}), above REF ${targetVal} (${hi}), below threshold (${mid}), with 90% CI whiskers &amp; 6-period sparklines &mdash; Seed ${vec.seed}.</p>
   <div id="chart"></div>
   <script>
     const data = ${JSON.stringify(rows)};
-    const colorFor = (d, i) => i === 0 ? '${acc}' : (d[1] >= ${targetVal} ? '${hi}' : '${mid}');
-    const margin = { top: 28, right: 76, bottom: 42, left: 140 };
-    const W = 900, H = 360, iw = W - margin.left - margin.right, ih = H - margin.top - margin.bottom;
-    const x = d3.scaleLinear().domain([0, Math.max(160, d3.max(data, d => d[1]) * 1.08)]).range([0, iw]);
-    const y = d3.scaleBand().domain(data.map(d => d[0])).range([0, ih]).padding(0.32);
+    const colorFor = (d, i) => i === 0 ? '${acc}' : (d.value >= ${targetVal} ? '${hi}' : '${mid}');
+    const margin = { top: 34, right: 196, bottom: 44, left: 132 };
+    const W = 940, H = 380, iw = W - margin.left - margin.right, ih = H - margin.top - margin.bottom;
+    const maxV = Math.max(176, d3.max(data, d => d.hi) * 1.06);
+    const x = d3.scaleLinear().domain([0, maxV]).range([0, iw]);
+    const y = d3.scaleBand().domain(data.map(d => d.label)).range([0, ih]).padding(0.36);
     const svg = d3.select('#chart').append('svg').attr('viewBox', '0 0 ' + W + ' ' + H);
     const g = svg.append('g').attr('transform', 'translate(' + margin.left + ',' + margin.top + ')');
-    g.append('line').attr('x1', x(${targetVal})).attr('x2', x(${targetVal})).attr('y1', -8).attr('y2', ih + 4).attr('stroke', '${fg}').attr('stroke-dasharray', '4 4').attr('stroke-opacity', 0.55);
-    g.append('text').attr('x', x(${targetVal})).attr('y', -12).attr('text-anchor', 'middle').attr('fill', '${fg}').attr('font-size', 11).text('REF ${targetVal}');
-    g.selectAll('rect').data(data).join('rect').attr('y', d => y(d[0])).attr('height', y.bandwidth()).attr('x', 0).attr('width', d => x(d[1])).attr('fill', (d, i) => colorFor(d, i));
-    g.selectAll('text.val').data(data).join('text').attr('class', 'val').attr('x', d => x(d[1]) + 10).attr('y', d => y(d[0]) + y.bandwidth() / 2 + 5).attr('fill', '${fg}').attr('font-size', 13).attr('font-family', 'ui-monospace, monospace').text(d => d[1]);
-    g.append('g').call(d3.axisLeft(y).tickSize(0).tickPadding(14)).call(a => a.select('.domain').attr('stroke', '${fg}').attr('stroke-opacity', 0.4));
-    g.append('g').attr('transform', 'translate(0,' + ih + ')').call(d3.axisBottom(x).ticks(5)).call(a => a.select('.domain').attr('stroke', '${fg}').attr('stroke-opacity', 0.4));
+    g.append('g').selectAll('line.grid').data(x.ticks(5)).join('line').attr('x1', d => x(d)).attr('x2', d => x(d)).attr('y1', 0).attr('y2', ih).attr('stroke', '${fg}').attr('stroke-opacity', 0.12);
+    g.append('rect').attr('x', x(${targetVal} - 8)).attr('width', x(${targetVal} + 8) - x(${targetVal} - 8)).attr('y', 0).attr('height', ih).attr('fill', '${mid}').attr('fill-opacity', 0.08);
+    g.append('line').attr('x1', x(${targetVal})).attr('x2', x(${targetVal})).attr('y1', -10).attr('y2', ih + 4).attr('stroke', '${fg}').attr('stroke-dasharray', '4 4').attr('stroke-opacity', 0.65);
+    g.append('text').attr('x', x(${targetVal})).attr('y', -15).attr('text-anchor', 'middle').attr('fill', '${fg}').attr('font-size', 11).attr('font-family', 'ui-monospace, monospace').text('REF ${targetVal}');
+    g.append('text').attr('x', iw + 54).attr('y', -15).attr('fill', '${fg}').attr('font-size', 10.5).attr('font-family', 'ui-monospace, monospace').attr('opacity', 0.72).text('DELTA');
+    g.append('text').attr('x', iw + 112).attr('y', -15).attr('fill', '${fg}').attr('font-size', 10.5).attr('font-family', 'ui-monospace, monospace').attr('opacity', 0.72).text('6-PERIOD');
+    g.selectAll('rect.bar').data(data).join('rect').attr('class', 'bar').attr('y', d => y(d.label)).attr('height', y.bandwidth()).attr('x', 0).attr('width', d => x(d.value)).attr('fill', (d, i) => colorFor(d, i));
+    g.selectAll('line.ci').data(data).join('line').attr('class', 'ci').attr('x1', d => x(d.lo)).attr('x2', d => x(d.hi)).attr('y1', d => y(d.label) + y.bandwidth() / 2).attr('y2', d => y(d.label) + y.bandwidth() / 2).attr('stroke', '${fg}').attr('stroke-width', 1.6);
+    g.selectAll('circle.pt').data(data).join('circle').attr('cx', d => x(d.value)).attr('cy', d => y(d.label) + y.bandwidth() / 2).attr('r', 3.2).attr('fill', '${bg}').attr('stroke', '${fg}').attr('stroke-width', 1.4);
+    g.selectAll('text.val').data(data).join('text').attr('class', 'val').attr('x', d => x(d.hi) + 8).attr('y', d => y(d.label) + y.bandwidth() / 2 + 4).attr('fill', '${fg}').attr('font-size', 12).attr('font-family', 'ui-monospace, monospace').text(d => d.value);
+    g.selectAll('text.delta').data(data).join('text').attr('class', 'delta').attr('x', iw + 54).attr('y', d => y(d.label) + y.bandwidth() / 2 + 4).attr('fill', d => d.delta >= 0 ? '${acc}' : '${mid}').attr('font-size', 12).attr('font-weight', 700).attr('font-family', 'ui-monospace, monospace').text(d => (d.delta >= 0 ? '+' : '') + d.delta);
+    data.forEach((d, idx) => {
+      const sx = d3.scaleLinear().domain([0, d.spark.length - 1]).range([iw + 112, iw + 186]);
+      const sy = d3.scaleLinear().domain([0, maxV]).range([y(d.label) + y.bandwidth() - 2, y(d.label) + 2]);
+      const line = d3.line().x((_, i) => sx(i)).y(v => sy(v));
+      g.append('path').datum(d.spark).attr('fill', 'none').attr('stroke', colorFor(d, idx)).attr('stroke-width', 1.8).attr('d', line);
+      g.append('circle').attr('cx', sx(d.spark.length - 1)).attr('cy', sy(d.spark[d.spark.length - 1])).attr('r', 2.4).attr('fill', colorFor(d, idx));
+    });
+    g.append('g').call(d3.axisLeft(y).tickSize(0).tickPadding(14)).call(a => a.select('.domain').attr('stroke', '${fg}').attr('stroke-opacity', 0.45));
+    g.append('g').attr('transform', 'translate(0,' + ih + ')').call(d3.axisBottom(x).ticks(5)).call(a => a.select('.domain').attr('stroke', '${fg}').attr('stroke-opacity', 0.45));
   </script>
 </body>
 </html>`;
@@ -397,17 +520,21 @@ render(o0);`;
 
   if (d === 'strudel') {
     const bassNotes = music.chords.slice(0, 4).map(c => c.root.toLowerCase() + '2');
+    const melNotes = music.chords.slice(0, 4).map(c => c.root.toLowerCase() + '4');
     const chordStr = `${bassNotes[0]} ~ ${bassNotes[1]} ${bassNotes[2]} ~ ${bassNotes[3] ?? bassNotes[0]} ~ ~`;
+    const melStr = `~ ${melNotes[0]} ~ ${melNotes[2] ?? melNotes[0]} ${melNotes[1] ?? melNotes[0]} ~ ${melNotes[3] ?? melNotes[0]} ~`;
     return `setcpm(${music.cpm})
 stack(
   s("bd(${music.euclidean.pulses},${music.euclidean.steps}) ~").gain(0.72).every(4, x => x.mask("1 0 1 1")),
-  s("~ rim ~ ~").gain(0.32).room(0.14),
-  note("${chordStr}").scale("${music.key}:${toStrudelScaleName(music.scale)}").s("triangle").lpf(880).slow(2).gain(0.34).room(0.22)
+  s("~ rim ~ [hh ~]").gain(0.28).room(0.16),
+  note("${chordStr}").scale("${music.key}:${toStrudelScaleName(music.scale)}").s("triangle").lpf(sine.range(480, 1280).slow(4)).slow(2).gain(0.34).room(0.22),
+  note("${melStr}").scale("${music.key}:${toStrudelScaleName(music.scale)}").s("sine").delay(0.25).delaytime(0.375).gain(0.22).room(0.26)
 )`;
   }
 
   if (d === 'tone') {
     const notes = music.chords.map(c => `${c.root}4`);
+    const bass = music.chords.map(c => `${c.root}2`);
     return `<!DOCTYPE html>
 <html lang="en">
 <head><meta charset="utf-8"><title>${display}</title><script src="/vendor/tone/14.8.49/Tone.js"></script></head>
@@ -415,15 +542,18 @@ stack(
 <button id="play" style="padding:12px 22px;background:${acc};color:${bg};border:1px solid ${fg};font-weight:700;cursor:pointer">Play ${display}</button>
 <script>
 const limiter = new Tone.Limiter(-1).toDestination();
-const filter = new Tone.Filter(1200, 'lowpass').connect(limiter);
-const verb = new Tone.Reverb({ decay: 2.4, wet: 0.22 }).connect(filter);
-const pad = new Tone.PolySynth(Tone.Synth, { oscillator: { type: 'triangle' }, envelope: { attack: 0.25, decay: 0.4, sustain: 0.35, release: 1.4 } }).connect(verb);
-const pluck = new Tone.MonoSynth({ oscillator: { type: 'sine' }, envelope: { attack: 0.01, decay: 0.2, sustain: 0.05, release: 0.35 } }).connect(filter);
+const filter = new Tone.Filter(1350, 'lowpass').connect(limiter);
+const verb = new Tone.Reverb({ decay: 2.2, wet: 0.22 }).connect(filter);
+const pad = new Tone.PolySynth(Tone.Synth, { oscillator: { type: 'triangle' }, envelope: { attack: 0.28, decay: 0.4, sustain: 0.32, release: 1.5 } }).connect(verb);
+const pluck = new Tone.MonoSynth({ oscillator: { type: 'sine' }, envelope: { attack: 0.01, decay: 0.22, sustain: 0.06, release: 0.35 } }).connect(filter);
+const sub = new Tone.MonoSynth({ oscillator: { type: 'triangle' }, envelope: { attack: 0.02, decay: 0.25, sustain: 0.4, release: 0.4 } }).connect(limiter);
 Tone.Transport.bpm.value = ${music.bpm};
 const motif = ${JSON.stringify([notes[0], null, notes[1] ?? notes[0], notes[2] ?? notes[0], null, notes[3] ?? notes[0], null, null])};
-const seq = new Tone.Sequence((time, note) => { if (note) pluck.triggerAttackRelease(note, '8n', time); }, motif, '8n');
-const chords = new Tone.Sequence((time, note) => { if (note) pad.triggerAttackRelease([note], '2n', time, 0.4); }, [motif[0], null, motif[2], null], '2n');
-seq.start(0); chords.start(0);
+const bassLine = ${JSON.stringify([bass[0], null, null, bass[1] ?? bass[0], null, bass[2] ?? bass[0], null, null])};
+const seq = new Tone.Sequence((time, note) => { if (note) pluck.triggerAttackRelease(note, '8n', time, 0.55); }, motif, '8n');
+const bassSeq = new Tone.Sequence((time, note) => { if (note) sub.triggerAttackRelease(note, '4n', time, 0.38); }, bassLine, '8n');
+const chords = new Tone.Sequence((time, note) => { if (note) pad.triggerAttackRelease([note], '2n', time, 0.32); }, [motif[0], null, motif[2], null], '2n');
+seq.start(0); bassSeq.start(0); chords.start(0);
 document.getElementById('play').addEventListener('click', async () => { await Tone.start(); Tone.Transport.start(); });
 </script></body></html>`;
   }
@@ -433,15 +563,39 @@ document.getElementById('play').addEventListener('click', async () => { await To
 <html lang="en">
 <head><meta charset="utf-8"><title>${display}</title>
 <style>
-  :root { --bg: ${bg}; --fg: ${fg}; --mid: ${mid}; --acc: ${acc}; }
+  :root { --bg: ${bg}; --fg: ${fg}; --mid: ${mid}; --acc: ${acc}; --hi: ${hi}; }
   * { box-sizing: border-box; margin: 0; padding: 0; }
-  body { min-height: 100vh; background: var(--bg); color: var(--fg); font-family: 'Plus Jakarta Sans', ui-sans-serif, system-ui, sans-serif; display: grid; grid-template-columns: 1.5fr 1fr; }
-  .lead { padding: 7vh 5vw; display: flex; flex-direction: column; justify-content: space-between; border-right: 1px solid var(--fg); }
-  h1 { font-family: 'Bricolage Grotesque', ui-sans-serif, sans-serif; font-size: clamp(3rem, 7vw, 6rem); line-height: 0.94; letter-spacing: -0.04em; }
-  .spec { padding: 7vh 4vw; display: grid; align-content: end; gap: 12px; font: 500 13px/1.5 'IBM Plex Mono', ui-monospace, monospace; }
-  .bar { height: 14px; background: var(--acc); width: 72%; }
+  body { min-height: 100vh; background: var(--bg); color: var(--fg); font-family: 'Plus Jakarta Sans', ui-sans-serif, system-ui, sans-serif; display: grid; grid-template-columns: 1.55fr 1fr; background-image: linear-gradient(to right, ${fg}10 1px, transparent 1px), linear-gradient(to bottom, ${fg}0d 1px, transparent 1px); background-size: 8.333% 100%, 100% 16.666%; }
+  .lead { padding: 6vh 5vw; display: flex; flex-direction: column; justify-content: space-between; border-right: 1px solid var(--fg); }
+  .meta { display: flex; justify-content: space-between; font: 600 12px/1 'IBM Plex Mono', ui-monospace, monospace; letter-spacing: 0.12em; text-transform: uppercase; border-bottom: 1px solid var(--fg); padding-bottom: 10px; }
+  h1 { font-family: 'Bricolage Grotesque', ui-sans-serif, sans-serif; font-size: clamp(3rem, 7vw, 5.8rem); line-height: 0.92; letter-spacing: -0.04em; }
+  .spec { padding: 6vh 4vw; display: grid; align-content: space-between; gap: 18px; font: 500 12.5px/1.5 'IBM Plex Mono', ui-monospace, monospace; }
+  .gauge { width: 100%; max-width: 240px; }
+  .bar { height: 10px; background: var(--acc); width: 72%; }
+  .coords { border-top: 1px solid var(--fg); padding-top: 10px; }
 </style></head>
-<body><main class="lead"><span>${labels[0]} / ${vec.spatialTopology}</span><h1>${display}</h1></main><aside class="spec"><div class="bar"></div><p>${labels[1]} · ${labels[2]}</p><p>SEED ${vec.seed}</p></aside></body></html>`;
+<body>
+  <main class="lead">
+    <div class="meta"><span>${labels[0]} / ${vec.spatialTopology}</span><span>${music.bpm} BPM</span></div>
+    <h1>${display}</h1>
+    <p>${labels[1]} &middot; ${labels[2]} architectural plate with calibrated cursor vernier.</p>
+  </main>
+  <aside class="spec">
+    <svg class="gauge" viewBox="0 0 180 180" aria-hidden="true"><circle cx="90" cy="90" r="76" fill="none" stroke="${fg}" stroke-width="1.4"/><circle cx="90" cy="90" r="52" fill="none" stroke="${mid}" stroke-dasharray="3 3"/><line id="needle" x1="90" y1="90" x2="146" y2="54" stroke="${acc}" stroke-width="2.2"/><circle cx="90" cy="90" r="4" fill="${acc}"/></svg>
+    <div><div class="bar"></div><p class="coords" id="readout">AZIMUTH 034.0&deg; &middot; SEED ${vec.seed}</p></div>
+  </aside>
+  <script>
+    const needle = document.getElementById('needle');
+    const readout = document.getElementById('readout');
+    document.addEventListener('pointermove', (e) => {
+      const deg = ((e.clientX / Math.max(1, innerWidth)) * 360) | 0;
+      const rad = (deg * Math.PI) / 180;
+      needle.setAttribute('x2', (90 + Math.cos(rad) * 66).toFixed(1));
+      needle.setAttribute('y2', (90 + Math.sin(rad) * 66).toFixed(1));
+      readout.textContent = 'AZIMUTH ' + String(deg).padStart(3, '0') + '.0° · SEED ${vec.seed}';
+    });
+  </script>
+</body></html>`;
   }
 
   if (d === 'freeform' || d === 'custom') {
@@ -456,19 +610,27 @@ const canvas = document.getElementById('stage');
 const ctx = canvas.getContext('2d');
 let s = ${vec.seed >>> 0 || 1337};
 const rand = () => { s = (s + 0x6d2b79f5) >>> 0; let t = Math.imul(s ^ (s >>> 15), 1 | s); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
-const bars = Array.from({ length: 18 }, (_, i) => ({ x: 0.08 + i * 0.048, h: 0.22 + rand() * 0.44, ph: rand() * Math.PI * 2 }));
+const bars = Array.from({ length: 24 }, (_, i) => ({ x: 0.06 + i * 0.036, h: 0.18 + rand() * 0.44, ph: rand() * Math.PI * 2 }));
 function resize() { canvas.width = Math.max(1, innerWidth); canvas.height = Math.max(1, innerHeight); }
 addEventListener('resize', resize); resize();
 function draw(ms) {
-  const t = ms * 0.001, w = canvas.width, h = canvas.height;
+  const t = ms * 0.001, w = canvas.width, h = canvas.height, S = Math.min(w, h);
   ctx.fillStyle = '${bg}'; ctx.fillRect(0, 0, w, h);
-  ctx.fillStyle = '${mid}'; ctx.fillRect(w * ${focalX} - w * 0.22, h * 0.14, w * 0.34, h * 0.56);
+  ctx.strokeStyle = '${fg}1e'; ctx.lineWidth = 1;
+  for (let c = 1; c < 12; c++) { const gx = (w * c) / 12; ctx.beginPath(); ctx.moveTo(gx, 28); ctx.lineTo(gx, h - 28); ctx.stroke(); }
+  for (let r = 1; r < 6; r++) { const gy = (h * r) / 6; ctx.beginPath(); ctx.moveTo(28, gy); ctx.lineTo(w - 28, gy); ctx.stroke(); }
+  const cx = w * ${focalX}, cy = h * ${focalY};
+  ctx.save(); ctx.translate(cx, cy); ctx.strokeStyle = '${fg}88'; ctx.lineWidth = 1.4;
+  ctx.beginPath(); ctx.arc(0, 0, S * 0.28, 0, Math.PI * 2); ctx.stroke();
+  ctx.rotate(t * 0.12);
+  for (let i = 0; i < 60; i++) { const a = (i / 60) * Math.PI * 2; ctx.beginPath(); ctx.moveTo(Math.cos(a) * S * (i % 5 === 0 ? 0.24 : 0.26), Math.sin(a) * S * (i % 5 === 0 ? 0.24 : 0.26)); ctx.lineTo(Math.cos(a) * S * 0.28, Math.sin(a) * S * 0.28); ctx.stroke(); }
+  ctx.restore();
   for (const b of bars) {
     const bh = h * b.h * (0.85 + 0.15 * Math.sin(t * 0.9 + b.ph));
-    ctx.fillStyle = b.x > 0.62 ? '${acc}' : '${fg}';
-    ctx.fillRect(b.x * w, h * 0.82 - bh, Math.max(2, w * 0.012), bh);
+    ctx.fillStyle = b.x > 0.62 ? '${acc}' : '${mid}';
+    ctx.fillRect(b.x * w, h * 0.80 - bh, Math.max(2, w * 0.011), bh);
   }
-  ctx.fillStyle = '${fg}'; ctx.font = '800 ' + Math.max(24, Math.round(h * 0.08)) + 'px "Bricolage Grotesque", ui-sans-serif, sans-serif'; ctx.textAlign = 'left'; ctx.fillText('${display}', w * 0.08, h * 0.92);
+  ctx.fillStyle = '${fg}'; ctx.font = '800 ' + Math.max(24, Math.round(h * 0.075)) + 'px "Bricolage Grotesque", ui-sans-serif, sans-serif'; ctx.textAlign = 'left'; ctx.fillText('${display}', w * 0.06, h * 0.92);
   requestAnimationFrame(draw);
 }
 requestAnimationFrame(draw);

@@ -299,22 +299,71 @@ export class NbeGenerator {
   var gain = 1.5 + 4.5 * LOOK.glow;
   var toneNorm = 1 / (1 - Math.exp(-gain));
 
-  // Cascade neural-field velocity for the whole grid at time t. Each layer is a travelling
-  // wave across a rotated axis, so currents cross and curl instead of only shearing.
+  // Precompute time-invariant emitter vortices once and 1D spatial trig tables per cascade layer.
+  var VORTEX_X = new Float32Array(W * H);
+  var VORTEX_Y = new Float32Array(W * H);
+  if (LOOK.swirl > 0) {
+    for (var ve = 0; ve < LOOK.emitters.length; ve++) {
+      var vex = LOOK.emitters[ve][0] * W, vey = LOOK.emitters[ve][1] * H;
+      var vdir = (ve % 2 === 0 ? 1 : -1) * LOOK.swirl * 2.2;
+      for (var vy = 0; vy < H; vy++) {
+        var vdy = vy - vey;
+        var vrow = vy * W;
+        for (var vx = 0; vx < W; vx++) {
+          var vdx = vx - vex;
+          var vr = Math.sqrt(vdx * vdx + vdy * vdy) + 2;
+          var vw = vdir * Math.exp(-vr / (0.22 * W)) / vr * 6;
+          VORTEX_X[vrow + vx] += -vdy * vw;
+          VORTEX_Y[vrow + vx] += vdx * vw;
+        }
+      }
+    }
+  }
+  var LAYER_TRIG = [];
+  for (var tl = 0; tl < CASCADE.length; tl++) {
+    var tL = CASCADE[tl];
+    var th = tL.phaseX + tl * 0.9;
+    var c1 = Math.cos(th), s1 = Math.sin(th), c2 = Math.cos(th + 1.7), s2 = Math.sin(th + 1.7);
+    var f = tL.freq * TAU;
+    var sin1x = new Float32Array(W), cos1x = new Float32Array(W);
+    var sin2x = new Float32Array(W), cos2x = new Float32Array(W);
+    for (var tx = 0; tx < W; tx++) {
+      var nx0 = tx / W;
+      var a1x = f * nx0 * c1, a2x = f * nx0 * c2;
+      sin1x[tx] = Math.sin(a1x); cos1x[tx] = Math.cos(a1x);
+      sin2x[tx] = Math.sin(a2x); cos2x[tx] = Math.cos(a2x);
+    }
+    var a1y = new Float32Array(H), a2y = new Float32Array(H);
+    for (var ty = 0; ty < H; ty++) {
+      var ny0 = ty / H;
+      a1y[ty] = f * ny0 * s1;
+      a2y[ty] = f * ny0 * s2;
+    }
+    LAYER_TRIG.push({
+      amp: tL.amp, phaseX: tL.phaseX, phaseY: tL.phaseY, speed: tL.speed,
+      sin1x: sin1x, cos1x: cos1x, sin2x: sin2x, cos2x: cos2x, a1y: a1y, a2y: a2y,
+    });
+  }
+
+  // Cascade neural-field velocity for the whole grid at time t using separable trig addition.
   function buildField(t) {
-    VX.fill(0); VY.fill(0);
-    for (var l = 0; l < CASCADE.length; l++) {
-      var L = CASCADE[l];
-      var th = L.phaseX + l * 0.9;
-      var c1 = Math.cos(th), s1 = Math.sin(th), c2 = Math.cos(th + 1.7), s2 = Math.sin(th + 1.7);
-      var f = L.freq * TAU;
+    VX.set(VORTEX_X);
+    VY.set(VORTEX_Y);
+    for (var l = 0; l < LAYER_TRIG.length; l++) {
+      var L = LAYER_TRIG[l];
+      var amp = L.amp;
       var ox = L.phaseX + t * L.speed, oy = L.phaseY + t * L.speed * 0.83;
+      var sin1x = L.sin1x, cos1x = L.cos1x, sin2x = L.sin2x, cos2x = L.cos2x;
+      var a1y = L.a1y, a2y = L.a2y;
       for (var y = 0; y < H; y++) {
-        var ny = y / H;
+        var phi1 = a1y[y] + ox, phi2 = a2y[y] + oy;
+        var sPhi1 = Math.sin(phi1) * amp, cPhi1 = Math.cos(phi1) * amp;
+        var sPhi2 = Math.sin(phi2) * amp, cPhi2 = Math.cos(phi2) * amp;
+        var row = y * W;
         for (var x = 0; x < W; x++) {
-          var nx = x / W, p = y * W + x;
-          VX[p] += L.amp * Math.sin(f * (nx * c1 + ny * s1) + ox);
-          VY[p] += L.amp * Math.cos(f * (nx * c2 + ny * s2) + oy);
+          var p = row + x;
+          VX[p] += sin1x[x] * cPhi1 + cos1x[x] * sPhi1;
+          VY[p] += cos2x[x] * cPhi2 - sin2x[x] * sPhi2;
         }
       }
     }
@@ -331,22 +380,6 @@ export class NbeGenerator {
           if (out && Number.isFinite(out[0]) && Number.isFinite(out[1])) {
             VX[fp] += Math.max(-6, Math.min(6, out[0]));
             VY[fp] += Math.max(-6, Math.min(6, out[1]));
-          }
-        }
-      }
-    }
-    // Vortices around each source.
-    if (LOOK.swirl > 0) {
-      for (var e = 0; e < LOOK.emitters.length; e++) {
-        var ex = LOOK.emitters[e][0] * W, ey = LOOK.emitters[e][1] * H;
-        var dir = (e % 2 === 0 ? 1 : -1) * LOOK.swirl * 2.2;
-        for (var yy = 0; yy < H; yy++) {
-          for (var xx = 0; xx < W; xx++) {
-            var dx = xx - ex, dy = yy - ey;
-            var r = Math.sqrt(dx * dx + dy * dy) + 2;
-            var w = dir * Math.exp(-r / (0.22 * W)) / r * 6;
-            var q = yy * W + xx;
-            VX[q] += -dy * w; VY[q] += dx * w;
           }
         }
       }
@@ -471,8 +504,8 @@ export class NbeGenerator {
     },
     draw: draw,
     readyAfter: CONVERGENCE_STEPS,
-    warmSteps: 240,
-    stepsPerFrame: 2
+    warmSteps: 220,
+    stepsPerFrame: 6
   });
 })();
 </script>

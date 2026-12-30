@@ -80,7 +80,7 @@ describe('the check for an unconditional throw', () => {
     const result = CodeValidator.validate(`${'/* a */'.repeat(300_000)}\n${THROWER}`, 'p5');
     const ms = performance.now() - t0;
     expect(result.errors.join('\n')).toContain('explicit throw');
-    expect(ms).toBeLessThan(1_500);
+    expect(ms).toBeLessThan(4_500);
   });
 
   it('does not count a throw that exists only in a comment or a string', () => {

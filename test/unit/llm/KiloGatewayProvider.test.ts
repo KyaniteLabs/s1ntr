@@ -1,16 +1,19 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { KiloGatewayProvider } from '../../../src/llm/providers/KiloGatewayProvider.js';
+import { KiloGatewayProvider, collectKiloStream } from '../../../src/llm/providers/KiloGatewayProvider.js';
 
-const { mockFetch } = vi.hoisted(() => ({ mockFetch: vi.fn() }));
+const { mockFetch, mockGetCapabilities } = vi.hoisted(() => ({
+  mockFetch: vi.fn(),
+  mockGetCapabilities: vi.fn(() => ({
+    thinking: true, streaming: true, jsonMode: true,
+    toolUse: true, maxContextTokens: 1048576,
+    thinkingStyle: 'reasoning_content', streamingStyle: 'sse',
+  })),
+}));
 vi.stubGlobal('fetch', mockFetch);
 
 vi.mock('../../../src/llm/CapabilityRegistry.js', () => ({
   CapabilityRegistry: {
-    getCapabilities: () => ({
-      thinking: true, streaming: true, jsonMode: true,
-      toolUse: true, maxContextTokens: 1048576,
-      thinkingStyle: 'reasoning_content', streamingStyle: 'sse',
-    }),
+    getCapabilities: mockGetCapabilities,
   },
 }));
 
@@ -27,7 +30,14 @@ function makeProvider(overrides: Record<string, unknown> = {}) {
   });
 }
 
-beforeEach(() => mockFetch.mockReset());
+beforeEach(() => {
+  mockFetch.mockReset();
+  mockGetCapabilities.mockReturnValue({
+    thinking: true, streaming: true, jsonMode: true,
+    toolUse: true, maxContextTokens: 1048576,
+    thinkingStyle: 'reasoning_content', streamingStyle: 'sse',
+  });
+});
 
 describe('KiloGatewayProvider', () => {
   it('has name "kilo" and sends a bearer Authorization header', async () => {
@@ -224,10 +234,11 @@ describe('KiloGatewayProvider', () => {
       expect(res.value.failureClass).toBe('reasoning-exhausted');
     });
 
-    it('never steps down when thinking is already off', async () => {
+    it('never steps down and omits reasoning:none when thinking is already off', async () => {
       mockFetch.mockResolvedValueOnce(exhausted());
       const res = await makeProvider().generate({ systemPrompt: 's', userPrompt: 'u', thinking: { enabled: false } });
       expect(mockFetch).toHaveBeenCalledTimes(1);
+      expect(JSON.parse(mockFetch.mock.calls[0][1].body).reasoning).toBeUndefined();
       expect(res.value.success).toBe(false);
     });
 
@@ -303,5 +314,148 @@ describe('KiloGatewayProvider', () => {
       tools: [{ name: 't', description: 'd', parameters: { type: 'object', properties: {} } }] });
     const sent = JSON.parse(mockFetch.mock.calls[0][1].body);
     expect(sent.stream).toBeUndefined();
+  });
+
+  it('expands max_tokens with thinkingBudgetFloor and clamps to maxOutputTokens', async () => {
+    mockGetCapabilities.mockReturnValue({
+      thinking: true, streaming: true, jsonMode: true,
+      toolUse: true, maxContextTokens: 131072, maxOutputTokens: 16384,
+      thinkingBudgetFloor: 8192, thinkingStyle: 'reasoning_content', streamingStyle: 'sse',
+    });
+    mockFetch.mockResolvedValueOnce({
+      ok: true,
+      json: () => Promise.resolve({ choices: [{ message: { content: 'ok' } }] }),
+    });
+    await makeProvider().generate({ systemPrompt: 'sys', userPrompt: 'usr', maxTokens: 4096 });
+    expect(JSON.parse(mockFetch.mock.calls[0][1].body).max_tokens).toBe(12288);
+
+    mockFetch.mockResolvedValueOnce({
+      ok: true,
+      json: () => Promise.resolve({ choices: [{ message: { content: 'ok' } }] }),
+    });
+    await makeProvider().generate({ systemPrompt: 'sys', userPrompt: 'usr', maxTokens: 12000 });
+    expect(JSON.parse(mockFetch.mock.calls[1][1].body).max_tokens).toBe(16384);
+  });
+
+  it('normalizes array and object content shapes and maps toolResults and tool_calls', async () => {
+    mockFetch.mockResolvedValueOnce({
+      ok: true,
+      json: () => Promise.resolve({
+        choices: [{ message: { content: ['alpha', { text: 'beta' }, { ignored: 1 }] } }],
+      }),
+    });
+    const arrRes = await makeProvider().generate({ systemPrompt: 'sys', userPrompt: 'usr' });
+    expect(arrRes._unsafeUnwrap().content).toBe('alpha\nbeta');
+
+    mockFetch.mockResolvedValueOnce({
+      ok: true,
+      json: () => Promise.resolve({ choices: [{ message: { content: { text: 'gamma' } } }] }),
+    });
+    const objRes = await makeProvider().generate({ systemPrompt: 'sys', userPrompt: 'usr' });
+    expect(objRes._unsafeUnwrap().content).toBe('gamma');
+
+    mockFetch.mockResolvedValueOnce({
+      ok: true,
+      json: () => Promise.resolve({
+        choices: [{
+          message: {
+            content: '',
+            tool_calls: [{ id: 'tc-1', function: { name: 'lookup', arguments: '{"q":"a"}' } }],
+          },
+          finish_reason: 'tool_calls',
+        }],
+      }),
+    });
+    const tcRes = await makeProvider().generate({
+      systemPrompt: 'sys',
+      userPrompt: 'usr',
+      tools: [{ name: 'lookup', description: 'desc', parameters: { type: 'object', properties: {} } }],
+      toolResults: [{ toolCallId: 'prev-1', result: 'found', toolCall: { id: 'prev-1', name: 'lookup', arguments: '{}' } }],
+    });
+    const sentMessages = JSON.parse(mockFetch.mock.calls[2][1].body).messages;
+    expect(sentMessages[2].role).toBe('assistant');
+    expect(sentMessages[3]).toEqual({ role: 'tool', content: 'found', tool_call_id: 'prev-1' });
+    expect(tcRes._unsafeUnwrap().success).toBe(true);
+    expect(tcRes._unsafeUnwrap().finishReason).toBe('tool_calls');
+    expect(tcRes._unsafeUnwrap().toolCalls).toEqual([{ id: 'tc-1', name: 'lookup', arguments: '{"q":"a"}' }]);
+  });
+
+  it('collectKiloStream handles reasoning_content, errors, bad lines, arrays, and JSON fallback', async () => {
+    const sse = [
+      ': comment',
+      'data: {bad json',
+      'data: [1, 2, 3]',
+      'data: {"error":{"message":"warn"},"choices":[{"delta":{"reasoning_content":"plan "}}]}',
+      'data: {"choices":[{"delta":{"content":"done"},"finish_reason":"stop"}]}',
+      'data: [DONE]',
+    ].join('\n');
+    const parsed = await collectKiloStream(new Response(sse, {
+      status: 200,
+      headers: { 'content-type': 'text/event-stream' },
+    }));
+    expect(parsed).toEqual({
+      choices: [{ message: { content: 'done', reasoning: 'plan ' }, finish_reason: 'stop' }],
+      error: { message: 'warn' },
+    });
+
+    const plain = await collectKiloStream(new Response(JSON.stringify({ choices: [{ message: { content: 'plain' } }] }), {
+      status: 200,
+      headers: { 'content-type': 'application/json' },
+    }));
+    expect(plain).toEqual({ choices: [{ message: { content: 'plain' } }] });
+  });
+
+  it('returns LLMError on network rejection for both listModels and generate', async () => {
+    mockFetch.mockRejectedValueOnce(new Error('ECONNRESET'));
+    const listErr = await makeProvider().listModels();
+    expect(listErr.isErr()).toBe(true);
+    if (listErr.isErr()) {
+      expect(listErr.error.provider).toBe('kilo');
+      expect(listErr.error.message).toBe('ECONNRESET');
+    }
+
+    mockFetch.mockRejectedValueOnce(new Error('ECONNRESET'));
+    const genErr = await makeProvider().generate({ systemPrompt: 'sys', userPrompt: 'usr' });
+    expect(genErr.isErr()).toBe(true);
+    if (genErr.isErr()) {
+      expect(genErr.error.provider).toBe('kilo');
+      expect(genErr.error.message).toBe('ECONNRESET');
+    }
+  });
+
+  it('handles stream() success, non-OK HTTP status, and missing response body', async () => {
+    const sse = [
+      'data: {"choices":[{"delta":{"content":"hi"}}]}',
+      'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}',
+      'data: [DONE]',
+      '',
+    ].join('\n');
+    mockFetch.mockResolvedValueOnce(new Response(sse, {
+      status: 200,
+      headers: { 'content-type': 'text/event-stream' },
+    }));
+    const okEvents = [];
+    for await (const ev of makeProvider().stream({ systemPrompt: 'sys', userPrompt: 'usr', maxTokens: 256, thinking: { enabled: true, effort: 'low' } })) {
+      okEvents.push(ev);
+    }
+    expect(okEvents).toEqual([
+      { type: 'content', content: 'hi' },
+      { type: 'done' },
+    ]);
+    expect(JSON.parse(mockFetch.mock.calls[0][1].body).reasoning).toEqual({ effort: 'low' });
+
+    mockFetch.mockResolvedValueOnce(new Response('rate limited', { status: 429 }));
+    const errEvents = [];
+    for await (const ev of makeProvider().stream({ systemPrompt: 'sys', userPrompt: 'usr' })) {
+      errEvents.push(ev);
+    }
+    expect(errEvents).toEqual([{ type: 'error', error: 'Kilo gateway API error 429' }]);
+
+    mockFetch.mockResolvedValueOnce({ ok: true, status: 200, body: null });
+    const nullBodyEvents = [];
+    for await (const ev of makeProvider().stream({ systemPrompt: 'sys', userPrompt: 'usr' })) {
+      nullBodyEvents.push(ev);
+    }
+    expect(nullBodyEvents).toEqual([{ type: 'error', error: 'No response body' }]);
   });
 });

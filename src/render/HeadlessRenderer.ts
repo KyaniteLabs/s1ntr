@@ -111,6 +111,7 @@ const DEFAULT_OPTIONS: Required<RenderOptions> = {
   observeInteraction: false,
 };
 const HYDRA_OPTIONS = { width: 1280, height: 800 };
+const CINEMA_OPTIONS = { width: 1280, height: 720 };
 function domainRequiresCanvas(domain: RenderDomain): boolean { return domain === 'p5' || domain === 'three' || domain === 'glsl' || domain === 'hydra' || domain === 'cinema'; }
 export function computeRendererEnvironmentDigest(executablePath: string, version: string): string { return createHash('sha256').update(JSON.stringify({ engine: 'playwright-chromium', executablePath, version })).digest('hex'); }
 export class HeadlessRenderer {
@@ -119,6 +120,23 @@ export class HeadlessRenderer {
   private context: BrowserContext | null = null;
   private permissionsCleared = false;
   private rendererEnvironmentDigest?: string;
+  private static readonly BROWSER_CLOSE_GRACE_MS = 4_000;
+  private static readonly realCloseTimeout = globalThis.setTimeout.bind(globalThis);
+  private static async withCloseGrace(op: Promise<unknown> | undefined, label: string): Promise<void> {
+    if (!op) return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      await Promise.race([
+        op.catch((err) => { Logger.debug('HeadlessRenderer', `${label} close error during shutdown:`, err); }),
+        new Promise<void>((resolve) => {
+          timer = HeadlessRenderer.realCloseTimeout(resolve, HeadlessRenderer.BROWSER_CLOSE_GRACE_MS);
+          timer.unref?.();
+        }),
+      ]);
+    } finally {
+      if (timer !== undefined) clearTimeout(timer);
+    }
+  }
   private static instance: HeadlessRenderer | null = null;
   static getInstance(): HeadlessRenderer {
     if (!HeadlessRenderer.instance) { HeadlessRenderer.instance = new HeadlessRenderer(); }
@@ -138,7 +156,7 @@ export class HeadlessRenderer {
     const browser = await launchPlaywrightChromium(chromium, { headless: true, executablePath, args: getChromeArgs({ forceDisableSandbox: process.env.LIMINAL_DISABLE_SANDBOX === 'true' }) });
     try {
       return computeRendererEnvironmentDigest(executablePath, typeof browser.version === 'function' ? browser.version() : 'unknown');
-    } finally { await browser.close(); }
+    } finally { await HeadlessRenderer.withCloseGrace(browser.close(), 'Probe browser'); }
   }
   private static resolveChromiumExecutable(): string | undefined { return resolveChromiumExecutablePath(); }
   async initialize(): Promise<void> {
@@ -289,7 +307,7 @@ export class HeadlessRenderer {
       return { rendered: false, success: false, error, logs: [], errors: [error], pageErrors: [] };
     }
     const isHydra = detectedDomain === 'hydra';
-    const opts = { ...DEFAULT_OPTIONS, ...(isHydra ? HYDRA_OPTIONS : {}), ...options, domain: detectedDomain, };
+    const opts = { ...DEFAULT_OPTIONS, ...(isHydra ? HYDRA_OPTIONS : detectedDomain === 'cinema' ? CINEMA_OPTIONS : {}), ...options, domain: detectedDomain, };
     const logs: string[] = [];
     const errors: string[] = [];
     const pageErrors: string[] = [];
@@ -1106,9 +1124,9 @@ export class HeadlessRenderer {
     this.context = null;
     this.browser = null;
     try {
-      await context?.close();
-    } catch (err) { Logger.debug('HeadlessRenderer', 'Context close error during shutdown:', err); } finally {
-      await browser?.close().catch((err) => { Logger.debug('HeadlessRenderer', 'Browser close error during shutdown:', err); });
+      await HeadlessRenderer.withCloseGrace(context?.close(), 'Context');
+    } finally {
+      await HeadlessRenderer.withCloseGrace(browser?.close(), 'Browser');
       if (HeadlessRenderer.instance === this) { HeadlessRenderer.instance = null; }
     }
     Logger.info('HeadlessRenderer', 'Browser closed');

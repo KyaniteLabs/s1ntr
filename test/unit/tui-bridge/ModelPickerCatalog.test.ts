@@ -30,6 +30,10 @@ describe('ModelPickerCatalog', () => {
       provider: 'openai',
       model: 'gpt-5.4-mini',
     });
+    expect(resolveChoiceByAlias('glm54')).toMatchObject({
+      provider: 'glm',
+      model: 'glm-5.4',
+    });
     expect(resolveOpenRouterChoice('deepseek')).toMatchObject({
       provider: 'openrouter',
       model: 'deepseek/deepseek-v4.1-flash-1017',

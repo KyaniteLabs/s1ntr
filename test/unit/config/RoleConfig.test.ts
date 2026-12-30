@@ -818,3 +818,47 @@ describe('loadRoleConfig decision heads', () => {
       .rejects.toThrow("DECISION_HEAD_INVALID: role 'studio' decision head needs both a model and an http(s) baseUrl");
   });
 });
+
+describe('unprefixed role env warnings', () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.restoreAllMocks();
+    clearRoleOverrideNoticeCache();
+    _hoisted.userConfig = null;
+  });
+
+  it('warns once when GENERATOR_MODEL is set without SINTER_GENERATOR_MODEL', async () => {
+    clearRoleOverrideNoticeCache();
+    const errSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    _hoisted.userConfig = JSON.stringify({
+      roles: {
+        generator: { baseUrl: 'http://gen.example/v1', model: 'fixture-gen-model' },
+      },
+    });
+    vi.stubEnv('GENERATOR_MODEL', 'glm-4.5-air');
+    vi.stubEnv('SINTER_GENERATOR_MODEL', '');
+
+    await loadRoleConfig('/tmp/nonexistent-sinter-test');
+    await loadRoleConfig('/tmp/nonexistent-sinter-test');
+    const warnings = errSpy.mock.calls.map((c) => String(c[0])).filter((s) => s.includes('GENERATOR_MODEL detected but ignored'));
+    expect(warnings).toEqual([
+      '[config] GENERATOR_MODEL detected but ignored — Sinter reads SINTER_GENERATOR_MODEL (and ~/.sinter/config.json unless SINTER_CONFIG_PATH overrides it).',
+    ]);
+  });
+
+  it('stays silent when SINTER_GENERATOR_MODEL is set alongside GENERATOR_MODEL', async () => {
+    clearRoleOverrideNoticeCache();
+    const errSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    _hoisted.userConfig = JSON.stringify({
+      roles: {
+        generator: { baseUrl: 'http://gen.example/v1', model: 'fixture-gen-model' },
+      },
+    });
+    vi.stubEnv('GENERATOR_MODEL', 'glm-4.5-air');
+    vi.stubEnv('SINTER_GENERATOR_MODEL', 'glm-4.5-air');
+
+    await loadRoleConfig('/tmp/nonexistent-sinter-test');
+    const warnings = errSpy.mock.calls.map((c) => String(c[0])).filter((s) => s.includes('GENERATOR_MODEL detected but ignored'));
+    expect(warnings).toEqual([]);
+  });
+});

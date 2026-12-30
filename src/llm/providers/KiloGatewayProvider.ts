@@ -1,7 +1,7 @@
 import { Result, ok, err } from 'neverthrow';
 import type { ProviderRequest, ProviderResponse, ProviderCapabilities, StreamEvent, } from '../ProviderTypes.js';
 import { BaseProvider, mapNativeFinishReason, usesMaxCompletionTokens } from './BaseProvider.js';
-import { CapabilityRegistry } from '../CapabilityRegistry.js';
+import { CapabilityRegistry, type ModelCapabilities } from '../CapabilityRegistry.js';
 import { TIMEOUT_DEFAULT_MS } from '../../constants/limits.js';
 import { extractOpenRouterThinking } from '../ThinkingNormalizer.js';
 import { parseOpenAIStream } from '../StreamParser.js';
@@ -140,7 +140,12 @@ export class KiloGatewayProvider extends BaseProvider {
     try {
       const url = `${this.config.baseUrl}/chat/completions`;
       const headers = this.getHeaders();
-      const maxTokensValue = req.maxTokens ?? this.config.maxTokens;
+      const baseMax = req.maxTokens ?? this.config.maxTokens;
+      const caps = this.capabilities as ModelCapabilities;
+      const thinkFloor = caps.thinkingBudgetFloor ?? 0;
+      const maxTokensValue = baseMax !== undefined && thinkFloor > 0
+        ? Math.min(Math.max(baseMax, baseMax + thinkFloor), Math.max(baseMax, caps.maxOutputTokens ?? 16384))
+        : baseMax;
       const systemContent = (req.systemPrompt || '').trim() || 'You are a helpful assistant.';
       const body: Record<string, unknown> = {
         model: this.config.model,
@@ -161,7 +166,7 @@ export class KiloGatewayProvider extends BaseProvider {
           (body.messages as Array<Record<string, unknown>>).push({ role: 'tool', content: tr.result, tool_call_id: tr.toolCallId });
         }
       }
-      if (req.thinking?.enabled) { body.reasoning = { effort: req.thinking.effort || 'high', }; } else if (req.thinking?.enabled === false) { body.reasoning = { effort: 'none' }; }
+      if (req.thinking?.enabled) { body.reasoning = { effort: req.thinking.effort || 'high', }; }
       const streamed = !body.tools;
       if (streamed) {
         body.stream = true;

@@ -49,7 +49,7 @@ describe('video render budget', () => {
 
   it('revideo mp4 export times out with RENDER_TIMEOUT and SIGKILLs the browser process group', async () => {
     const started = Date.now();
-    const err = await new RevideoRenderer().render(SCENE, '/tmp/never.mp4', { fps: 10, width: 64, height: 64, timeoutMs: 300 })
+    const err = await new RevideoRenderer().render(SCENE, '/tmp/never.mp4', { fps: 10, width: 64, height: 64, timeoutMs: 1_500 })
       .then(() => null, (e: unknown) => e);
     expect(err).toBeInstanceOf(VideoRenderError);
     expect((err as VideoRenderError).code).toBe('RENDER_TIMEOUT');
@@ -58,7 +58,7 @@ describe('video render budget', () => {
   }, 15_000);
 
   it('revideo stills time out the same way', async () => {
-    const err = await new RevideoRenderer().renderStills(SCENE, { fps: 10, width: 64, height: 64, timeoutMs: 300 })
+    const err = await new RevideoRenderer().renderStills(SCENE, { fps: 10, width: 64, height: 64, timeoutMs: 1_500 })
       .then(() => null, (e: unknown) => e);
     expect((err as VideoRenderError)?.code).toBe('RENDER_TIMEOUT');
     expect(kill).toHaveBeenCalledWith(-BROWSER_PID, 'SIGKILL');
@@ -83,7 +83,7 @@ describe('video render budget', () => {
   });
 
   it('a timed-out revideo piece fails honestly: candidate failure, code in the error, no still to score', async () => {
-    const evidence = await new HeadlessRenderer().renderWithEvidence(SCENE, { domain: 'revideo', renderTimeoutMs: 300 });
+    const evidence = await new HeadlessRenderer().renderWithEvidence(SCENE, { domain: 'revideo', renderTimeoutMs: 1_500 });
     expect(evidence).toMatchObject({ candidateFailure: true, infraUnavailable: false });
     expect(evidence.errors?.[0]).toContain('RENDER_TIMEOUT');
     expect(evidence.screenshot).toBeUndefined();
