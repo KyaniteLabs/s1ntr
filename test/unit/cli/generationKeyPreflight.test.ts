@@ -25,5 +25,8 @@ describe('generation key preflight (#1592)', () => {
     expect(generatorRoleNeedsNoKey({ provider: 'openai', baseUrl: 'https://localhost.evil.example/v1' })).toBe(false);
     expect(generatorRoleNeedsNoKey(null)).toBe(false);
     expect(generatorRoleNeedsNoKey({ provider: 'ollama', baseUrl: 'not a url' })).toBe(false);
+    expect(generatorRoleNeedsNoKey({ provider: 'kilo', baseUrl: 'https://api.kilo.ai/api/gateway', model: 'kilo-auto/free' })).toBe(true);
+    expect(generatorRoleNeedsNoKey({ provider: 'kilo', baseUrl: 'https://api.kilo.ai/api/gateway', model: 'liquid/lfm-3-1.7b:free' })).toBe(true);
+    expect(generatorRoleNeedsNoKey({ provider: 'kilo', baseUrl: 'https://api.kilo.ai/api/gateway', model: 'anthropic/claude-opus-5' })).toBe(false);
   });
 });

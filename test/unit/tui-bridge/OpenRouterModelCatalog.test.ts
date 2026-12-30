@@ -7,7 +7,7 @@ import { PROVIDER_DEFAULTS } from '../../../src/config/ProviderRuntime.js';
 
 // Operator rule (2026-11-09): aggregators serve only DeepSeek V4.1 Flash 1017 or free models.
 const AGGREGATOR_ALLOWED = (model: string) =>
-  model === 'deepseek/deepseek-v4.1-flash-1017' || model.endsWith(':free');
+  model === 'deepseek/deepseek-v4.1-flash-1017' || model === 'openrouter/free' || model.endsWith(':free');
 
 describe('OpenRouterModelCatalog', () => {
   it('offers only aggregator-allowed models', () => {

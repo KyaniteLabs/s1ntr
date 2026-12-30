@@ -210,14 +210,15 @@ describe('later Create compound-gain product path', () => {
     await bridge.submitInput(session.sessionId, { mode: 'chat', clientIntent: 'creative',
       text: 'Create a layered HTML depth study with translucent moving planes.' },
     { getConfig: () => ({ provider: 'fake-transport', model: 'router-only' }) } as never);
-    await vi.waitFor(() => expect(f.generatedPrompts).toHaveLength(1));
-
-    expect(mint).toHaveBeenCalledTimes(1);
-    expect(bridge.getEvents(session.sessionId)).toEqual(expect.arrayContaining([
-      expect.objectContaining({ type: 'generation.complete',
-        reason: 'governed-product-create', executionMode: 'prove' }),
-      expect.objectContaining({ type: 'session.turn', delegatedTo: 'product-command' }),
-    ]));
+    await vi.waitFor(() => {
+      expect(f.generatedPrompts).toHaveLength(1);
+      expect(mint).toHaveBeenCalledTimes(1);
+      expect(bridge.getEvents(session.sessionId)).toEqual(expect.arrayContaining([
+        expect.objectContaining({ type: 'generation.complete',
+          reason: 'governed-product-create', executionMode: 'prove' }),
+        expect.objectContaining({ type: 'session.turn', delegatedTo: 'product-command' }),
+      ]));
+    }, { timeout: 5_000 });
     bridge.destroy();
   });
 

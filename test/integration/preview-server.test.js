@@ -139,7 +139,7 @@ describe('PreviewServer Integration Tests', () => {
       expect(html).toContain('<!DOCTYPE html>');
       expect(html).toContain('<html');
       expect(html).toContain('<head>');
-      expect(html).toContain('<body>');
+      expect(html).toMatch(/<body[\s>]/);
       expect(html).toContain('</html>');
     });
 

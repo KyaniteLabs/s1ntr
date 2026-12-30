@@ -29,6 +29,7 @@ import {
   CINEMA_CRAFT_CONTRACT_COMPACT,
 } from '../prompts/CraftContract.js';
 import { auditStanceBlock } from '../prompts/AuditStance.js';
+import { formatSlopAvoidExamples, selectSlopAvoidExamples } from '../aesthetic/slopExamples.js';
 export interface PromptContext { soul?: string; rules?: string; domainDocs?: string; recentAdaptations?: string[]; userPreferences?: string; userRequest: string; domain: string; }
 export interface BuiltPrompt { system: string; user: string; combined?: string; }
 export class PromptBuilder {
@@ -56,6 +57,10 @@ export class PromptBuilder {
     const requestText = ctx.userRequest || ctx.domain || '';
     const visual = ['p5', 'shader', 'three', 'hydra', 'svg', 'kinetic', 'html', 'dataviz', 'freeform', 'custom', 'nbe', 'cinema'].includes(d);
     const audio = ['tone', 'strudel', 'music'].includes(d);
+    const slopAvoid = formatSlopAvoidExamples(selectSlopAvoidExamples({
+      categories: audio ? ['code', 'language'] : ['ui', 'code'], appliesTo: ['code', 'ui'], maxCount: 8,
+    }));
+    const slopAvoidParts = slopAvoid ? ['', slopAvoid] : [];
     if (audio) {
       const musicPlan = deriveParametricMusicPlan(requestText);
       return [
@@ -63,6 +68,7 @@ export class PromptBuilder {
         `Unless the request specifies a mood, lean toward: ${musicPlan.textureHint} (${musicPlan.key} ${musicPlan.scale}, ${musicPlan.bpm} BPM, ${musicPlan.progression}, E(${musicPlan.euclidean.pulses},${musicPlan.euclidean.steps})).`,
         'Vary dynamics, timbre and rhythm over time — never a single flat repeating loop.',
         '</aesthetics>',
+        ...slopAvoidParts,
       ].join('\n');
     }
     if (visual) {
@@ -88,9 +94,10 @@ export class PromptBuilder {
         '- Anti-slop discipline: no unrequested indigo/violet gradients, full-pill buttons, Inter/Arial defaults, spinning torus-knot/octahedron clichés, or HUD reticle wallpaper on non-instrument briefs.',
         '- Aim for work a senior designer would be proud of: finished detail, refined and intentional, not generic.',
         '</aesthetics>',
+        ...slopAvoidParts,
       ].join('\n');
     }
-    return ['<aesthetics>', 'Favor strong structure, rhythm and legibility; high-contrast text against its ground; let the form itself be expressive.', '</aesthetics>',].join('\n');
+    return ['<aesthetics>', 'Favor strong structure, rhythm and legibility; high-contrast text against its ground; let the form itself be expressive.', '</aesthetics>', ...slopAvoidParts,].join('\n');
   }
   private learnedGuidanceBlock(ctx: PromptContext): string {
     const items = (ctx.recentAdaptations ?? []).map(s => s.trim()).filter(Boolean);
@@ -144,6 +151,8 @@ export class PromptBuilder {
     return { system, user };
   }
   private buildMediumPrompt(ctx: PromptContext): BuiltPrompt {
+    const example = this.getExample(ctx.domain, ctx.userRequest);
+    const hasAnchor = example && example.trim() !== '// Code here';
     const system = [
       ctx.soul || 'You are a creative coding assistant.',
       '',
@@ -161,6 +170,17 @@ export class PromptBuilder {
       this.learnedGuidanceBlock(ctx),
     ].filter(Boolean).join('\n');
     const user = [
+      ...(hasAnchor ? [
+        '<blueprint_first>',
+        'Open with a concise 3-line blueprint (PALETTE / LAYERS / MOTION or ACTS). Deliver full three-scale Macro/Meso/Micro craft — calibrated subdivisions, hatching, contours, ticks, rim highlights, and clean typography. Never emit sparse flat-rectangle placeholders.',
+        '</blueprint_first>',
+        '',
+        '<structural_anchor>',
+        'Match or exceed the multi-scale density, contrast, and exact API contracts shown below while inventing original composition and geometry for <request>:',
+        example,
+        '</structural_anchor>',
+        '',
+      ] : []),
       '<request>',
       ctx.userRequest,
       '</request>',

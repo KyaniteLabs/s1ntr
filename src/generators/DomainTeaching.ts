@@ -39,7 +39,7 @@ export const CANONICAL_DOMAIN_IDIOMS: Readonly<Record<string, readonly string[]>
   ],
   cinema: [
     'Start with // BLUEPRINT / // PALETTE / // LAYERS / // ACTS, call SinterCinema.create({ width, height, fps, duration, seed, style: "custom", optics: {...}, palette, bpm }), define 3+ stage.act(...) beats with non-cut transitions, and call stage.score(...).',
-    'Draw across s.layers.bg (foundation/grid), s.layers.mid (secondary geometry/ribbons), s.layers.fg (hero + s.draw.kineticType/swissTitle), and s.layers.hud (reticles/dimensions/corner ticks).',
+    'Draw across s.layers.bg (s.draw.editorialGrid, contourLines, halftoneField), s.layers.mid (s.draw.fieldStreamlines, architecturalRelief, ornamentGuilloche, crossHatch), s.layers.fg (s.draw.vernierDial, cutoutPolygon, layeredPlate + ONE high-contrast swissTitle in a dedicated clear zone), and s.layers.hud (compact folio stamp only — reserve reticles and blueprintDimension strictly for oscilloscope/radar/CAD briefs).',
     'Never call Math.random() — always use state.rng and state.noise for bit-exact deterministic frame stepping.',
   ],
   html: [

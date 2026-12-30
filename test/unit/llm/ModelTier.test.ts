@@ -123,6 +123,21 @@ describe('detectModelTier', () => {
     it('matches "gemma-2-9b" to local via substring', () => {
       expect(detectModelTier({ baseUrl: 'http://localhost:1234/v1', model: 'gemma-2-9b' })).toBe('local');
     });
+
+    it('matches longest key first so prefixed smaller models are not promoted', () => {
+      expect(detectModelTier({ baseUrl: 'https://api.openai.com/v1', model: 'openai/gpt-4o-mini' })).toBe('medium');
+      expect(detectModelTier({ baseUrl: 'http://localhost:11434/v1', model: 'ollama/qwen2.5-0.5b-instruct' })).toBe('tiny');
+      expect(detectModelTier({ baseUrl: 'https://api.z.ai/api/paas/v4', model: 'glm-4.7-flash' })).toBe('medium');
+      expect(detectModelTier({ baseUrl: 'https://api.z.ai/api/anthropic', model: 'glm-5.4' })).toBe('flagship');
+    });
+
+    it('caps :free, /free, and -free models below flagship while preserving tiny and local tiers', () => {
+      expect(detectModelTier({ baseUrl: 'https://api.kilo.ai/api/gateway', model: 'liquid/lfm-3-1.7b:free' })).toBe('tiny');
+      expect(detectModelTier({ baseUrl: 'https://openrouter.ai/api/v1', model: 'z-ai/glm-5.3:free' })).toBe('medium');
+      expect(detectModelTier({ baseUrl: 'https://api.kilo.ai/api/gateway', model: 'kilo-auto/free' })).toBe('medium');
+      expect(detectModelTier({ baseUrl: 'https://openrouter.ai/api/v1', model: 'openrouter/free' })).toBe('medium');
+      expect(detectModelTier({ baseUrl: 'https://api.kilo.ai/api/gateway', model: 'upstage/solar-mini-4-5-free' })).toBe('local');
+    });
   });
 
   // -- Case insensitivity ----------------------------------------------------

@@ -283,7 +283,7 @@ function runtimeProviderForEffective(provider: NonNullable<EffectiveConfig['prov
   return isRuntimeProviderKey(provider) ? provider : undefined;
 }
 function providerFromAvailableApiKey(): string | undefined {
-  const keyedProviders: RuntimeProviderKey[] = ['anthropic', 'minimax', 'glm', 'moonshot', 'kimi', 'openrouter', 'openai'];
+  const keyedProviders: RuntimeProviderKey[] = ['anthropic', 'minimax', 'glm', 'moonshot', 'kimi', 'openrouter', 'openai', 'kilo'];
   return keyedProviders.find((provider) => selectRuntimeApiKey({ provider, baseUrl: PROVIDER_DEFAULTS[provider].baseUrl, model: PROVIDER_DEFAULTS[provider].model, genericFallbackKeys: [], }));
 }
 function isPlaceholderProviderConfig(

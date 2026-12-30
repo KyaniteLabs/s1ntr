@@ -1386,7 +1386,7 @@
    "test": null,
    "proof": {
     "tested": "test/unit/NotationTranslator.test.ts; test/unit/ralph-loop.test.ts",
-    "ran": "spawned-cli: bin/sinter generate --domain html (fake HTTP provider, real renderer) under NODE_V8_COVERAGE executed 2 swarm functions (test/organs/spawned-coverage.test.ts)",
+    "ran": "spawned bin/sinter notation encode|decode (test/organs/spawned-wiring.test.ts); governed generate lazy-loads subcommands and does not load src/swarm",
     "wired": "NotationTranslator: bin/sinter notation -> src/swarm/NotationTranslator"
    },
    "note": "NotationTranslator is wired and proven through `sinter notation encode|decode` (spawned-wiring test).",
@@ -1507,10 +1507,10 @@
    "triage": "operator-path",
    "does": "Turns certified creative editions into die-cut sticker prepress packets (bleed, cutlines, white underbase, IP screening) and serves the headless k1ln storefront with sandbox fulfillment and agentic discovery endpoints.",
    "helps": "Blocks unsafe SVGs, sharp blade angles, trademarked text, and low-margin packs before checkout, producing deterministic SHA-256-sealed print packets across 24 certified SKUs while quarantining K1LN-Q01.",
-   "test": "test/integration/k1ln-shop.test.ts",
+   "test": "test/organs/kiln-organ.test.ts",
    "output": "test/organs/outputs/kiln.txt",
    "proof": {
-    "tested": "test/integration/k1ln-shop.test.ts; test/unit/kiln/StickerPrepress.test.ts; test/integration/k1ln-shop-sandbox.test.ts",
+    "tested": "test/organs/kiln-organ.test.ts; test/integration/k1ln-shop.test.ts; test/unit/kiln/StickerPrepress.test.ts; test/integration/k1ln-shop-sandbox.test.ts",
     "ran": "node scripts/kiln/mint-sticker-cohort.mjs --out catalog.json (certified=24 quarantined=1) and KilnStoreServer HTTP handler tests",
     "used": "k1ln-shop.test.ts and StickerPrepress.test.ts fail if prepress certification, IP quarantine (K1LN-Q01), margin gate, or store routes are bypassed",
     "wired": "scripts/kiln/k1ln-shop-server.mjs -> src/kiln/KilnStoreServer.ts + deploy/k1ln/worker.mjs -> src/kiln/D1OrderLedger.ts"

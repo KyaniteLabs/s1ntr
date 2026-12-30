@@ -154,9 +154,9 @@ export default defineConfig({
         // CI must never rewrite this config, so the ratchet only engages
         // on local full-coverage runs. Round DOWN to 0.1% so 0.01%
         // run-to-run fluctuations don't cause false failures.
-        autoUpdate: isFastCi || isSlowCi
-          ? undefined
-          : (newThreshold: number) => Math.floor(newThreshold * 10) / 10,
+        autoUpdate: process.env.SINTER_UPDATE_COVERAGE_RATCHET === '1' && !isFastCi && !isSlowCi
+          ? (newThreshold: number) => Math.floor(newThreshold * 10) / 10
+          : undefined,
         // Keep this spread last, and the four literals above as literals:
         // autoUpdate rewrites those literals in place.
         ...ciCoverageFloors(),

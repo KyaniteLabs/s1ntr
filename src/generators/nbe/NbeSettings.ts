@@ -83,10 +83,10 @@ export function nbeCascadeFromSettings(s: NbeSettings): NbeCascadeLayer[] {
 }
 export function nbeParamsFromSettings(s: NbeSettings): NbeGeneratorParams {
   const t = Math.min(1, Math.max(0, (s.persistence - 0.95) / (0.999 - 0.95)));
-  const convergenceSteps = Math.round(360 + t * 480);
+  const convergenceSteps = Math.round(240 + t * 200);
   return {
     weights: { weights: nbeCascadeFromSettings(s), palette: { id: 'custom', stops: paletteStops(s.palette) } },
-    initialParams: { damping: s.persistence, seed: s.seed, inject: 0.3 },
+    initialParams: { damping: s.persistence, seed: s.seed, inject: 0.42 },
     look: { emitters: nbeEmitterPoints(s), swirl: s.swirl, glow: s.glow, speed: s.speed },
     ...(s.fieldLaw ? { fieldLaw: s.fieldLaw } : {}),
     convergenceSteps,
@@ -106,10 +106,11 @@ export function deriveParametricNbeSettings(prompt: string): NbeSettings {
   for (let i = 0; i < text.length; i++) { h ^= text.charCodeAt(i); h = Math.imul(h, 16777619); }
   const seed = (h >>> 0) % 100000;
   const pal = deriveBriefColorPalette(text).colors.map(c => c.hex);
-  const layout = NBE_EMITTER_LAYOUTS[(seed >>> 3) % NBE_EMITTER_LAYOUTS.length]!;
-  const emitters = 2 + ((seed >>> 5) % 6);
-  const fieldScale = Number((0.75 + ((seed >>> 7) % 220) / 100).toFixed(2));
-  const fieldLayers = 3 + ((seed >>> 9) % 4);
+  const artisanLayouts: readonly NbeEmitterLayout[] = ['lissajous', 'phyllotaxis', 'dipole', 'ring', 'lattice', 'scatter'];
+  const layout = artisanLayouts[(seed >>> 3) % artisanLayouts.length]!;
+  const emitters = 4 + ((seed >>> 5) % 4);
+  const fieldScale = Number((0.85 + ((seed >>> 7) % 210) / 100).toFixed(2));
+  const fieldLayers = 4 + ((seed >>> 9) % 3);
   const flow = Number((0.75 + ((seed >>> 11) % 160) / 100).toFixed(2));
   const swirl = Number((0.2 + ((seed >>> 13) % 75) / 100).toFixed(2));
   const speed = Number((0.6 + ((seed >>> 15) % 160) / 100).toFixed(2));

@@ -44,7 +44,7 @@ export class PreviewServer {
   async stop(): Promise<boolean> {
     if (!this.server) {
       this.shutdownEndpoints();
-      return false;
+      return true;
     }
     await new Promise<void>((resolve) => { this.server!.close(() => { resolve(); }); });
     this.server = null;

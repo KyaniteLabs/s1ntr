@@ -10,12 +10,15 @@ export const MODEL_CHOICES: ModelChoice[] = [
   { provider: 'minimax', label: 'MiniMax M3.1 Flash', model: 'MiniMax-M3.1-Flash', aliases: ['m3.1-flash', 'm31flash', 'minimax-m3.1-flash'] },
   { provider: 'minimax', label: 'MiniMax M2.7', model: 'MiniMax-M2.7', aliases: ['m27', 'm2.7', 'minimax-m27'] },
   { provider: 'minimax', label: 'MiniMax M2.5', model: 'MiniMax-M2.5', aliases: ['m25', 'm2.5', 'minimax-m25'] },
+  { provider: 'glm', label: 'GLM 5.4', model: 'glm-5.4', aliases: ['glm-5.4', 'glm54'] },
   { provider: 'glm', label: 'GLM 5.3', model: 'glm-5.3', aliases: ['glm-5.3', 'glm53'] },
   { provider: 'glm', label: 'GLM 5.3 Flash (vision)', model: 'glm-5.3-flash', aliases: ['glm-5.3-flash', 'glm53flash'] },
   { provider: 'glm', label: 'GLM 5V Turbo', model: PROVIDER_DEFAULTS.glm.model, aliases: ['glm-5v-turbo', 'glm5v', '5v', 'glm-vision'] },
   { provider: 'glm', label: 'GLM 5.1', model: 'glm-5.1', aliases: ['glm-5.1', 'glm51'] },
   { provider: 'lmstudio', label: 'LM Studio local', model: PROVIDER_DEFAULTS.lmstudio.model, aliases: ['local', 'lmstudio'] },
   { provider: 'ollama', label: 'Ollama llama3.2', model: PROVIDER_DEFAULTS.ollama.model, aliases: ['llama3.2', 'ollama'] },
+  { provider: 'kilo', label: 'Kilo Auto Free (keyless canary)', model: 'kilo-auto/free', aliases: ['kilo-free', 'kilo-auto/free'] },
+  { provider: 'kilo', label: 'Kilo LFM-3 1.7B Free (tiny canary)', model: 'liquid/lfm-3-1.7b:free', aliases: ['kilo-lfm-free'] },
   ...OPENROUTER_MODEL_CATALOG.map((entry): ModelChoice => ({ provider: 'openrouter', label: entry.label, model: entry.model, aliases: [entry.alias, entry.model], })),
 ];
 export function resolveProviderToken(value: string | undefined): RuntimeProviderKey | undefined {

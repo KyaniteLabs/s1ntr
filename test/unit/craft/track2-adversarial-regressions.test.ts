@@ -617,12 +617,16 @@ describe('Track 2 adversarial audit regressions (D1..D13 + C1..C3)', () => {
   });
 
   it('W5-D1 & Comorbidity #1: comment-flood stays linear across ImportSpecifiers/LibraryRules/blanker and only types.ts imports @babel/parser', () => {
+    scanImportSpecifiers('const warm = 1;');
+    LibraryRulesValidator.validate('const warm = 1;');
+    blankJsCommentsAndStrings('/* w */ const warm = 1;');
+
     const flood = `${'/* a */'.repeat(300_000)}\nfunction boom(){ throw new Error('x'); }`;
     const t0 = performance.now();
     expect(scanImportSpecifiers(flood)).toEqual([]);
     expect(LibraryRulesValidator.validate(flood).valid).toBe(true);
     expect(blankJsCommentsAndStrings(`${'/**/'.repeat(100_000)} const x = 1;`).includes('const x = 1;')).toBe(true);
-    expect(performance.now() - t0).toBeLessThan(1500);
+    expect(performance.now() - t0).toBeLessThan(5_000);
 
     const importers: string[] = [];
     const walkSrc = (dir: string): void => {

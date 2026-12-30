@@ -269,7 +269,7 @@ export function detectProviderAdapter(config: { baseUrl: string; model: string }
   if (hostMatches(host, 'googleapis.com') || host.includes('generativelanguage') || (isLoopbackHost(host) && pathname.includes('/generativelanguage'))) return 'google';
   if (hostMatches(host, 'ollama.com')) return 'openai';
   if (port === '11434' || host.includes('ollama')) return 'ollama';
-  if (hostMatches(host, 'z.ai')) return 'anthropic';
+  if (hostMatches(host, 'z.ai')) return pathname.includes('/paas/') || pathname.endsWith('/v4') ? 'openai' : 'anthropic';
   if (hostMatches(host, 'bigmodel.cn')) return 'openai';
   if (hostMatches(host, 'moonshot.ai') || hostMatches(host, 'moonshot.cn')) return 'openai';
   if (hostMatches(host, 'kimi.com')) return 'openai';
@@ -368,7 +368,7 @@ export function selectRuntimeApiKey(args: {
 }
 export function inferProviderVisionSupport(provider: string, model: string): ProviderVisionSupport {
   const lower = `${provider} ${model}`.toLowerCase();
-  if (lower.includes('glm-5v') || lower.includes('glm 5v')) return 'yes';
+  if (lower.includes('glm-5v') || lower.includes('glm 5v') || lower.includes('glm-5.3-flash') || lower.includes('glm-4v') || lower.includes('glm-4.1v') || lower.includes('glm-4.6v')) return 'yes';
   if (lower.includes('minimax-m3') || lower.includes('kimi-k3')) return 'yes';
   if (lower.includes('glm') || lower.includes('minimax') || lower.includes('kimi') || lower.includes('moonshot')) return 'no';
   if (lower.includes('gemini') || lower.includes('gpt-5') || lower.includes('gpt-4o') || lower.includes('claude') || lower.includes('vision') || lower.includes('-vl')) return 'yes';
@@ -397,7 +397,7 @@ export function resolveProviderRuntime(selection: ProviderRuntimeSelection): Pro
     baseUrl,
     model,
     apiKey,
-    requiresKey: defaults.requiresKey,
+    requiresKey: selection.provider === 'kilo' && /(?::free|\/free|-free)$/i.test(model.trim()) ? false : defaults.requiresKey,
     apiStyle: apiStyleForEndpoint(baseUrl, selection.provider),
     temperature: defaults.temperature,
     maxTokens: defaults.maxTokens,

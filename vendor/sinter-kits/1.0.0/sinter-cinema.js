@@ -187,6 +187,11 @@
       return Math.floor(clamp(p, 0, 1) * n) / n;
     },
     stagger: function (p, index, count, overlap) {
+      if ((typeof index === 'number' && index > 0 && index < 1) || (typeof count === 'number' && count > 0 && count < 1)) {
+        var s0 = clamp(Number(index) || 0, 0, 0.95);
+        var s1 = (typeof count === 'number' && count > s0 && count <= 1) ? count : 1;
+        return clamp((p - s0) / Math.max(0.05, s1 - s0), 0, 1);
+      }
       var total = Math.max(1, count || 1);
       var ov = clamp(overlap == null ? 0.5 : overlap, 0, 0.92);
       var span = 1 / (1 + (total - 1) * (1 - ov));
@@ -559,11 +564,13 @@
       var size = opts.size || 68;
       var font = opts.font || ('800 ' + size + 'px "Bricolage Grotesque", "Newsreader", "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif');
       var color = opts.color || '#141414';
-      var accent = opts.accentColor || '#e03e2d';
+      var mode = opts.mode || 'mask-rise';
+      var hasExplicitAccent = opts.accentColor != null;
+      var accent = hasExplicitAccent ? opts.accentColor : (mode === 'stamp' ? '#c44528' : color);
       var align = opts.align || 'left';
       var p = clamp(opts.progress == null ? 1 : opts.progress, 0, 1);
-      var ep = ease.outExpo(p);
-      var mode = opts.mode || 'mask-rise';
+      var animP = clamp(p / 0.38, 0, 1);
+      var ep = ease.outExpo(animP);
       var tracking = opts.tracking || 0;
       ctx.save();
       ctx.font = font;
@@ -608,14 +615,16 @@
           ctx.fillText(chars[j], cx, y + dy);
           cx += widths[j];
         }
-        ctx.fillStyle = accent;
-        ctx.fillRect(startX, y + size * 0.2, totalW * ep, Math.max(3, size * 0.065));
+        if (opts.underline !== false && (hasExplicitAccent || opts.underline === true || size >= 34)) {
+          ctx.fillStyle = accent;
+          ctx.fillRect(startX, y + Math.max(4, size * 0.22), totalW * ep, Math.max(3, size * 0.065));
+        }
       } else if (mode === 'split-stagger') {
         var sx = startX;
         for (var k = 0; k < chars.length; k++) {
-          var cp = ease.outBack(ease.stagger(p, k, chars.length, 0.72));
+          var cp = ease.outBack(ease.stagger(animP, k, chars.length, 0.72));
           ctx.save();
-          ctx.globalAlpha = clamp(ease.stagger(p, k, chars.length, 0.6) * 1.4, 0, 1);
+          ctx.globalAlpha = clamp(ease.stagger(animP, k, chars.length, 0.6) * 1.4, 0, 1);
           ctx.translate(sx, y + (1 - cp) * size * 0.65);
           ctx.fillStyle = k % 2 === 1 && opts.alternateAccent ? accent : color;
           ctx.fillText(chars[k], 0, 0);
@@ -627,7 +636,7 @@
         var topY = y - size;
         var bandH = (size * 1.32) / slices;
         for (var sl = 0; sl < slices; sl++) {
-          var sp = ease.outQuart(ease.stagger(p, sl, slices, 0.6));
+          var sp = ease.outQuart(ease.stagger(animP, sl, slices, 0.6));
           var shiftX = (1 - sp) * (sl % 2 === 0 ? -1 : 1) * size * 1.1;
           ctx.save();
           ctx.beginPath();
@@ -684,10 +693,11 @@
       ctx.restore();
       if (opts.sub) {
         var subSize = Math.max(13, Math.round(size * 0.22));
+        var fallbackSub = mode === 'stamp' ? (opts.bgColor || accent) : color;
         ctx.save();
-        ctx.font = '500 ' + subSize + 'px "IBM Plex Mono", ui-monospace, Menlo, monospace';
-        ctx.fillStyle = opts.subColor || (mode === 'stamp' ? (opts.bgColor || accent) : color);
-        ctx.globalAlpha = clamp(smoothstep(0.16, 0.72, p) * 0.82, 0, 1);
+        ctx.font = '600 ' + subSize + 'px "IBM Plex Mono", ui-monospace, Menlo, monospace';
+        ctx.fillStyle = opts.subColor || fallbackSub;
+        ctx.globalAlpha = clamp(smoothstep(0.08, 0.42, p) * 0.94, 0, 1);
         ctx.textAlign = align === 'center' ? 'center' : align === 'right' ? 'right' : 'left';
         ctx.fillText(String(opts.sub), x, y + Math.max(24, size * 0.46));
         ctx.restore();
@@ -742,6 +752,7 @@
       var diag = Math.hypot(w, h) * 0.6;
       ctx.strokeStyle = opts.color || 'rgba(20,20,20,0.22)';
       ctx.lineWidth = opts.lineWidth || 1;
+      if (opts.alpha != null) ctx.globalAlpha = clamp(Number(opts.alpha), 0, 1);
       ctx.beginPath();
       for (var d = -diag; d <= diag; d += step) {
         ctx.moveTo(d, -diag); ctx.lineTo(d, diag);
@@ -789,13 +800,21 @@
     },
 
     halftoneField: function (ctx, x, y, w, h, samplerFn, opts) {
+      // Tolerate 3-arg full-canvas form: halftoneField(ctx, samplerFn, opts)
+      if (typeof x === 'function') {
+        opts = y || {};
+        samplerFn = x;
+        x = 0; y = 0;
+        w = ctx.canvas.width; h = ctx.canvas.height;
+      }
       opts = opts || {};
-      var step = Math.max(6, opts.step || 14);
+      var step = Math.max(6, opts.step || (opts.cols ? Math.max(6, w / opts.cols) : 14));
       var maxR = opts.maxR == null ? step * 0.44 : opts.maxR;
       var angle = opts.angle || 0.26;
       ctx.save();
       ctx.beginPath(); ctx.rect(x, y, w, h); ctx.clip();
       ctx.fillStyle = opts.color || '#191919';
+      if (opts.alpha != null) ctx.globalAlpha = clamp(Number(opts.alpha), 0, 1);
       var cx = x + w / 2;
       var cy = y + h / 2;
       var ca = Math.cos(angle);
@@ -946,13 +965,26 @@
     },
 
     ornamentGuilloche: function (ctx, cx, cy, R, r, d, turns, opts) {
+      // Tolerate 6-arg (ctx, cx, cy, R, turns, opts) and 7-arg (ctx, cx, cy, R, r, d, opts) calls from weak models.
+      if (d && typeof d === 'object') {
+        opts = d;
+        turns = (typeof r === 'number' && r > 0 && r <= 32) ? r : (opts.turns || 8);
+        r = opts.r != null ? opts.r : R * 0.34;
+        d = opts.amplitude != null ? opts.amplitude : R * 0.42;
+      } else if (turns && typeof turns === 'object') {
+        opts = turns;
+        turns = opts.turns || 8;
+      }
       opts = opts || {};
       var totalTurns = turns || 8;
       var prog = clamp(opts.progress == null ? 1 : opts.progress, 0, 1);
-      var steps = Math.max(48, Math.floor(totalTurns * 80 * prog));
+      var kRatio = Math.max(1, Math.abs((R - r) / (r || 1)));
+      var perTurn = clamp(Math.ceil(64 * kRatio), 96, 320);
+      var fullSteps = Math.min(16000, Math.max(96, Math.round(totalTurns * perTurn)));
+      var steps = Math.max(48, Math.floor(fullSteps * prog));
       var pts = [];
       for (var i = 0; i <= steps; i++) {
-        var u = (i / Math.max(1, totalTurns * 80)) * Math.PI * 2 * totalTurns;
+        var u = (i / fullSteps) * Math.PI * 2 * totalTurns;
         var k = (R - r) / (r || 1);
         pts.push([
           cx + (R - r) * Math.cos(u) + d * Math.cos(k * u),
@@ -962,7 +994,7 @@
       ctx.save();
       tracePolygon(ctx, pts, false);
       ctx.strokeStyle = opts.color || '#f4c95d';
-      ctx.lineWidth = opts.width || 1.4;
+      ctx.lineWidth = opts.lineWidth || opts.width || 1.4;
       ctx.globalAlpha = opts.alpha == null ? 0.85 : opts.alpha;
       ctx.stroke();
       ctx.restore();
@@ -977,6 +1009,7 @@
       var count = clamp(Math.floor(cfg.count || 64), 4, 280);
       var steps = clamp(Math.floor(cfg.steps || 36), 6, 160);
       var stepLen = cfg.stepLen == null ? 8 : cfg.stepLen;
+      if (stepLen > 0 && stepLen < 0.5) stepLen = stepLen * Math.min(w, h);
       var scale = cfg.scale == null ? 0.004 : cfg.scale;
       var t = cfg.t || 0;
       var rng = createRng(cfg.seed || 303);
@@ -1065,7 +1098,7 @@
         var colors = Array.isArray(opts.colors) && opts.colors.length ? opts.colors : [opts.color || '#334155'];
         ctx.strokeStyle = colors[li % colors.length];
         ctx.lineWidth = opts.lineWidth == null ? (li % 2 === 0 ? 1.5 : 0.9) : opts.lineWidth;
-        ctx.globalAlpha = opts.alpha == null ? (0.35 + (li / Math.max(1, levels.length)) * 0.45) : opts.alpha;
+        ctx.globalAlpha = opts.alpha == null ? (0.35 + (li / Math.max(1, levels.length)) * 0.45) : (opts.alpha > 0 && opts.alpha < 0.22 ? 0.22 : opts.alpha);
         ctx.beginPath();
         for (var rr = 0; rr < rows; rr++) {
           for (var cc = 0; cc < cols; cc++) {
@@ -1114,7 +1147,10 @@
       var out = [];
       for (var i = 0; i < points3D.length; i++) {
         var pt = points3D[i];
-        var x = pt[0] * sc, y = pt[1] * sc, z = pt[2] * sc;
+        var px0 = Number.isFinite(pt[0]) ? pt[0] : 0;
+        var py0 = Number.isFinite(pt[1]) ? pt[1] : 0;
+        var pz0 = (pt.length > 2 && Number.isFinite(pt[2])) ? pt[2] : 0;
+        var x = px0 * sc, y = py0 * sc, z = pz0 * sc;
         var x1 = x * cry + z * sry;
         var z1 = -x * sry + z * cry;
         var y2 = y * crx - z1 * srx;
@@ -1200,14 +1236,58 @@
       var effScale = (typeof meshOrKind === 'string' && rawScale > 10)
         ? rawScale / Math.max(1, fovVal / Math.max(0.25, distVal))
         : rawScale;
-      var proj = draw.project3D(mesh.vertices, {
-        rx: pose.rx || 0, ry: pose.ry || 0, rz: pose.rz || 0,
-        cx: pose.cx == null ? ctx.canvas.width / 2 : pose.cx,
-        cy: pose.cy == null ? ctx.canvas.height / 2 : pose.cy,
-        fov: fovVal,
-        dist: distVal,
-        scale: effScale,
-      });
+      var isPixel2DMesh = typeof meshOrKind === 'object' && meshOrKind !== null &&
+        Array.isArray(mesh.vertices) && mesh.vertices.length > 0 &&
+        mesh.vertices.every(function (v) { return Array.isArray(v) && v.length <= 2; }) &&
+        mesh.vertices.some(function (v) { return Math.hypot(v[0] || 0, v[1] || 0) > 24; });
+      var proj;
+      if (isPixel2DMesh) {
+        var mcx = 0, mcy = 0;
+        for (var mi = 0; mi < mesh.vertices.length; mi++) {
+          mcx += Number.isFinite(mesh.vertices[mi][0]) ? mesh.vertices[mi][0] : 0;
+          mcy += Number.isFinite(mesh.vertices[mi][1]) ? mesh.vertices[mi][1] : 0;
+        }
+        mcx /= mesh.vertices.length;
+        mcy /= mesh.vertices.length;
+        var maxR = 1;
+        var centered = [];
+        for (var ci = 0; ci < mesh.vertices.length; ci++) {
+          var dx = (Number.isFinite(mesh.vertices[ci][0]) ? mesh.vertices[ci][0] : mcx) - mcx;
+          var dy = (Number.isFinite(mesh.vertices[ci][1]) ? mesh.vertices[ci][1] : mcy) - mcy;
+          maxR = Math.max(maxR, Math.hypot(dx, dy));
+          centered.push([dx, dy, 0]);
+        }
+        var rx2 = pose.rx || 0, ry2 = pose.ry || 0, rz2 = pose.rz || 0;
+        var crx2 = Math.cos(rx2), srx2 = Math.sin(rx2);
+        var cry2 = Math.cos(ry2), sry2 = Math.sin(ry2);
+        var crz2 = Math.cos(rz2), srz2 = Math.sin(rz2);
+        var sc2 = rawScale > 10 ? 1 : rawScale;
+        proj = centered.map(function (pt) {
+          var x = pt[0] * sc2, y = pt[1] * sc2, z = pt[2] * sc2;
+          var x1 = x * cry2 + z * sry2;
+          var z1 = -x * sry2 + z * cry2;
+          var y2 = y * crx2 - z1 * srx2;
+          var z2 = y * srx2 + z1 * crx2;
+          var x3 = x1 * crz2 - y2 * srz2;
+          var y3 = x1 * srz2 + y2 * crz2;
+          var pScale = fovVal / Math.max(80, fovVal + z2);
+          return {
+            x: mcx + (pose.cx || 0) + x3 * pScale,
+            y: mcy + (pose.cy || 0) + y3 * pScale,
+            z: z2 / maxR,
+            scale: pScale,
+          };
+        });
+      } else {
+        proj = draw.project3D(mesh.vertices, {
+          rx: pose.rx || 0, ry: pose.ry || 0, rz: pose.rz || 0,
+          cx: pose.cx == null ? ctx.canvas.width / 2 : pose.cx,
+          cy: pose.cy == null ? ctx.canvas.height / 2 : pose.cy,
+          fov: fovVal,
+          dist: distVal,
+          scale: effScale,
+        });
+      }
       ctx.save();
       if (opts.faceFill && Array.isArray(mesh.faces) && mesh.faces.length) {
         var faces = mesh.faces.map(function (f) {
@@ -1251,18 +1331,20 @@
     layeredPlate: function (ctx, drawPathFn, opts) {
       if (typeof drawPathFn !== 'function') return;
       opts = opts || {};
+      var shOff = Array.isArray(opts.shadowOffset) ? opts.shadowOffset : (typeof opts.shadowOffset === 'number' ? [opts.shadowOffset, opts.shadowOffset] : null);
+      var inkOff = Array.isArray(opts.inkOffset) ? opts.inkOffset : (typeof opts.inkOffset === 'number' ? [opts.inkOffset, opts.inkOffset] : null);
       ctx.save();
-      if (opts.shadowOffset && opts.shadowColor !== 'none') {
+      if (shOff && opts.shadowColor !== 'none') {
         ctx.save();
-        ctx.translate(opts.shadowOffset[0] || 0, opts.shadowOffset[1] || 8);
+        ctx.translate(shOff[0] || 0, shOff[1] || 8);
         ctx.beginPath(); drawPathFn(ctx);
         ctx.fillStyle = opts.shadowColor || 'rgba(15,23,42,0.18)';
         ctx.fill();
         ctx.restore();
       }
-      if (opts.inkOffset && opts.inkColor) {
+      if (inkOff && opts.inkColor) {
         ctx.save();
-        ctx.translate(opts.inkOffset[0] || -4, opts.inkOffset[1] || 3);
+        ctx.translate(inkOff[0] || -4, inkOff[1] || 3);
         ctx.beginPath(); drawPathFn(ctx);
         ctx.fillStyle = opts.inkColor;
         ctx.fill();
@@ -1317,6 +1399,187 @@
         return;
       }
       draw.swissTitle(ctx, text, x, y, opts);
+    },
+
+    editorialGrid: function (ctx, opts) {
+      opts = opts || {};
+      var w = opts.width || ctx.canvas.width;
+      var h = opts.height || ctx.canvas.height;
+      var mx = opts.marginX == null ? (opts.margin == null ? 64 : opts.margin) : opts.marginX;
+      var my = opts.marginY == null ? (opts.margin == null ? 48 : opts.margin) : opts.marginY;
+      var cols = clamp(Math.floor(opts.cols || 12), 2, 24);
+      var rows = clamp(Math.floor(opts.rows || 6), 2, 16);
+      var iw = Math.max(1, w - mx * 2);
+      var ih = Math.max(1, h - my * 2);
+      var color = opts.color || '#171b22';
+      var alpha = opts.alpha == null ? 0.16 : opts.alpha;
+      ctx.save();
+      ctx.strokeStyle = color;
+      ctx.lineWidth = opts.lineWidth || 0.8;
+      ctx.globalAlpha = alpha;
+      ctx.beginPath();
+      for (var c = 0; c <= cols; c++) {
+        var gx = mx + (iw * c) / cols;
+        ctx.moveTo(gx, my);
+        ctx.lineTo(gx, h - my);
+      }
+      for (var r = 0; r <= rows; r++) {
+        var gy = my + (ih * r) / rows;
+        ctx.moveTo(mx, gy);
+        ctx.lineTo(w - mx, gy);
+      }
+      ctx.stroke();
+      if (opts.registration !== false) {
+        var cross = opts.crossSize || 9;
+        ctx.globalAlpha = clamp(alpha * 2.4, 0.1, 0.72);
+        ctx.lineWidth = 1.0;
+        var corners = [[mx, my], [w - mx, my], [mx, h - my], [w - mx, h - my]];
+        ctx.beginPath();
+        for (var ci = 0; ci < corners.length; ci++) {
+          var cx = corners[ci][0];
+          var cy = corners[ci][1];
+          ctx.moveTo(cx - cross, cy); ctx.lineTo(cx + cross, cy);
+          ctx.moveTo(cx, cy - cross); ctx.lineTo(cx, cy + cross);
+        }
+        ctx.stroke();
+      }
+      if (opts.ticks !== false) {
+        ctx.globalAlpha = clamp(alpha * 2.1, 0.08, 0.6);
+        ctx.beginPath();
+        for (var tc = 0; tc <= cols * 2; tc++) {
+          var tx = mx + (iw * tc) / (cols * 2);
+          var th = tc % 2 === 0 ? 7 : 4;
+          ctx.moveTo(tx, my - th); ctx.lineTo(tx, my);
+          ctx.moveTo(tx, h - my); ctx.lineTo(tx, h - my + th);
+        }
+        ctx.stroke();
+      }
+      ctx.restore();
+    },
+
+    vernierDial: function (ctx, cx, cy, r, opts) {
+      opts = opts || {};
+      var radius = Math.max(18, r || 160);
+      var rings = clamp(Math.floor(opts.rings || 3), 1, 6);
+      var majorTicks = clamp(Math.floor(opts.majorTicks || 12), 4, 36);
+      var minorTicks = clamp(Math.floor(opts.minorTicks || 72), majorTicks, 144);
+      var a0 = opts.sweepStart == null ? 0 : opts.sweepStart;
+      var a1 = opts.sweepEnd == null ? Math.PI * 2 : opts.sweepEnd;
+      var rot = opts.angle || 0;
+      var color = opts.color || '#171b22';
+      var accent = opts.accentColor || '#c44528';
+      var alpha = opts.alpha == null ? 0.85 : opts.alpha;
+      ctx.save();
+      ctx.translate(cx, cy);
+      ctx.rotate(rot);
+      ctx.strokeStyle = color;
+      ctx.fillStyle = color;
+      for (var rg = 0; rg < rings; rg++) {
+        var rr = radius * (1 - rg * 0.16);
+        ctx.globalAlpha = alpha * (rg === 0 ? 0.92 : rg === 1 ? 0.56 : 0.34);
+        ctx.lineWidth = rg === 0 ? 1.5 : 0.9;
+        ctx.beginPath();
+        ctx.arc(0, 0, rr, a0, a1);
+        ctx.stroke();
+      }
+      ctx.globalAlpha = alpha * 0.72;
+      ctx.lineWidth = 0.85;
+      ctx.beginPath();
+      for (var i = 0; i <= minorTicks; i++) {
+        var frac = i / minorTicks;
+        var ang = lerp(a0, a1, frac);
+        if (Math.abs(a1 - a0) >= Math.PI * 1.999 && i === minorTicks) break;
+        var isMajor = (i % Math.max(1, Math.round(minorTicks / majorTicks))) === 0;
+        var rIn = isMajor ? radius * 0.86 : radius * 0.925;
+        ctx.moveTo(Math.cos(ang) * rIn, Math.sin(ang) * rIn);
+        ctx.lineTo(Math.cos(ang) * radius, Math.sin(ang) * radius);
+      }
+      ctx.stroke();
+      // Inner vernier chord reticle hairlines
+      ctx.globalAlpha = alpha * 0.42;
+      ctx.lineWidth = 0.75;
+      ctx.beginPath();
+      ctx.moveTo(-radius * 0.72, 0); ctx.lineTo(radius * 0.72, 0);
+      ctx.moveTo(0, -radius * 0.72); ctx.lineTo(0, radius * 0.72);
+      ctx.stroke();
+      // Calibrated sweep indicator hand
+      if (opts.needle !== false) {
+        var na = opts.needleAngle == null ? a0 + (a1 - a0) * 0.18 : opts.needleAngle;
+        ctx.globalAlpha = clamp(alpha, 0.2, 1);
+        ctx.strokeStyle = accent;
+        ctx.lineWidth = 2.0;
+        ctx.beginPath();
+        ctx.moveTo(Math.cos(na + Math.PI) * radius * 0.16, Math.sin(na + Math.PI) * radius * 0.16);
+        ctx.lineTo(Math.cos(na) * radius * 0.96, Math.sin(na) * radius * 0.96);
+        ctx.stroke();
+        ctx.fillStyle = accent;
+        ctx.beginPath();
+        ctx.arc(0, 0, Math.max(3, radius * 0.025), 0, Math.PI * 2);
+        ctx.fill();
+      }
+      if (opts.labels !== false && radius >= 84) {
+        ctx.font = '600 ' + Math.max(9, Math.round(radius * 0.068)) + 'px "IBM Plex Mono", ui-monospace, Menlo, monospace';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillStyle = color;
+        ctx.globalAlpha = alpha * 0.78;
+        var labelStep = Math.max(1, Math.round(majorTicks / 4));
+        for (var li = 0; li < majorTicks; li += labelStep) {
+          var la = lerp(a0, a1, li / majorTicks);
+          var deg = String(Math.round((li / majorTicks) * 360)).padStart(3, '0');
+          ctx.save();
+          ctx.translate(Math.cos(la) * radius * 1.11, Math.sin(la) * radius * 1.11);
+          ctx.rotate(-rot);
+          ctx.fillText(deg, 0, 0);
+          ctx.restore();
+        }
+      }
+      ctx.restore();
+    },
+
+    architecturalRelief: function (ctx, x, y, w, h, opts) {
+      opts = opts || {};
+      var steps = clamp(Math.floor(opts.steps || 3), 1, 6);
+      var fill = opts.fill || '#2e5c78';
+      var bevel = opts.bevelColor || '#e0a958';
+      var stroke = opts.stroke || '#171b22';
+      var arSh = Array.isArray(opts.shadowOffset) ? opts.shadowOffset : (typeof opts.shadowOffset === 'number' ? [opts.shadowOffset, opts.shadowOffset] : [10, 12]);
+      var sx = arSh[0] == null ? 10 : arSh[0];
+      var sy = arSh[1] == null ? 12 : arSh[1];
+      var inset = opts.stepInset == null ? 14 : opts.stepInset;
+      ctx.save();
+      if (opts.alpha != null) ctx.globalAlpha = clamp(Number(opts.alpha), 0, 1);
+      ctx.fillStyle = opts.shadowColor || 'rgba(15,23,42,0.18)';
+      ctx.fillRect(x + sx, y + sy, w, h);
+      ctx.fillStyle = fill;
+      ctx.fillRect(x, y, w, h);
+      if (opts.hatchSpacing !== 0) {
+        var rawHatchH = opts.hatchHeight;
+        var bandH = rawHatchH == null ? Math.min(h * 0.42, h) : (rawHatchH > 0 && rawHatchH <= 1 ? h * rawHatchH : Math.min(h, rawHatchH));
+        var bandY = opts.hatchPosition === 'top' ? y : y + h - bandH;
+        draw.crossHatch(ctx, x, bandY, w, bandH, {
+          spacing: opts.hatchSpacing || 9,
+          angle: opts.hatchAngle == null ? -Math.PI / 4 : opts.hatchAngle,
+          color: opts.hatchColor || rgba(stroke, 0.24),
+          lineWidth: 0.9,
+        });
+      }
+      for (var s = 0; s < steps; s++) {
+        var off = s * inset;
+        if (w - off * 2 <= 8 || h - off * 2 <= 8) break;
+        ctx.strokeStyle = s === 0 ? stroke : rgba(stroke, clamp(0.65 - s * 0.14, 0.18, 0.7));
+        ctx.lineWidth = s === 0 ? 1.4 : 0.9;
+        ctx.strokeRect(x + off, y + off, w - off * 2, h - off * 2);
+      }
+      // Crisp top/left specular rim highlight for machined relief depth.
+      ctx.strokeStyle = bevel;
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.moveTo(x + 1, y + h - 1);
+      ctx.lineTo(x + 1, y + 1);
+      ctx.lineTo(x + w - 1, y + 1);
+      ctx.stroke();
+      ctx.restore();
     },
   };
 
@@ -2041,6 +2304,13 @@
       fg: layerCanvases.fg.getContext('2d'),
       hud: layerCanvases.hud.getContext('2d'),
     };
+    // Tolerate weak-model calls like `s.layers.bg.draw(() => { ... })` on 2D layer contexts.
+    ['bg', 'mid', 'fg', 'hud'].forEach(function (k) {
+      var lc = layerCtxs[k];
+      if (lc && typeof lc.draw !== 'function') {
+        lc.draw = function (fn) { if (typeof fn === 'function') fn(lc); return lc; };
+      }
+    });
 
     var acts = [];
     var scoreSpec = null;

@@ -4,7 +4,7 @@ import { homedir } from 'node:os';
 import { promisify } from 'node:util';
 import type { HostAdapterRegistry } from '../identity/hostAdapterRegistry.js';
 import { mintNonce } from '../identity/hostAdapterRegistry.js';
-import { GLM_CODING_PLAN_ENDPOINT, GLM_CODING_PLAN_MODEL, loadGLMCodingPlanSeat, type GLMCodingPlanCredentialResolver, } from '../identity/GLMCodingPlanSeat.js';
+import { GLM_CODING_PLAN_ENDPOINT, isGLMCodingPlanModel, loadGLMCodingPlanSeat, type GLMCodingPlanCredentialResolver, type GLMCodingPlanModel } from '../identity/GLMCodingPlanSeat.js';
 import { SubscriptionHostAdapterRegistry, type SubscriptionHostAdapter } from './PreSpendInterlock.js';
 import { claimCurrentCampaignTransportProof, debitCurrentCampaignFunding, settleCurrentCampaignFunding, type CampaignFundingAllocation, } from '../creative-run/CampaignExecutionAuthority.js';
 import { bootstrapCampaignExecutorAuthority, loadPinnedProductionHostAuthority } from '../identity/executorAuthorityBootstrap.js';
@@ -22,7 +22,7 @@ export interface GLMCodingPlanInvocationRequest {
   readonly bindingId: string;
   readonly seatId: string;
   readonly provider: 'glm';
-  readonly model: typeof GLM_CODING_PLAN_MODEL;
+  readonly model: GLMCodingPlanModel;
   readonly executionEffort: 'max';
   readonly systemPrompt: string;
   readonly userPrompt: string;
@@ -33,7 +33,7 @@ export interface GLMCodingPlanInvocationSubject {
   readonly bindingId: string;
   readonly seatId: string;
   readonly provider: 'glm';
-  readonly model: typeof GLM_CODING_PLAN_MODEL;
+  readonly model: GLMCodingPlanModel;
   readonly surface: 'glm-coding-plan-seat';
   readonly endpointDigest: string;
   readonly credentialDigest: string;
@@ -60,7 +60,7 @@ function parseCLIResult(stdout: string): { readonly content: string; readonly us
 }
 function assertRequest(request: unknown): asserts request is GLMCodingPlanInvocationRequest {
   const item = request as Partial<GLMCodingPlanInvocationRequest>;
-  if (item.provider !== 'glm' || item.model !== GLM_CODING_PLAN_MODEL || item.executionEffort !== 'max' || typeof item.bindingId !== 'string' || typeof item.seatId !== 'string'
+  if (item.provider !== 'glm' || !isGLMCodingPlanModel(item.model) || item.executionEffort !== 'max' || typeof item.bindingId !== 'string' || typeof item.seatId !== 'string'
     || typeof item.systemPrompt !== 'string' || typeof item.userPrompt !== 'string'
     || !Number.isInteger(item.maxTokens) || item.maxTokens! < 1) { throw new Error('GLM_CODING_PLAN_INVOCATION_REQUEST_INVALID'); }
 }
@@ -80,6 +80,7 @@ export function createGLMCodingPlanHostAdapter(input: {
       const { binding, credential } = loadGLMCodingPlanSeat({ registry: input.registry,
         credentialResolver: input.credentialResolver, bindingPath: input.bindingPath,
         provenancePath: input.provenancePath, ownerPublicKeyPath: input.ownerPublicKeyPath,
+        model: raw.model,
         now: input.now?.() });
       const subject = binding.subject;
       if (raw.bindingId !== subject.bindingId || raw.seatId !== subject.seatId) { throw new Error('GLM_CODING_PLAN_INVOCATION_BINDING_MISMATCH'); }
@@ -88,15 +89,15 @@ export function createGLMCodingPlanHostAdapter(input: {
       chmodSync(configDir, 0o700);
       const env: NodeJS.ProcessEnv = { ...process.env, ANTHROPIC_BASE_URL: GLM_CODING_PLAN_ENDPOINT,
         ANTHROPIC_AUTH_TOKEN: credential, ANTHROPIC_API_KEY: credential,
-        ANTHROPIC_MODEL: GLM_CODING_PLAN_MODEL,
-        ANTHROPIC_DEFAULT_OPUS_MODEL: GLM_CODING_PLAN_MODEL,
-        ANTHROPIC_DEFAULT_SONNET_MODEL: GLM_CODING_PLAN_MODEL,
-        ANTHROPIC_DEFAULT_HAIKU_MODEL: GLM_CODING_PLAN_MODEL,
-        CLAUDE_CODE_SUBAGENT_MODEL: GLM_CODING_PLAN_MODEL,
+        ANTHROPIC_MODEL: raw.model,
+        ANTHROPIC_DEFAULT_OPUS_MODEL: raw.model,
+        ANTHROPIC_DEFAULT_SONNET_MODEL: raw.model,
+        ANTHROPIC_DEFAULT_HAIKU_MODEL: raw.model,
+        CLAUDE_CODE_SUBAGENT_MODEL: raw.model,
         CLAUDE_CODE_MAX_OUTPUT_TOKENS: String(raw.maxTokens), CLAUDE_CONFIG_DIR: configDir };
       for (const key of ['CLAUDE_CODE_OAUTH_TOKEN', 'GLM_API_KEY', 'Z_AI_API_KEY']) delete env[key];
       const args = ['--bare', '--print', '--output-format', 'json', '--no-session-persistence',
-        '--disable-slash-commands', '--tools', '', '--max-turns', '1', '--model', GLM_CODING_PLAN_MODEL,
+        '--disable-slash-commands', '--tools', '', '--max-turns', '1', '--model', raw.model,
         '--effort', raw.executionEffort, '--system-prompt', raw.systemPrompt, raw.userPrompt];
       const response = parseCLIResult((await (input.executor ?? productionExecutor)({
         file: `${homedir()}/.local/bin/claude-real`, args, env,
@@ -104,7 +105,7 @@ export function createGLMCodingPlanHostAdapter(input: {
       if (response.usage.outputTokens > raw.maxTokens) { throw new Error('GLM_CODING_PLAN_OUTPUT_CAP_EXCEEDED'); }
       const invocation: GLMCodingPlanInvocationSubject = Object.freeze({
         schemaVersion: 'glm-coding-plan-invocation.v1', bindingId: subject.bindingId,
-        seatId: subject.seatId, provider: 'glm', model: GLM_CODING_PLAN_MODEL,
+        seatId: subject.seatId, provider: 'glm', model: raw.model,
         surface: 'glm-coding-plan-seat', endpointDigest: subject.endpointDigest,
         credentialDigest: subject.credentialDigest,
         requestDigest: sha256Hex(JSON.stringify(raw)), responseDigest: sha256Hex(response.content),
@@ -142,9 +143,13 @@ export class GLMCodingPlanReviewClient {
     },
   ) {
     if (testOptions && process.env.NODE_ENV !== 'test') { throw new Error('OWNER_REVIEW_GLM_TEST_OPTIONS_FORBIDDEN'); }
-    const loaded = loadGLMCodingPlanSeat({ registry, ...(testOptions ?? {}), now: testOptions?.now?.() });
+    if (!isGLMCodingPlanModel(allocation.identity.model)) {
+      throw new Error(`OWNER_REVIEW_GLM_CODING_PLAN_BINDING_MISMATCH:${allocation.stageId}`);
+    }
+    const model: GLMCodingPlanModel = allocation.identity.model;
+    const loaded = loadGLMCodingPlanSeat({ registry, ...(testOptions ?? {}), model, now: testOptions?.now?.() });
     this.#binding = loaded.binding;
-    if (allocation.surface !== 'glm-coding-plan-seat' || allocation.identity.provider !== 'glm' || allocation.identity.model !== GLM_CODING_PLAN_MODEL
+    if (allocation.surface !== 'glm-coding-plan-seat' || allocation.identity.provider !== 'glm' || model !== loaded.binding.subject.model
       || allocation.identity.effort !== 'max'
       || allocation.seat.seatId !== loaded.binding.subject.seatId
       || allocation.seat.seatDigest !== loaded.binding.subject.credentialDigest) {
@@ -155,10 +160,11 @@ export class GLMCodingPlanReviewClient {
   getHarnessExecutorProjection() { return projectExecutorAttemptHistory(this.#attempts); }
   verifyPersistedExecutorCompletion(attestation: ExecutorAttestationV2 | ExecutorAttestationV3) { return this.#authority.guard.verifyPersistedCompletion(attestation); }
   async generate(systemPrompt: string, userPrompt: string): Promise<LLMResponse> {
+    const model = this.#binding.subject.model;
     const request: ProviderRequest = { systemPrompt, userPrompt, maxTokens: this.allocation.outputTokens, };
     const adapterRequest: GLMCodingPlanInvocationRequest = {
       bindingId: this.#binding.subject.bindingId, seatId: this.allocation.seat.seatId,
-      provider: 'glm', model: GLM_CODING_PLAN_MODEL, executionEffort: 'max', systemPrompt, userPrompt,
+      provider: 'glm', model, executionEffort: 'max', systemPrompt, userPrompt,
       maxTokens: this.allocation.outputTokens,
     };
     const identity = this.allocation.identity;
@@ -180,7 +186,7 @@ export class GLMCodingPlanReviewClient {
       maxInputTokens: Math.ceil((systemPrompt.length + userPrompt.length) / 4),
       maxOutputTokens: this.allocation.outputTokens, baseUrl: GLM_CODING_PLAN_ENDPOINT,
       credentialDigest: this.#binding.subject.credentialDigest,
-      transportProvider: 'glm', transportModel: GLM_CODING_PLAN_MODEL,
+      transportProvider: 'glm', transportModel: model,
     };
     const campaignProof = claimCurrentCampaignTransportProof(campaignProfile);
     if (!campaignProof) throw new Error('OWNER_REVIEW_GLM_CAMPAIGN_FUNDING_CONTEXT_MISSING');
@@ -188,7 +194,7 @@ export class GLMCodingPlanReviewClient {
     if (!campaignDebit) throw new Error('OWNER_REVIEW_GLM_CAMPAIGN_FUNDING_DEBIT_MISSING');
     const startedAt = Date.now();
     const finish = async (response: { readonly content?: string; readonly success: boolean; readonly usage?: { readonly inputTokens: number; readonly outputTokens: number }; readonly terminalReason?: string; }) => {
-      const attestation = await this.#authority.attestCompletion({ context, response: { model: GLM_CODING_PLAN_MODEL, ...response, durationMs: Date.now() - startedAt, } });
+      const attestation = await this.#authority.attestCompletion({ context, response: { model, ...response, durationMs: Date.now() - startedAt, } });
       const verified = this.#authority.guard.verifyCompletion({ attestation,
         role: 'evaluator', sourceLayer: 'explicit-harness-client', phase: 'pre-primary-transport',
         policyInvokedAt: ['pre-primary-transport'], now: new Date().toISOString() });
@@ -205,7 +211,7 @@ export class GLMCodingPlanReviewClient {
       capability = authorizeSubscriptionHostAdapterInvocation(request);
       result = await invokeSubscriptionHostAdapterProvider(capability, adapterRequest, () => Promise.reject(new Error('GLM_CODING_PLAN_DIRECT_TRANSPORT_FORBIDDEN')));
       verifyGLMCodingPlanInvocation({ result, request: adapterRequest, registry: this.registry });
-      completeSubscriptionHostAdapterInvocation(capability, { provider: 'glm', model: GLM_CODING_PLAN_MODEL, usage: { tokens: result.subject.usage.inputTokens + result.subject.usage.outputTokens, ...result.subject.usage }, }, 'success');
+      completeSubscriptionHostAdapterInvocation(capability, { provider: 'glm', model, usage: { tokens: result.subject.usage.inputTokens + result.subject.usage.outputTokens, ...result.subject.usage }, }, 'success');
     } catch (error) {
       if (capability) {
         try { failSubscriptionHostAdapterInvocation(capability); } catch { /* already terminal */ }

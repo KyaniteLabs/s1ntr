@@ -221,12 +221,17 @@ describe('scavenger FragmentArchive: sinter fragments browses the curated archiv
     const cats = await frag(['categories']);
     expect(cats.status, cats.out.slice(-300)).toBe(0);
     expect(cats.out).toMatch(/swarm_theory\s+\d+ fragments/);
+    const shipped = JSON.parse(readFileSync(path.resolve('src/scavenger/fragments/fragments.json'), 'utf8')) as {
+      categories: Record<string, { fragments: Array<{ content?: string }> }>;
+    };
+    const constraintTexts = (shipped.categories.constraints?.fragments ?? []).map((f) => (f.content ?? '').trim()).filter(Boolean);
+    const seedTexts = (shipped.categories.prompt_seeds?.fragments ?? []).map((f) => (f.content ?? '').trim()).filter(Boolean);
     const constraint = await frag(['constraint']);
     expect(constraint.status).toBe(0);
-    expect(constraint.out.trim().length).toBeGreaterThan(20);
+    expect(constraintTexts.some((t) => constraint.out.includes(t))).toBe(true);
     const seed = await frag(['seed']);
     expect(seed.status).toBe(0);
-    expect(seed.out.trim().length).toBeGreaterThan(20);
+    expect(seedTexts.some((t) => seed.out.includes(t))).toBe(true);
     const hit = await frag(['search', 'mirror']);
     expect(hit.out).toContain('theory-shattered-mirror');
     const bad = await frag(['bogus']);

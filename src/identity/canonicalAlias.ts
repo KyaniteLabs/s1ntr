@@ -52,6 +52,8 @@ function mapProviderToken(token: string): ProviderFamily {
       return 'google';
     case 'glm':
     case 'zhipu':
+    case 'z-ai':
+    case '~z-ai':
       return 'glm';
     case 'minimax':
       return 'minimax';
@@ -63,6 +65,7 @@ function mapProviderToken(token: string): ProviderFamily {
     case 'qwen':
       return 'openai';
     case 'kilo':
+    case 'kilo-auto':
       return 'kilo';
     case 'stepfun':
     case 'tencent':
@@ -73,6 +76,16 @@ function mapProviderToken(token: string): ProviderFamily {
     case 'thinkingmachines':
     case 'deepseek':
     case 'deepinfra':
+    case 'upstage':
+    case 'prime-intellect':
+    case 'recursive':
+    case '~recursive':
+    case 'scaledown':
+    case 'particle-ai':
+    case 'meta-llama':
+    case 'mistralai':
+    case 'nousresearch':
+    case 'arcee-ai':
       return 'openai';
     case 'ollama':
     case 'ollama-cloud':
@@ -102,6 +115,9 @@ export function resolveExecutorAlias(
   }
   const { provider, bareModel } = detectProviderFamily(modelAlias);
   if (provider === 'unknown' && (providerHint === 'lmstudio' || providerHint === 'ollama')) { return { ok: true, canonicalProvider: providerHint, canonicalModel: bareModel, isLuna: false, ambiguity: [] }; }
+  if (provider === 'unknown' && (providerHint === 'kilo' || providerHint === 'openrouter') && /(?:^free$|:free$|-free$)/i.test(bareModel) && !bareModel.includes('luna')) {
+    return { ok: true, canonicalProvider: providerHint, canonicalModel: bareModel, isLuna: false, ambiguity: [] };
+  }
   if (provider === 'unknown') { return { ok: false, canonicalProvider: 'unknown', canonicalModel: bareModel, isLuna: false, ambiguity: [], }; }
   return { ok: true, canonicalProvider: providerHint ?? provider, canonicalModel: bareModel, isLuna: false, ambiguity: [], };
 }
@@ -123,6 +139,13 @@ export function isKnownResponseModelAlias(
   if (resolved.provider !== response.provider) return false;
   if (resolved.model === response.model) return true;
   const norm = (value: string) => value.toLowerCase();
+  if (resolved.provider === 'glm' && norm(resolved.model) === norm(response.model)) return true;
+  if (resolved.provider === 'kilo' || resolved.provider === 'openrouter') {
+    const reqM = norm(resolved.model);
+    const respM = norm(response.model);
+    if (reqM === 'free' && /(?:^free$|:free$|-free$)/i.test(respM) && !respM.includes('luna')) return true;
+    if (reqM.replace(/:free$/, '') === respM.replace(/:free$/, '')) return true;
+  }
   if (resolved.provider === 'openai'
     && (norm(resolved.model) === norm(response.model) || (norm(resolved.model) === 'qwen3.6-27b-mtp' && norm(response.model) === 'qwen3.8-27b'))) { return true; }
   if ((resolved.provider === 'openai' || resolved.provider === 'google')

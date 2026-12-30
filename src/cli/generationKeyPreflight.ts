@@ -1,4 +1,5 @@
-export interface GeneratorRoleView { readonly provider?: string; readonly baseUrl?: string; readonly apiKey?: string; }
+import { isFreeTierModel } from '../llm/ModelTier.js';
+export interface GeneratorRoleView { readonly provider?: string; readonly baseUrl?: string; readonly apiKey?: string; readonly model?: string; }
 const LOCAL_SERVER_PROVIDERS = new Set(['ollama', 'lmstudio']);
 function hostOf(baseUrl: string): string | undefined {
   try {
@@ -17,5 +18,6 @@ export function generatorRoleNeedsNoKey(role: GeneratorRoleView | null | undefin
   if (!host) return false;
   if (isLoopback(host)) return true;
   if (host === 'ollama.com' || host.endsWith('.ollama.com')) return false;
+  if ((role.provider === 'kilo' || host === 'api.kilo.ai' || host.endsWith('.kilo.ai')) && isFreeTierModel(role.model)) return true;
   return role.provider !== undefined && LOCAL_SERVER_PROVIDERS.has(role.provider);
 }

@@ -13,6 +13,7 @@ export const SECURE_CHROME_ARGS = [
   '--no-first-run',              // Skip first run wizards
   '--disable-gpu',               // Disable GPU acceleration
   '--disable-features=IsolateOrigins,site-per-process', // Performance
+  '--simulate-outdated-no-au=Tue, 31 Dec 2099 23:59:59 GMT', // Suppress branded Chrome updater holding stdio open on exit
 ];
 export const SOFTWARE_WEBGL_ARGS = ['--enable-unsafe-swiftshader'];
 /**

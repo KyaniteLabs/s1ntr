@@ -23,6 +23,7 @@ import { certifyStickerEdition } from '../../../src/kiln/StickerPrepress.js';
 import { NbeGenerator } from '../../../src/generators/nbe/NbeGenerator.js';
 import { GenericWrapper } from '../../../src/core/wrappers/GenericWrapper.js';
 import { HAUTE_ATELIER_SYSTEMS } from '../../../src/config/HauteAtelierThemes.js';
+import { GeneratorHarnessTools } from '../../../src/generators/GeneratorHarnessTools.js';
 
 describe('Helium P0-P2 anti-slop regressions', () => {
   it('P0 #1: ParametricExemplarSynthesizer removes slop clichés and dead-domain branches', () => {
@@ -292,5 +293,86 @@ describe('Helium P0-P2 anti-slop regressions', () => {
     expect(asciiCluster).not.toContain('archipelag');
     expect(asciiCluster).toContain('cluster');
     for (const line of asciiCluster.split('\n')) expect(line.length).toBe(44);
+
+    const htmlVocab = new Set<string>();
+    for (let s = 0; s < 30; s += 1) {
+      let step = s;
+      const tools = new GeneratorHarnessTools({ seededRandom: () => ((step++ * 7) % 31) / 31 });
+      for (const api of tools.prepare('html').sampledApis) htmlVocab.add(api);
+    }
+    expect(htmlVocab.has('PointerEvent')).toBe(true);
+    expect(htmlVocab.has('requestAnimationFrame')).toBe(false);
+  });
+
+  it('Weak-model cinema operator hardening: 6-arg ornamentGuilloche and UV stepLen fieldStreamlines render finite geometry without NaN', () => {
+    const cinemaSrc = readFileSync('vendor/sinter-kits/1.0.0/sinter-cinema.js', 'utf8');
+    const ops: string[] = [];
+    const vals: number[] = [];
+    const fakeCtx = {
+      canvas: { width: 1280, height: 720 },
+      save() {}, restore() {}, beginPath() {}, closePath() {}, stroke() { ops.push('stroke'); }, fill() {},
+      moveTo(x: number, y: number) { vals.push(x, y); },
+      lineTo(x: number, y: number) { vals.push(x, y); },
+      strokeStyle: '', fillStyle: '', lineWidth: 1, lineCap: 'round', globalAlpha: 1,
+    };
+    const sandbox: Record<string, unknown> = { globalThis: {}, console };
+    sandbox.window = sandbox;
+    vm.runInNewContext(cinemaSrc, sandbox);
+    const draw = (sandbox.SinterCinema as { draw: Record<string, (...a: unknown[]) => void> }).draw;
+    draw.ornamentGuilloche(fakeCtx, 640, 360, 180, 6, { color: '#008586', alpha: 0.25, lineWidth: 1.2, amplitude: 22 });
+    expect(ops.length).toBeGreaterThanOrEqual(1);
+    expect(vals.length).toBeGreaterThan(200);
+    expect(vals.every(Number.isFinite)).toBe(true);
+
+    const beforeLen = vals.length;
+    draw.fieldStreamlines(fakeCtx, (_u: number, _v: number) => [1, 0], { count: 8, steps: 10, stepLen: 0.014, alpha: 0.2 });
+    const xs = vals.slice(beforeLen).filter((_, idx) => idx % 2 === 0);
+    const spanX = Math.max(...xs) - Math.min(...xs);
+    expect(spanX).toBeGreaterThan(30); // scaled UV 0.014 * 720 = 10.08px/step (~90px arc), never 0.1px dots
+
+    // 3-arg halftoneField + scalar shadowOffset layeredPlate (caught from live glm-4.5-air dogfooding)
+    const arcCalls: number[] = [];
+    const htCtx = { ...fakeCtx, rect() {}, clip() {}, arc(x: number, y: number, r: number) { arcCalls.push(x, y, r); }, translate() {} };
+    draw.halftoneField(htCtx, () => 0.8, { cols: 20, color: '#69a8f4', alpha: 0.2, maxR: 5 });
+    expect(arcCalls.length).toBeGreaterThan(30);
+    const trCalls: number[][] = [];
+    draw.layeredPlate({ ...htCtx, translate(x: number, y: number) { trCalls.push([x, y]); } }, () => {}, { shadowOffset: 10, inkOffset: 4, inkColor: '#111', fill: '#fff' });
+    expect(trCalls).toEqual([[10, 10], [4, 4]]);
+
+    // 4-trap cinema hardening (fractional ease.stagger, no unrequested #e03e2d underline on small text, 2D pixel mesh wireframeSolid)
+    const cinemaApi = sandbox.SinterCinema as {
+      ease: { stagger: (p: number, index: number, count: number, overlap?: number) => number };
+      draw: Record<string, (...a: unknown[]) => unknown>;
+    };
+    expect(cinemaApi.ease.stagger(0.8, 0.6, 1, 0.3)).toBeCloseTo(0.5, 5);
+    expect(cinemaApi.ease.stagger(0.5, 0, 4, 0.5)).toBe(1);
+    expect(cinemaApi.ease.stagger(0.2, 3, 4, 0.5)).toBe(0);
+
+    const fillRectStyles: string[] = [];
+    const titleCtx = {
+      ...htCtx,
+      font: '', textBaseline: '', textAlign: '',
+      measureText: (s: string) => ({ width: s.length * 8 }),
+      fillText() {},
+      fillRect() { fillRectStyles.push(this.fillStyle); },
+    };
+    cinemaApi.draw.swissTitle(titleCtx, 'Act III — Colophon', 90, 660, { size: 14, color: '#0b1c17', mode: 'mask-rise', progress: 0.7 });
+    expect(fillRectStyles).toEqual([]);
+
+    const stampCtx = { ...titleCtx, scale() {}, rotate() {} };
+    cinemaApi.draw.swissTitle(stampCtx, 'STAMP', 200, 200, { size: 32, color: '#141414', mode: 'stamp', progress: 1 });
+    expect(fillRectStyles).toEqual(['#c44528']);
+
+    const gearMesh = {
+      vertices: Array.from({ length: 8 }, (_, k) => {
+        const a = (k / 8) * Math.PI * 2;
+        return [560 + Math.cos(a) * 40, 340 + Math.sin(a) * 40];
+      }),
+      edges: Array.from({ length: 8 }, (_, k) => [k, (k + 1) % 8]),
+    };
+    const proj = cinemaApi.draw.wireframeSolid(htCtx, gearMesh, { rx: 0.2, ry: 0.4, rz: 0, cx: 0, cy: 0, scale: 1, fov: 900, dist: 5 }, { stroke: '#0b1c17' }) as Array<{ x: number; y: number; z: number }>;
+    expect(proj.length).toBe(8);
+    expect(proj.every((p) => Number.isFinite(p.x) && Number.isFinite(p.y) && Number.isFinite(p.z))).toBe(true);
+    expect(proj.every((p) => p.x > 480 && p.x < 640 && p.y > 260 && p.y < 420 && Math.abs(p.z) <= 1.05)).toBe(true);
   });
 });

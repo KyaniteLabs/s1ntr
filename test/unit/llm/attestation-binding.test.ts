@@ -248,6 +248,61 @@ describe('W8C-05 campaign funding at the real LLM network boundary', () => {
     }
   });
 
+  it('allows dynamic free-router backend echoes on Kilo without Luna and blocks pinned swaps', async () => {
+    const cases: Array<{
+      baseUrl: string;
+      requested: { provider: 'kilo'; model: string; alias: string; effort: 'high' };
+      responseModel: string;
+      expectPass: boolean;
+    }> = [
+      {
+        baseUrl: 'https://api.kilo.ai/api/gateway',
+        requested: { provider: 'kilo', model: 'kilo-auto/free', alias: 'kilo-auto/free', effort: 'high' },
+        responseModel: 'reflection/beam-contributor',
+        expectPass: true,
+      },
+      {
+        baseUrl: 'https://api.kilo.ai/api/gateway',
+        requested: { provider: 'kilo', model: 'kilo-auto/free', alias: 'kilo-auto/free', effort: 'high' },
+        responseModel: 'nvidia/nemotron-3.5-lightning',
+        expectPass: true,
+      },
+      {
+        baseUrl: 'https://api.kilo.ai/api/gateway',
+        requested: { provider: 'kilo', model: 'kilo-auto/free', alias: 'kilo-auto/free', effort: 'high' },
+        responseModel: 'openai/gpt-5.6-luna',
+        expectPass: false,
+      },
+      {
+        baseUrl: 'https://api.kilo.ai/api/gateway',
+        requested: { provider: 'kilo', model: 'liquid/lfm-3-1.7b:free', alias: 'liquid/lfm-3-1.7b:free', effort: 'high' },
+        responseModel: 'nvidia/nemotron-3.5-lightning:free',
+        expectPass: false,
+      },
+    ];
+    for (const tc of cases) {
+      const root = mkdtempSync(join(tmpdir(), 'w8-free-router-'));
+      try {
+        const { client } = buildAttestingClient({
+          reservationsRoot: root,
+          role: 'generator',
+          identity: tc.requested,
+          baseUrl: () => tc.baseUrl,
+          generate: async () => ok({ content: 'generated', model: tc.responseModel, success: true }),
+        });
+        if (tc.expectPass) {
+          await expect(client.generate('system', 'user')).resolves.toMatchObject({ success: true });
+          expect(client.getHarnessExecutorProjection().status).toBe('verified');
+        } else {
+          await expect(client.generate('system', 'user')).rejects.toThrow(/identity-mismatch/);
+          expect(client.getHarnessExecutorProjection().status).toBe('blocked');
+        }
+      } finally {
+        rmSync(root, { recursive: true, force: true });
+      }
+    }
+  });
+
   it('debits and settles public generate and stream paths', async () => {
     const root = mkdtempSync(join(tmpdir(), 'w8c05-boundary-'));
     try {

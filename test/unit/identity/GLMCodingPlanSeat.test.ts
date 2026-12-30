@@ -162,6 +162,27 @@ describe('GLM Coding Plan seat', () => {
       .toThrow('TRANSPORT_BINDING_MISMATCH');
   });
 
+  it('supports glm-5.4 Coding Plan bindings and host-adapter invocation', async () => {
+    const { host, root, provenancePath, ownerPublicKeyPath } = fixture();
+    const binding54Path = join(root, 'binding.54.json');
+    const binding54 = provisionGLMCodingPlanSeat({ registry: host, seatId: 'specialist-review',
+      expiresAt: '2026-08-04T06:00:00.000Z', now, credentialResolver: () => key,
+      outputPath: binding54Path, provenancePath, ownerPublicKeyPath, model: 'glm-5.4' });
+    expect(binding54.subject.model).toBe('glm-5.4');
+    expect(binding54.subject.bindingId).toBe('glm-coding-plan:specialist-review:glm-5.4');
+    const executor = vi.fn(async () => ({ stdout: JSON.stringify({ result: 'ok', usage: { input_tokens: 10, output_tokens: 4 } }) }));
+    const adapter = createGLMCodingPlanHostAdapter({ registry: host, bindingPath: binding54Path,
+      provenancePath, ownerPublicKeyPath, credentialResolver: () => key, executor, now: () => now });
+    const req: GLMCodingPlanInvocationRequest = { bindingId: binding54.subject.bindingId,
+      seatId: 'specialist-review', provider: 'glm', model: 'glm-5.4', executionEffort: 'max',
+      systemPrompt: 'sys', userPrompt: 'usr', maxTokens: 64 };
+    const res = await adapter.invoke(req) as { content: string; subject: { model: string; bindingId: string; requestDigest: string; responseDigest: string; schemaVersion: string; seatId: string; provider: string; surface: string; endpointDigest: string; credentialDigest: string; usage: { inputTokens: number; outputTokens: number }; issuedAt: string; nonce: string }; signature: string };
+    expect(res.content).toBe('ok');
+    expect(res.subject.model).toBe('glm-5.4');
+    expect(executor.mock.calls[0]?.[0]?.args).toContain('glm-5.4');
+    expect(() => verifyGLMCodingPlanInvocation({ result: res as never, request: req, registry: host })).not.toThrow();
+  });
+
   it('rejects tamper, expiry, and credential mismatch before adapter execution', async () => {
     const { host, bindingPath, provenancePath, ownerPublicKeyPath } = fixture();
     const executor = vi.fn(async () => ({ stdout: '{}' }));

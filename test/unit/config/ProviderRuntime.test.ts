@@ -42,6 +42,7 @@ describe('ProviderRuntime', () => {
     expect(detectProviderLabel('http://localhost:8317/v1', 'gemini-3.1-pro-low')).toBe('custom');
     expect(detectProviderLabel('http://127.0.0.1:1234/v1', 'local-model')).toBe('lmstudio');
     expect(detectProviderAdapter({ baseUrl: 'https://api.z.ai/api/anthropic', model: 'glm-5.1' })).toBe('anthropic');
+    expect(detectProviderAdapter({ baseUrl: 'https://api.z.ai/api/paas/v4', model: 'glm-4.7-flash' })).toBe('openai');
     expect(detectRoleProviderType('https://api.z.ai/api/anthropic', 'glm-5.1')).toBe('anthropic');
   });
 
@@ -112,9 +113,12 @@ describe('ProviderRuntime', () => {
     })).toBe('sk-openai-generic');
   });
 
-  it('reports GLM 5V as vision-capable but ordinary GLM as text-only', () => {
+  it('reports GLM 5V and vision flash models as vision-capable but ordinary GLM as text-only', () => {
     expect(inferProviderVisionSupport('glm', 'GLM-5v-turbo')).toBe('yes');
+    expect(inferProviderVisionSupport('glm', 'glm-5.3-flash')).toBe('yes');
+    expect(inferProviderVisionSupport('glm', 'glm-4.6v')).toBe('yes');
     expect(inferProviderVisionSupport('glm', 'glm-5.1')).toBe('no');
+    expect(inferProviderVisionSupport('glm', 'glm-5.4')).toBe('no');
   });
 
   it('resolves runtime selection with usable current keys and status labels', () => {

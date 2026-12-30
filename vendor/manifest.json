@@ -1160,8 +1160,8 @@
       "file": "sinter-kits/1.0.0/sinter-cinema.js",
       "url": "in-repo:vendor/sinter-kits/1.0.0/sinter-cinema.js",
       "version": "1.0.0",
-      "sha256": "cc9fb3b8019dfbe9fcaf406bc5e09c9b4ca61aee3f1fe19a49f6b24966cf30d3",
-      "bytes": 96897,
+      "sha256": "bf518833e3d0b90825461f1fe436080cfb2b7d9de3cf98017f2dad268b70534d",
+      "bytes": 109258,
       "license": "AGPL-3.0-only (own code)",
       "load": "script",
       "note": "Deterministic multi-act pure-code cinema timeline, continuous optics, OKLCH palette tools, composable 3D/contour/field/plate/kinetic-type operators, 12 optional era presets, and parametric FM/pluck/Euclidean WAV synth"
